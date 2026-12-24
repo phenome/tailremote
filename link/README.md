@@ -100,3 +100,20 @@ observes DERP traffic alongside changing canvas pixels, checks real GTK input
 and cuts the relay. Run `link/tests/lab/run.sh "$PWD" tests/direct.cjs`
 to verify direct traffic with DERP suspended and fallback after direct loss.
 These tests cover neither live Pages nor public DERP.
+
+## Public DERP pairing smoke test
+
+Run `link/tests/public.sh` from the checkout with the same Docker image.
+This opt-in test contacts the public Tailcat map and relay and may contact
+STUN during direct negotiation. It exposes network metadata to those services.
+Only phenome.github.io resolves to container loopback. Chromium trusts the
+temporary static server's certificate by key pin. No ports are published.
+The host uses an ephemeral invitation and a startup-only worker with no
+desktop access. The test checks incoming DERP WebSocket traffic, pairing,
+disconnect, host exit and CSP violations. It does not verify live Pages,
+video or direct connectivity. Never enable raw browser or terminal tracing
+during pairing.
+
+The invitation selects one region. The WASM client declines netcheck's
+HTTPS HEAD requests to `*.ipn.dev/derp/probe` before browser fetch because
+latency cannot affect that selection. Keep the viewer's relay policy WSS-only.

@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net"
+	"net/http"
+	"strings"
 	"syscall/js"
 	"time"
 
@@ -22,7 +25,21 @@ func valid(a tailcat.Addr) bool {
 	return err == nil && !ci.Hybrid && len(ci.Region) == 0 && ci.RegionID > 0 && !ci.PresharedKey.IsZero() && !ci.ServerPublic.IsZero() && !ci.ServerDiscoPublic.IsZero() && ci.Addr() == a
 }
 
+// Tailcat gives netcheck only the invitation's region. HTTPS latency
+// probes cannot change that choice. Decline them before browser fetch,
+// keeping relay access limited to WSS without fabricating a latency.
+type viewerTransport struct{ http.RoundTripper }
+
+func (t viewerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Method == http.MethodHead && req.URL.Scheme == "https" &&
+		strings.HasSuffix(req.URL.Hostname(), ".ipn.dev") && req.URL.Path == "/derp/probe" {
+		return nil, errors.New("DERP latency probing disabled in viewer")
+	}
+	return t.RoundTripper.RoundTrip(req)
+}
+
 func main() {
+	http.DefaultClient.Transport = viewerTransport{http.DefaultTransport}
 	log.SetOutput(io.Discard)
 	js.Global().Set("validTailcat", js.FuncOf(func(_ js.Value, args []js.Value) any { return valid(tailcat.Addr(args[0].String())) }))
 	js.Global().Set("openTailcat", js.FuncOf(open))

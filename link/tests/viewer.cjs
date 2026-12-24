@@ -70,6 +70,10 @@ cat >/dev/null
     await expectStatus(await open(link.replace(address, 'tcBAD')), 'Invalid private link.')
     await expectStatus(await open(link.replace(/e=\d+$/, 'e=1000000000')), 'Link expired. Create a new link.')
     const viewer = await open(link)
+    await viewer.evaluate(() => {
+      window.violations = []
+      document.addEventListener('securitypolicyviolation', event => window.violations.push(event.effectiveDirective))
+    })
     const field = viewer.getByLabel('Pairing code')
     const connect = viewer.getByRole('button', {name: 'Connect', exact: true})
     await expectStatus(viewer, prompt)
@@ -101,6 +105,7 @@ cat >/dev/null
     await expectStatus(viewer, paired)
     await viewer.getByRole('button', {name: 'Disconnect'}).click()
     await expectStatus(viewer, 'Disconnected.')
+    assert.deepEqual(await viewer.evaluate(() => window.violations), [])
     await new Promise(resolve => host.exitCode !== null ? resolve() : host.once('exit', resolve))
     assert.equal(host.exitCode, 0)
     assert.ok(terminal.includes('Sharing stopped.'))
