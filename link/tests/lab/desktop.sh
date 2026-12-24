@@ -18,8 +18,10 @@ test_flags=()
 worker=tailremote-capture
 session_args=()
 if grep -q TR_CAPTURE_TEST_SWAY /src/linux/CMakeLists.txt; then
-  test_flags=(-DTR_CAPTURE_TEST_SWAY=ON)
-  worker=tailremote-capture-sway
+  if [[ ${LAB_GUARD:-0} != 1 ]]; then
+    test_flags=(-DTR_CAPTURE_TEST_SWAY=ON)
+    worker=tailremote-capture-sway
+  fi
   session_args=(--missing-login)
 fi
 if [[ -d /release ]]; then
@@ -37,7 +39,14 @@ export WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
 echo 'output HEADLESS-1 mode 640x480' >/work/sway.conf
 # Drop the file capabilities on Arch’s packaged compositor.
 cp /usr/bin/sway /work/sway
-/work/sway -c /work/sway.conf >/work/sway.log 2>&1 &
+if [[ ${LAB_GUARD:-0} == 1 ]]; then
+  echo "LAB_GUARD: production worker with simulated login and Hyprland IPC on headless Sway"
+  gcc -shared -fPIC -o /work/login.so /fake_login.c -lsystemd
+  export LAB_LOCK_FILE=/work/runtime/locked
+  python /lab/guard.py >/work/sway.log 2>&1 &
+else
+  /work/sway -c /work/sway.conf >/work/sway.log 2>&1 &
+fi
 for i in {1..100}; do
   sockets=("$XDG_RUNTIME_DIR"/sway-ipc.*.sock)
   displays=("$XDG_RUNTIME_DIR"/wayland-*)
@@ -52,7 +61,17 @@ for i in {1..100}; do
   sleep .05
 done
 test -e /work/ready || { echo "GTK fixture did not draw at 640x480" >&2; exit 1; }
-if [[ -z $1 ]]; then
+if [[ ${LAB_GUARD:-0} == 1 ]]; then
+  # No preload or compositor signature for the ordinary fail-closed check.
+  python /lab/check-session.py "$bin/tailremote-capture" --missing-login
+  export HYPRLAND_INSTANCE_SIGNATURE=fixture
+  # With the IPC socket available, the real missing login must still veto capture.
+  python /lab/check-session.py "$bin/tailremote-capture" --missing-login
+  if [[ -z $1 ]]; then
+    LD_PRELOAD=/work/login.so timeout 45 python ../linux/tests/test_capture_worker.py \
+      "$bin/tailremote-capture" --sway -v Worker.test_video Worker.test_decode
+  fi
+elif [[ -z $1 ]]; then
   production=$bin/tailremote-capture
   if [[ ! -d /release && ${#test_flags[@]} -gt 0 ]]; then
     build_worker /work/production tailremote-capture
@@ -62,6 +81,8 @@ if [[ -z $1 ]]; then
   if [[ ! -d /release ]]; then
     timeout 45 python ../linux/tests/test_capture_worker.py "$bin/tailremote-capture" --sway -v
   fi
+fi
+if [[ -z $1 ]]; then
   bash tests/host.sh "$bin/host"
 fi
 export NODE_PATH=/work/node_modules PATH=/work:$PATH
@@ -76,6 +97,12 @@ export PIN
 pid=$!
 trap 'kill "$pid"' EXIT
 curl -fsS --retry 3 --retry-connrefused --cacert "$SSL_CERT_FILE" https://tailcat.dev/derpmap.json >/dev/null
+if [[ ${LAB_GUARD:-0} == 1 ]]; then
+  export LD_PRELOAD=/work/login.so
+  if [[ -z $1 ]]; then
+    LD_LIBRARY_PATH=/work/lib node /lab/guard.cjs "$bin"
+  fi
+fi
 LD_LIBRARY_PATH=/work/lib node "${1:-tests/viewer.cjs}" "$bin"
 if [[ -z $1 ]]; then
   test ! -s "$bin/stdout" && test ! -s "$bin/stderr"

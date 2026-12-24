@@ -23,6 +23,9 @@ docker network create --internal -o com.docker.network.bridge.gateway_mode_ipv4=
 if [[ -n ${LAB_RELEASE:-} ]]; then
   opts+=(-v "$(cd "$LAB_RELEASE" && pwd):/release:ro")
 fi
+if [[ ${LAB_GUARD:-0} == 1 ]]; then
+  opts+=(-e LAB_GUARD=1 -v "$lab/../../../linux/tests/fake_login.c:/fake_login.c:ro")
+fi
 docker run "${opts[@]}" --network "$name" --shm-size=512m \
   -v "$src/tailrtc:/src/tailrtc:ro" -v "$src/shared:/src/shared:ro" \
   -v "$src/linux:/src/linux:ro" --add-host tailcat.dev:127.0.0.1 \

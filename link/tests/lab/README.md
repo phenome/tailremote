@@ -64,3 +64,41 @@ supplied binaries. It skips the positive capture suite because a guarded
 worker must refuse a desktop without logind. With a custom script,
 LAB_RELEASE always uses the supplied worker as-is. Headless tests cannot
 verify a real login, lock transitions or hardware capture.
+
+## Production worker with simulated guards
+
+Use this opt-in mode on checkouts with the production session guard.
+Run from the repository root with the same Docker images as above.
+
+```sh
+LAB_GUARD=1 link/tests/lab/run.sh
+LAB_GUARD=1 LAB_RELEASE=/path/to/unpacked/release link/tests/lab/run.sh
+LAB_GUARD=1 link/tests/lab/run.sh "$PWD" tests/relay.cjs
+```
+
+The first command builds only the production capture target. The second
+uses the supplied worker and host unchanged. Both check rejection without
+a verified session before enabling the login preload, decode moving H.264
+from the worker pipes, check that a simulated lock ends an active stream
+with `session_locked`, and run the pairing suite.
+
+The desktop is real headless Sway. Login and Hyprland lock state are
+**simulated**. As in linux/tests/guard_lab.py, Sway's process listens on
+the test IPC socket before exec so its kernel peer PID matches Wayland.
+The lab answers `j/locked` and builds linux/tests/fake_login.c from the
+harness checkout into /work/login.so outside the executable directory.
+The positive worker tests and Node process inherit the preload, including
+children they launch. Keep this fixture inside the disposable container.
+This does not verify real logind, Hyprland lock notifications or hardware.
+
+Custom scripts still run the unmocked rejection check and replace the
+positive suites. Launch the host with its inherited environment. To lock
+the simulated desktop from Node after streaming starts, use
+
+```js
+require('node:fs').writeFileSync(process.env.LAB_LOCK_FILE, 'locked')
+```
+
+Remove the file to simulate unlocking for a fresh session. A revoked
+worker stays terminated. Run the standalone pipe and lock check with
+`LAB_GUARD=1 link/tests/lab/run.sh "$PWD" /lab/guard.cjs`.
