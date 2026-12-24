@@ -15,7 +15,7 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM
-run=(docker run --name "$name" --rm --pull=never --security-opt no-new-privileges -v "$volume:/out")
+run=(docker run --name "$name" --rm --pull=never --security-opt no-new-privileges --mount "type=volume,src=$volume,dst=/out,volume-nocopy")
 "${run[@]}" --network none --user 0 --cap-drop ALL --cap-add CHOWN "$web" chown 1000:1000 /out
 run+=(--user 1000:1000 --cap-drop ALL --workdir /out)
 git archive "$sha" LICENSE link viewer linux shared tailrtc | "${run[@]}" -i --network none "$web" \
