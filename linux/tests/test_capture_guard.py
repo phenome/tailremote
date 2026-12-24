@@ -1,14 +1,13 @@
 """Exercise the production worker against an isolated desktop and fake login service."""
 import os
 from pathlib import Path
-import time
 import socket
 import threading
 import subprocess
 import sys
 import unittest
 
-from test_capture_worker import read_record, binary, send
+from test_capture_worker import binary, check_released, hold_input, read_record
 
 
 class Guard(unittest.TestCase):
@@ -96,28 +95,13 @@ class Guard(unittest.TestCase):
 
     def test_lock_releases_input(self):
         self.reply = b'{"locked":false}'
-        log = Path(os.environ["LAB_EVIDENCE"], "fixture-events.log")
-        start = log.stat().st_size
         child = self.launch()
         self.assertEqual(read_record(child), {"t": "started"})
         read_record(child)
-        send(child, t="move", x=.25, y=.5)
-        send(child, t="button", button=0, down=True)
-        send(child, t="key", code="F8", down=True, mods=0)
-        for _ in range(50):
-            if "KEY down F8 " in log.read_text()[start:]:
-                break
-            time.sleep(.01)
-        self.assertIn("KEY down F8 ", log.read_text()[start:])
+        log, start = hold_input(child)
         self.reply = b'{"locked":true}'
         self.assertEqual(child.wait(1), 1)
-        for _ in range(50):
-            if "KEY up F8 " in log.read_text()[start:]:
-                break
-            time.sleep(.01)
-        events = log.read_text()[start:]
-        self.assertIn("KEY up F8 ", events)
-        self.assertIn("BUTTON up 1", events)
+        check_released(log, start)
 
     def test_app_scopes(self):
         self.reply = b'{"locked":false}'

@@ -16,6 +16,18 @@ static gboolean draw(GtkWidget *widget, cairo_t *cr, gpointer data) {
 }
 
 static gboolean tick(gpointer widget) {
+    // Headless Sway loses both seat capabilities between control sessions.
+    // Acknowledge this worker only after GTK has bound both new devices.
+    if (g_file_test("/work/check-input", G_FILE_TEST_EXISTS)) {
+        GdkDisplay *display = gtk_widget_get_display(widget);
+        gdk_display_sync(display);  // Drain capability changes from the previous worker.
+        GdkSeat *seat = gdk_display_get_default_seat(display);
+        if (gdk_seat_get_pointer(seat) && gdk_seat_get_keyboard(seat)) {
+            gdk_display_sync(display);  // Let Sway process GTK's device bindings.
+            if (remove("/work/check-input") == 0)
+                puts("INPUT ready");
+        }
+    }
     gtk_widget_queue_draw(widget);
     return G_SOURCE_CONTINUE;
 }
