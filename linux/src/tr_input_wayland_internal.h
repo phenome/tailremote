@@ -80,6 +80,7 @@ struct tr_input {
     tr_input_output_t outputs[TR_INPUT_MAX_OUTPUTS];
     char target_output_name[64];
     bool bound_to_output;
+    bool require_bound_output;
     uint32_t bound_output_global;
     bool outputs_dirty;
     bool new_output_added;

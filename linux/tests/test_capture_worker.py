@@ -1,0 +1,216 @@
+"""Exercise the worker over its pipes. Run --sway only inside an isolated lab."""
+import json
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+binary = sys.argv.pop(1)
+sway = unittest.skipUnless("--sway" in sys.argv, "requires isolated Sway")
+
+
+def read_record(child):
+    size, = struct.unpack(">I", child.stdout.read(4))
+    assert 1 <= size <= 4194304
+    body = child.stdout.read(size)
+    assert len(body) == size
+    if body[0] == 1:
+        return json.loads(body[1:])
+    assert body[0] == 2
+    return body[1:]
+
+
+def send(child, **message):
+    body = b"\x01" + json.dumps(message).encode()
+    child.stdin.write(struct.pack(">I", len(body)) + body)
+    child.stdin.flush()
+
+
+class Worker(unittest.TestCase):
+    def launch(self, *args, **kwargs):
+        child = subprocess.Popen([binary, *args], stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, **kwargs)
+        self.addCleanup(child.__exit__, None, None, None)
+        self.addCleanup(lambda: child.kill() if child.poll() is None else None)
+        return child
+
+    def failure(self, child, code):
+        result = read_record(child)
+        while isinstance(result, bytes):
+            result = read_record(child)
+        self.assertEqual(result, {"t": "error", "code": code})
+        self.assertNotEqual(child.wait(2), 0)
+        self.assertEqual(child.stdout.read(), b"")
+
+    def test_no_compositor(self):
+        child = self.launch("--display", "DP-1", env={"WAYLAND_DISPLAY": "/nonexistent/socket"})
+        self.failure(child, "display_failed")
+
+    @sway
+    def test_no_implicit_socket(self):
+        env = dict(os.environ, WAYLAND_SOCKET="1")
+        child = self.launch("--display", "HEADLESS-1", env=env)
+        self.failure(child, "display_failed")
+
+    @sway
+    def test_backpressure(self):
+        for malformed in (True, False):
+            child = self.launch("--display", "HEADLESS-1", pipesize=4096)
+            self.assertEqual(read_record(child), {"t": "started"})
+            time.sleep(0.25)
+            if malformed:
+                send(child, t="quality", fps=-1, bps=500000)
+                time.sleep(0.05)
+                self.failure(child, "protocol_failed")
+            else:
+                child.stdin.close()
+                self.assertEqual(child.wait(2), 0)
+
+    @sway
+    def test_decode(self):
+        child = self.launch("--display", "HEADLESS-1")
+        self.assertEqual(read_record(child), {"t": "started"})
+        frames = [read_record(child) for _ in range(4)]
+        self.assertEqual([struct.unpack(">I", f[:4])[0] for f in frames], [1, 2, 3, 4])
+        with tempfile.TemporaryDirectory() as tmp:
+            stream, raw = Path(tmp, "stream.264"), Path(tmp, "out.yuv")
+            stream.write_bytes(b"".join(f[13:] for f in frames))
+            subprocess.run(["h264dec", stream, raw], check=True, capture_output=True)
+            size = 640 * 480 * 3 // 2
+            pixels = raw.read_bytes()
+            self.assertEqual(len(pixels), 4 * size)
+            self.assertNotEqual(pixels[:size], pixels[-size:])
+
+    @sway
+    def test_lost_output(self):
+        self.failure(self.launch("--display", "missing"), "display_failed")
+        subprocess.run(["swaymsg", "create_output"], check=True, stdout=subprocess.DEVNULL)
+        outputs = json.loads(subprocess.check_output(["swaymsg", "-rt", "get_outputs"]))
+        target, = [o["name"] for o in outputs if o["name"] != "HEADLESS-1"]
+        try:
+            child = self.launch("--display", target)
+            self.assertEqual(read_record(child), {"t": "started"})
+            read_record(child)
+            time.sleep(0.8)  # the empty second output is static
+            send(child, t="idr")
+            for _ in range(10):
+                if read_record(child)[12] == 1:
+                    break
+            else:
+                self.fail("no IDR on a static output")
+        finally:
+            subprocess.run(["swaymsg", "output", target, "unplug"], check=True,
+                           stdout=subprocess.DEVNULL)
+        self.failure(child, "display_failed")
+
+    @sway
+    def test_lock_state_unreadable(self):
+        child = self.launch("--display", "HEADLESS-1", env=dict(os.environ, XDG_SESSION_ID="42"))
+        self.failure(child, "session_failed")
+
+    @sway
+    def test_invalid_commands(self):
+        for data in (b"\x00" * 4, struct.pack(">I", 4194305), b"\x00\x00",
+                     b"\x00\x00\x00\x02\x02x"):
+            child = self.launch("--display", "HEADLESS-1")
+            self.assertEqual(read_record(child), {"t": "started"})
+            read_record(child)
+            child.stdin.write(data)
+            child.stdin.close()
+            self.failure(child, "protocol_failed")
+        for msg in (dict(t="move", x=1.01, y=0), dict(t="wheel", dx=0, dy=1001),
+                    dict(t="button", button=5, down=True), dict(t="button", button=0, down=1),
+                    dict(t="key", code="Bogus", down=True, mods=0),
+                    dict(t="key", code="KeyA", down=True, mods=16),
+                    dict(t="quality", fps=0, bps=500000), dict(t="idr", extra=True),
+                    dict(t="hello")):
+            child = self.launch("--display", "HEADLESS-1", "--control")
+            self.assertEqual(read_record(child), {"t": "started"})
+            read_record(child)
+            send(child, **msg)
+            self.failure(child, "protocol_failed")
+
+    @sway
+    def test_view_only(self):
+        child = self.launch("--display", "HEADLESS-1")
+        self.assertEqual(read_record(child), {"t": "started"})
+        read_record(child)
+        send(child, t="key", code="F9", down=True, mods=0)
+        self.failure(child, "control_denied")
+
+    @sway
+    def test_release(self):
+        log = Path(os.environ["LAB_EVIDENCE"], "fixture-events.log")
+        for action in ("release", "eof", "signal"):
+            child = self.launch("--display", "HEADLESS-1", "--control")
+            self.assertEqual(read_record(child), {"t": "started"})
+            read_record(child)
+            start = log.stat().st_size
+            send(child, t="move", x=0.25, y=0.5)
+            send(child, t="button", button=0, down=True)
+            time.sleep(0.08)
+            send(child, t="key", code="F8", down=True, mods=0)
+            for _ in range(50):
+                if "KEY down F8 " in log.read_text()[start:]:
+                    break
+                time.sleep(0.02)
+            if action != "release":
+                if action == "signal":
+                    child.terminate()
+                else:
+                    child.stdin.close()
+                self.assertEqual(child.wait(2), 0)
+            else:
+                send(child, t="release")
+            for _ in range(50):
+                events = log.read_text()[start:]
+                if "KEY up F8 " in events:
+                    break
+                time.sleep(0.02)
+            for expected in ("BUTTON down 1 160 240", "BUTTON up 1", "KEY down F8 ", "KEY up F8 "):
+                self.assertIn(expected, events)
+            if action == "release":
+                child.stdin.close()
+                self.assertEqual(child.wait(2), 0)
+
+    @sway
+    def test_quality_and_idr(self):
+        child = self.launch("--display", "HEADLESS-1")
+        self.assertEqual(read_record(child), {"t": "started"})
+        read_record(child)
+        for request in [dict(t="quality", fps=15, bps=900000), dict(t="idr")]:
+            send(child, **request)
+            for _ in range(5):
+                frame = read_record(child)
+                self.assertIsInstance(frame, bytes)
+                if frame[12] == 1:
+                    break
+            else:
+                self.fail("no keyframe")
+
+    @sway
+    def test_video(self):
+        child = self.launch("--display", "HEADLESS-1")
+        self.assertEqual(read_record(child), {"t": "started"})
+        frame = read_record(child)
+        seq, pts, flags = struct.unpack(">IQB", frame[:13])
+        self.assertEqual((seq, flags), (1, 1))
+        self.assertGreater(pts, 0)
+        types = [nal[0] & 31 for nal in frame[13:].split(b"\0\0\1")[1:]]
+        self.assertIn(7, types)
+        self.assertIn(8, types)
+        self.assertIn(5, types)
+        child.stdin.close()
+        self.assertEqual(child.wait(2), 0)
+
+
+if __name__ == "__main__":
+    if "--sway" in sys.argv:
+        if os.getenv("WLR_BACKENDS") != "headless" or not Path("/.dockerenv").exists():
+            sys.exit("Only run in an isolated headless Docker lab")
+        sys.argv.remove("--sway")
+    unittest.main()

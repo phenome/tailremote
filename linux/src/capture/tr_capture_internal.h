@@ -90,6 +90,8 @@ struct tr_capture {
 
     pthread_t    thread;
     bool         started;
+    bool         pinned; /* Only capture the named wl_output for its original lifetime. */
+    atomic_bool  display_failed;
     atomic_bool  active;
     atomic_bool  is_headless;
     bool         cursor_hidden_acquired;

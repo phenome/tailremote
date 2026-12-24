@@ -352,6 +352,10 @@ static void registry_handle_global_remove(void *data, struct wl_registry *reg, u
             cap->output_count--;
         }
         if (was_target) {
+            if (cap->pinned) {
+                atomic_store(&cap->display_failed, true);
+                atomic_store(&cap->stop_req, true);
+            }
             cap->target_output = NULL;
             cap->monitor_hz = 0;
             if (cap->active_frame) {
@@ -510,6 +514,16 @@ void tr_capture_start_frame(tr_capture_t *cap) {
 }
 
 static struct wl_output *select_target_output(tr_capture_t *cap) {
+    if (cap->pinned) {
+        for (int i = 0; i < TR_MAX_OUTPUTS; ++i) {
+            wl_output_entry_t *e = &cap->outputs[i];
+            if (e->output && !strcmp(e->name, cap->display_id)) {
+                cap->monitor_hz = e->refresh_hz;
+                return e->output;
+            }
+        }
+        return NULL;
+    }
     if (cap->output_count <= 0) {
         return NULL;
     }
@@ -570,7 +584,7 @@ static struct wl_output *select_target_output(tr_capture_t *cap) {
 }
 
 static void try_rebind_target_output(tr_capture_t *cap) {
-    if (!cap || !cap->wayland_initialized || cap->target_output != NULL || cap->output_count <= 0) {
+    if (!cap || cap->pinned || !cap->wayland_initialized || cap->target_output != NULL || cap->output_count <= 0) {
         return;
     }
     cap->target_output = select_target_output(cap);
@@ -665,6 +679,7 @@ void tr_capture_close_wayland(tr_capture_t *cap) {
 bool tr_capture_open_wayland(tr_capture_t *cap) {
     cap->dpy = wl_display_connect(NULL);
     if (!cap->dpy) {
+        atomic_store(&cap->display_failed, true);
         fprintf(stderr, "[capture] wl_display_connect failed\n");
         return false;
     }
@@ -726,6 +741,7 @@ bool tr_capture_open_wayland(tr_capture_t *cap) {
 
     cap->target_output = select_target_output(cap);
     if (!cap->target_output) {
+        atomic_store(&cap->display_failed, true);
         fprintf(stderr, "[capture] no Wayland outputs available\n");
         tr_capture_close_wayland(cap);
         return false;
@@ -733,7 +749,7 @@ bool tr_capture_open_wayland(tr_capture_t *cap) {
     cap->wayland_initialized = true;
     tr_capture_sync_cursor_hide(cap);
 
-    if (cap->compositor && cap->idle_inhibit_mgr) {
+    if (!cap->pinned && cap->compositor && cap->idle_inhibit_mgr) {
         cap->idle_surface = wl_compositor_create_surface(cap->compositor);
         if (cap->idle_surface) {
             cap->idle_inhibitor = zwp_idle_inhibit_manager_v1_create_inhibitor(

@@ -53,6 +53,7 @@ static void rebind_virtual_pointer_locked(struct tr_input *in) {
     tr_input_output_t *target =
         (in->vptr_mgr_version >= 2u) ? tr_input_find_target_output_locked(in) : NULL;
     const bool want_pinned = (target != NULL);
+    if (in->require_bound_output && !in->bound_to_output) return;
     const uint32_t want_global = target ? target->global_name : 0u;
 
     if (in->vptr && in->bound_to_output == want_pinned &&

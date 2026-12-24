@@ -119,29 +119,7 @@ set(TR_WOL_SOURCES
   src/wol/tr_wol_relay.c
 )
 
-set(TR_LINUX_SOURCES
-  src/tr_json.c
-  src/tr_proc.c
-  src/util/tr_proc_spawn.c
-  src/util/tr_curl.c
-  src/util/tr_diag.c
-  src/util/tr_hypr.c
-  src/tr_settings.c
-  src/tr_tailscale.c
-  src/transfer/tr_transfer.c
-  src/transfer/tr_transfer_clipboard.c
-  ${TR_WOL_SOURCES}
-  src/mdns/tr_mdns.c
-  src/host/tr_host.c
-  src/host/tr_host_http.c
-  src/host/tr_tailscale_proxy_peer.c
-  src/host/tr_host_status.c
-  src/host/tr_host_peers.c
-  src/host/tr_host_media.c
-  src/host/tr_host_offer.c
-  src/host/tr_host_sessions.c
-  src/host/tr_host_transfer.c
-  src/host/tr_update.c
+set(TR_DESKTOP_SOURCES
   src/capture/tr_capture_hypr.c
   src/capture/tr_capture_displays.c
   src/capture/tr_capture_sway.c
@@ -170,6 +148,32 @@ set(TR_LINUX_SOURCES
   src/input/tr_input_portal.c
   src/input/tr_input_xkb.c
   src/input/tr_input_hypr.c
+)
+
+set(TR_LINUX_SOURCES
+  src/tr_json.c
+  src/tr_proc.c
+  src/util/tr_proc_spawn.c
+  src/util/tr_curl.c
+  src/util/tr_diag.c
+  src/util/tr_hypr.c
+  src/tr_settings.c
+  src/tr_tailscale.c
+  src/transfer/tr_transfer.c
+  src/transfer/tr_transfer_clipboard.c
+  ${TR_WOL_SOURCES}
+  src/mdns/tr_mdns.c
+  src/host/tr_host.c
+  src/host/tr_host_http.c
+  src/host/tr_tailscale_proxy_peer.c
+  src/host/tr_host_status.c
+  src/host/tr_host_peers.c
+  src/host/tr_host_media.c
+  src/host/tr_host_offer.c
+  src/host/tr_host_sessions.c
+  src/host/tr_host_transfer.c
+  src/host/tr_update.c
+  ${TR_DESKTOP_SOURCES}
   src/tr_clipboard_wayland.c
   src/tr_wayland_dnd.c
   src/tr_wayland_dnd_protocol.c
@@ -249,6 +253,31 @@ if(TR_HAS_FRACTIONAL_SCALE)
 endif()
 
 include(CTest)
+# The private-link worker has no HTTP, TailRTC or legacy host entry points.
+option(TR_BUILD_CAPTURE "Build the private-link desktop worker" OFF)
+if(TR_BUILD_CAPTURE)
+  pkg_check_modules(JANSSON REQUIRED IMPORTED_TARGET jansson)
+  if(NOT SYSTEMD_FOUND)
+    message(FATAL_ERROR "The desktop worker needs libsystemd for session lock checks")
+  endif()
+  add_executable(tailremote-capture
+    src/worker/main.c src/worker/video.c src/worker/commands.c src/worker/session.c
+    src/tr_json.c src/util/tr_hypr.c
+    ${TR_DESKTOP_SOURCES} ${TR_WL_GENERATED_SRCS} ${TR_WL_GENERATED_HDRS})
+  target_include_directories(tailremote-capture PRIVATE include src "${CMAKE_CURRENT_BINARY_DIR}")
+  target_compile_definitions(tailremote-capture PRIVATE _GNU_SOURCE TR_CAPTURE_WORKER TAILREMOTE_HAS_VAAPI=1)
+  target_compile_options(tailremote-capture PRIVATE -Wall -Wextra -Werror
+    $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation> -ffunction-sections -fdata-sections)
+  target_link_options(tailremote-capture PRIVATE -Wl,--gc-sections)
+  target_link_libraries(tailremote-capture PRIVATE PkgConfig::WAYLAND_CLIENT PkgConfig::JANSSON PkgConfig::SYSTEMD dl pthread m)
+  if(BUILD_TESTING)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME test_capture_worker COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_capture_worker.py" $<TARGET_FILE:tailremote-capture>)
+    set_tests_properties(test_capture_worker PROPERTIES TIMEOUT 15)
+  endif()
+endif()
+
 if(BUILD_TESTING)
   add_executable(test_input_xkb
     tests/test_input_xkb.c

@@ -56,6 +56,7 @@ void tr_input_mouse_button(tr_input_t *in, uint32_t button_index, bool down);
 void tr_input_mouse_wheel(tr_input_t *in, double dx, double dy);
 void tr_input_magnify(tr_input_t *in, tr_magnify_phase_t phase,
                       bool has_pos, double norm_x, double norm_y, double amount);
+bool tr_input_supports_key(const char *code);
 void tr_input_key(tr_input_t *in, const char *dom_code, bool down, uint8_t mods);
 void tr_input_text(tr_input_t *in, const char *utf8_text);
 void tr_input_release_all(tr_input_t *in);
