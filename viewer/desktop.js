@@ -21,7 +21,7 @@ function parameters(bytes) {
   return {codec, signature}
 }
 
-function openDesktop(control, route, send, fail) {
+function openDesktop(control, send, fail) {
   const canvas = document.querySelector('canvas')
   const shell = document.querySelector('.shell')
   const details = document.querySelector('#details')
@@ -40,7 +40,6 @@ function openDesktop(control, route, send, fail) {
       context.drawImage(frame, 0, 0)
       if (!canvas.hidden) return
       clearTimeout(timer)
-      document.querySelector('#route').textContent = route
       document.querySelector('#grant').textContent = control ? 'Control' : 'View only'
       shell.classList.add('live')
       canvas.hidden = details.hidden = false

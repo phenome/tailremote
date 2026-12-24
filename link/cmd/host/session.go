@@ -8,6 +8,7 @@ import (
 	"net"
 	"time"
 
+	"github.com/phenome/tailremote/link/internal/direct"
 	"github.com/phenome/tailremote/link/internal/wire"
 )
 
@@ -18,23 +19,16 @@ type stream interface {
 	Send(wire.Record) error
 	Close() error
 }
-type relay struct{ net.Conn }
-
-func (r relay) Read() ([]byte, error) { return wire.ReadControl(r.Conn, wire.MaxJSON) }
-func (r relay) Send(m wire.Record) error {
-	r.SetWriteDeadline(time.Now().Add(5 * time.Second))
-	return m.Write(r.Conn)
-}
 
 func session(parent context.Context, c net.Conn, display string, control bool) error {
 	ctx, cancel := context.WithTimeout(parent, time.Hour)
 	defer cancel()
 	ends, _ := ctx.Deadline()
-	path := relay{c}
-	if path.Send(wire.Control(fmt.Sprintf(`{"t":"paired","ends":%d}`, ends.Unix()))) != nil {
+	c.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	if wire.Control(fmt.Sprintf(`{"t":"paired","ends":%d}`, ends.Unix())).Write(c) != nil {
 		return errors.New("Pairing response write failed.")
 	}
-	return desktop(ctx, path, display, control)
+	return desktop(ctx, direct.Open(ctx, c, control), display, control)
 }
 
 func desktop(parent context.Context, path stream, display string, control bool) error {

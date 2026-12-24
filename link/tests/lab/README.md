@@ -1,10 +1,12 @@
 # Isolated desktop lab
 
-From any TailRemote checkout, run the harness from the lab branch against
-your working tree, including uncommitted changes.
+From the repository root, run each suite against the working tree, including
+uncommitted changes. Each invocation creates a fresh isolated desktop.
 
 ```sh
-~/devel/tailremote.lab/link/tests/lab/run.sh "$PWD" tests/relay.cjs
+link/tests/lab/run.sh
+link/tests/lab/run.sh "$PWD" tests/relay.cjs
+link/tests/lab/run.sh "$PWD" tests/direct.cjs
 ```
 
 The first argument defaults to the harness checkout. With no second argument

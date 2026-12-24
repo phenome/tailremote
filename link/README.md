@@ -1,7 +1,8 @@
 # TailRemote private desktop
 
 A Linux x86-64 host shares one Wayland output through an authenticated
-Tailcat relay. The viewer needs a secure context and WebCodecs with H.264
+Tailcat relay and attempts a [direct WebRTC connection](DIRECT.md) once
+the desktop is ready. The viewer needs a secure context and WebCodecs with H.264
 Annex B support. Use the [capture build instructions](../linux/CAPTURE.md)
 and place the production `tailremote-capture` beside `host`. Keep the
 directory writable only by trusted users. Never distribute the Sway test build.
@@ -30,7 +31,10 @@ Browser extensions, history synchronization, terminal scrollback, clipboard
 managers and scripts or service workers on the shared Pages origin can see
 secrets. Use a trusted browser and audit that origin before publication.
 Tailcat contacts its public map and relay infrastructure after Connect.
-The relay can observe endpoint metadata. Use only with trusted peers.
+The relay can observe endpoint metadata. WebRTC uses Google's STUN service
+for address discovery and can reveal local addresses to the paired peer.
+Use only with trusted peers. The desktop shows Direct or Relay while connected.
+If direct fails, input is released and the viewer tries to resume over Tailcat.
 
 ## Integration contract
 
@@ -53,12 +57,10 @@ The relay can observe endpoint metadata. Use only with trusted peers.
   `wire.ReadDesktop` for host output. `wire.Record{Kind, Body}.Write(w)`
   includes framing.
 * `session` sends `{"t":"paired","ends":UNIX_SECONDS}` after authentication.
-  This is the host transport selection point. Pass the selected path to
-  `desktop(ctx, path, display, control)` under the one-hour context. Implement
-  `stream.Read() ([]byte,error)` returning a single validated JSON body,
-  `Send(wire.Record) error` with a bounded write deadline, and
-  `Close() error` interrupting a concurrent read and write. One write may
-  run alongside one read. Never queue media after close or revocation.
+  The host passes the admitted connection to `direct.Open` and uses the same
+  desktop worker and one-hour deadline across both routes. The link returns
+  one JSON body per Read and frames each record sent with Send. Close
+  interrupts both directions.
   The host permits two pending frames and one in flight. Overload ends sharing.
 * Only desktop launches the worker. It sends `{"t":"ready","control":false}`
   (or true for the local grant) after worker startup. The host sends ping
@@ -68,12 +70,11 @@ The relay can observe endpoint metadata. Use only with trusted peers.
   startup timeout is `startup_timeout`, truncated output is `read_failed`.
   If a write is outstanding, close immediately to discard media. The viewer
   may then see connection loss instead of the worker error.
-* `openTailcat(address, code, onRecord, onClose)` owns hello. Its handle has
-  `send(jsonString)` returning a boolean and `close()`. Drop it on close.
-  In `viewer/pair.js`, select transport at paired, before ready. Feed
-  `onRecord` JSON strings or a Uint8Array of the video body starting with
-  sequence, without count or kind. Supply the selected route label to
-  `openDesktop(control, route, send, fail)`. Its `video(body)` method decodes
+* `openRemote(address, code, onRecord, onClose, onRoute)` wraps the WASM
+  pairing bridge. The route callback updates the label independently of
+  painting. After ready, create `openDesktop(control, send, fail)` and call
+  `channel.upgrade()` once. Records are JSON strings or Uint8Array video
+  bodies starting with the sequence number. The desktop's `video(body)` decodes
   frames. Only a successful canvas paint reveals the desktop and enables input.
   Call `close()` on teardown. Keep one authenticated owner for both directions
   and never reopen admission to recover a path.
@@ -96,4 +97,6 @@ The pairing suite runs a copy of the host beside a temporary startup-only fixtur
 Run `link/tests/lab/run.sh "$PWD" tests/relay.cjs` from the repository root
 for the [isolated desktop suite](tests/lab/README.md). It disables WebRTC,
 observes DERP traffic alongside changing canvas pixels, checks real GTK input
-and cuts the relay. These tests cover neither live Pages nor public DERP.
+and cuts the relay. Run `link/tests/lab/run.sh "$PWD" tests/direct.cjs`
+to verify direct traffic with DERP suspended and fallback after direct loss.
+These tests cover neither live Pages nor public DERP.

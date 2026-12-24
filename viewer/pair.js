@@ -79,7 +79,8 @@
         disconnect.hidden = false
       } else if (msg.t === 'ready' && typeof msg.control === 'boolean' && !desktop) {
         status.textContent = 'Paired. Waiting for video…'
-        desktop = openDesktop(msg.control, 'Relay', send, fail)
+        desktop = openDesktop(msg.control, send, fail)
+        channel.upgrade()
       } else if (msg.t === 'ping') {
         send('{"t":"pong"}')
       } else {
@@ -108,7 +109,9 @@
       }
       section.hidden = true
       status.textContent = 'Pairing…'
-      channel = openTailcat(address, field.value, onRecord, onClose)
+      channel = openRemote(address, field.value, onRecord, onClose, route => {
+        document.querySelector('#route').textContent = route
+      })
       field.value = ''
     }
     field.onkeydown = event => { if (event.key === 'Enter') connect.click() }
@@ -127,6 +130,7 @@
   })
 
   async function load() {
+    if (typeof openRemote !== 'function' || typeof openDesktop !== 'function') throw Error()
     const loaded = new Promise((resolve, reject) => {
       const script = document.createElement('script')
       script.src = './wasm_exec.js'
