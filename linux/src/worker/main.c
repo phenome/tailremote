@@ -38,9 +38,16 @@ static bool status(const char *error) {
     return write(1, record, n + 5) == n + 5;
 }
 
+static const char *check_access(struct session *session, struct video *v) {
+    if (atomic_load(&v->cap->lock_seen)) return "session_locked";
+    const char *error = session_check(session);
+    if (atomic_load(&v->cap->lock_seen)) return "session_locked";
+    return error;
+}
+
 /* Never splice an error into an access unit already on the pipe. Give a
  * draining host a short grace period after input has been revoked. */
-static void report(const char *error, struct video *v, size_t offset) {
+static void report(const char *error, struct video *v, size_t offset, struct session *session) {
     struct record *r = atomic_load(&v->pending);
     int64_t deadline = now_ms() + 500;
     while (!stopping && now_ms() < deadline) {
@@ -50,6 +57,7 @@ static void report(const char *error, struct video *v, size_t offset) {
             status(error);
             return;
         }
+        if (check_access(session, v)) return;
         ssize_t n = write(1, r->data + offset, r->size - offset);
         if (n <= 0) return;
         offset += n;
@@ -63,8 +71,7 @@ static const char *run(struct video *v, struct commands *commands, bool control,
     int64_t write_deadline = 0;
     int64_t deadline = now_ms() + 8000;
     while (!stopping) {
-        const char *state = session_check(session, now_ms());
-        if (state) return state;
+        const char *state;
         if (atomic_load(&v->cap->display_failed)) return "display_failed";
         if (!atomic_load(&v->cap->active)) return "capture_failed";
         if (atomic_load(&v->failed)) return "encoder_failed";
@@ -72,13 +79,23 @@ static const char *run(struct video *v, struct commands *commands, bool control,
         if (r && !write_deadline) write_deadline = now_ms() + 5000;
         if (write_deadline && now_ms() >= write_deadline) return "write_failed";
         if (!started && r) {
+            state = check_access(session, v);
+            if (state) return state;
             if (control) {
-                tr_input_t *in = tr_input_create_for_display(v->cap->display_id);
+                struct wl_display *display = wl_display_connect(NULL);
+                if (!display) return "input_failed";
+                if (!session_matches(session, display)) {
+                    wl_display_disconnect(display);
+                    return "session_failed";
+                }
+                tr_input_t *in = tr_input_create_connected(v->cap->display_id, display);
                 commands->input = in;
                 if (!in || !in->vkbd || !in->vptr || !in->bound_to_output ||
                     wl_display_get_error(in->display)) return "input_failed";
                 in->require_bound_output = true;
             }
+            state = check_access(session, v);
+            if (state) return state;
             if (!status(NULL)) return "write_failed";
             started = true;
         }
@@ -96,6 +113,11 @@ static const char *run(struct video *v, struct commands *commands, bool control,
             if (errno == EINTR) continue;
             return "read_failed";
         }
+        /* A lock wins over simultaneously readable input and writable media.
+         * The timeout also checks idle and backpressured sessions. */
+        state = check_access(session, v);
+        if (state) return state;
+        if (stopping) break;
         if (fds[0].revents) {
             bool eof = false;
             const char *err = read_command(commands, v, now_ms(), started, &eof);
@@ -107,6 +129,10 @@ static const char *run(struct video *v, struct commands *commands, bool control,
         }
         if (fds[1].revents & (POLLERR | POLLHUP)) return "write_failed";
         if (r && (fds[1].revents & POLLOUT)) {
+            if (fds[0].revents) {
+                state = check_access(session, v);
+                if (state) return state;
+            }
             ssize_t n = write(1, r->data + *offset, r->size - *offset);
             if (n < 0 && (errno == EINTR || errno == EAGAIN)) continue;
             if (n <= 0) return "write_failed";
@@ -141,9 +167,11 @@ int main(int argc, char **argv) {
     }
     size_t offset = 0;
     struct session session = {0};
-    const char *error = session_open(&session);
+    struct wl_display *display = wl_display_connect(NULL);
+    const char *error = display ? session_open(&session, display) : "display_failed";
     if (error) {
         status(error);
+        if (display) wl_display_disconnect(display);
         sd_bus_unref(session.bus);
         free(session.path);
         return 1;
@@ -153,14 +181,25 @@ int main(int argc, char **argv) {
     v.cap = tr_capture_create(argv[2], 8, video_frame, &v);
     error = "capture_failed";
     if (v.cap && v.wake >= 0) {
+        atomic_init(&v.cap->lock_seen, false);
         v.cap->pinned = true;
         tr_capture_set_show_cursor(v.cap, true);
-        if (!tr_capture_start(v.cap)) error = run(&v, &commands, control, &session, &offset);
+        v.cap->dpy = display;
+        if (!tr_capture_start(v.cap)) {
+            display = NULL; /* The capture thread owns this connection. */
+            error = run(&v, &commands, control, &session, &offset);
+        }
+    }
+    if (display) wl_display_disconnect(display);
+    bool revoked = error && (!strcmp(error, "session_locked") || !strcmp(error, "session_failed"));
+    if (revoked) {
+        if (!offset) status(error);
+        close(STDOUT_FILENO); /* Never finish even a single partial frame. */
     }
     tr_input_destroy(commands.input);
+    if (error && !revoked) report(error, &v, offset, &session);
     sd_bus_unref(session.bus);
     free(session.path);
-    if (error) report(error, &v, offset);
     video_destroy(&v);
     if (v.wake >= 0) close(v.wake);
     return error != NULL;

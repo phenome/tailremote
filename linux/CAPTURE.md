@@ -28,14 +28,32 @@ output until it disappears. It never creates a display or opens a portal
 picker. Control requires a virtual keyboard and a virtual pointer bound to
 that output. Keyboard input can affect the whole session.
 
-The worker checks logind Active and LockedHint at startup and about every
-100 ms for login sessions. Hyprland requires a resolvable login session.
-Standalone non-Hyprland compositors without a login session, including
-headless Sway in the lab, have no logind lock signal. The host must revoke
-access on local lock, including lockers that do not update LockedHint.
-Close stdin on disconnect, local stop or heartbeat loss, then reap the
-worker with a bounded timeout. SIGTERM, SIGHUP and SIGINT also request
-cleanup. Input destruction releases held keys, modifiers and buttons.
+Production requires an absolute XDG_RUNTIME_DIR and the explicit
+HYPRLAND_INSTANCE_SIGNATURE inherited from the local desktop. The worker
+checks that the capture, input and per-instance Hyprland control sockets
+have the same peer PID and local UID. It pins the control socket inode.
+Both processes must belong to the same local Wayland user login. A process
+in a systemd user scope can lack a session cgroup. In that case its owner
+must match and logind must list just one local Wayland candidate. If both
+processes lack session IDs, XDG_SESSION_ID must identify that candidate.
+Any conflicting inherited ID fails the check.
+
+Each check requires logind Active=true and LockedHint=false and a fresh
+`j/locked` response of `{"locked":false}` on `.socket.sock`. The worker
+uses a 200 ms deadline including suspend time, 80 ms per bus call and
+a 256-byte reply limit. It checks before capture, before announcing
+readiness, after polling (50 ms timeout even under backpressure), and
+again before writing media if input was processed. When Hyprland offers
+lock notifications, either transition permanently revokes this grant.
+Polling and Wayland dispatch are independent. A brief transition may be
+missed and previously sent input and frames cannot be recalled.
+
+On lock, uncertainty, error or unexpected EOF, stop both directions,
+discard partial records and queued media and require a fresh local grant.
+The worker closes stdout mid-frame on revocation. Close stdin on disconnect,
+local stop or heartbeat loss. Bound worker termination independently of
+Wayland calls, which can block. SIGTERM, SIGHUP and SIGINT request cleanup.
+Input destruction releases held keys, modifiers and buttons.
 
 ## Pipes
 
@@ -86,8 +104,8 @@ truncated output or unexpected EOF as failure even without an error record.
 | capture_failed | Missing capture protocol, capture stopped or first frame timed out (8 seconds) |
 | encoder_failed | H.264 unavailable, invalid or oversized packet, or persistent encode failure |
 | input_failed | Requested input unavailable or input connection failed |
-| session_locked | Login session locked or inactive |
-| session_failed | Root launch or login state could not be determined |
+| session_locked | Compositor locked, lock transition observed, or login locked or inactive |
+| session_failed | Root launch, uncertain login or peer, missing or replaced socket, IPC failure, timeout or invalid reply |
 | control_denied | Input attempted in view-only mode |
 | protocol_failed | Invalid, truncated, premature, unsupported or excessive commands |
 | read_failed | Stdin or poll failure |
@@ -95,12 +113,32 @@ truncated output or unexpected EOF as failure even without an error record.
 
 ## Isolated verification
 
-The default CTest uses a nonexistent Wayland socket. For real capture,
-decode and input tests use the isolated Docker lab's release hook. It
-requires the lab's 640×480 headless Sway output, moving GTK fixture,
-fixture-events.log, Python and OpenH264's h264dec. It adds and removes a
-second headless output. Never run this against a user desktop.
+The default CTest checks a missing display. For desktop tests use the
+following command from the repository root with the Arch lab image.
+If needed, build the image with
+`docker build -t phenome-tailremote-lab:combined link/tests/lab` and set
+`LAB_IMAGE=phenome-tailremote-lab:combined`. Never mount a desktop socket,
+home directory or device into the lab.
 
 ```sh
-/tmp/phenome-tailremote-tests/run.sh "$PWD" phenome-tailremote-lab:6e6d /src/linux/tests/capture_lab.sh
+docker run --rm --pull=never --network none --user 1000:1000 --cap-drop ALL \
+  --security-opt no-new-privileges --tmpfs /work:exec,uid=1000,gid=1000,size=2g \
+  -v "$PWD/linux:/src/linux:ro" -v "$PWD/tailrtc:/src/tailrtc:ro" \
+  -v "$PWD/shared:/src/shared:ro" -v "$PWD/link/tests/lab:/lab:ro" \
+  -w /work "${LAB_IMAGE:-phenome-tailremote-lab:6e6d}" \
+  timeout 150 bash /src/linux/tests/capture_lab.sh
 ```
+
+The script sets `-DTR_BUILD_CAPTURE=ON -DTR_CAPTURE_TEST_SWAY=ON`.
+The second option defaults to OFF and adds a separate
+`tailremote-capture-sway` target for the standalone headless Sway tests.
+Never package this target or the test login library. The production
+`tailremote-capture` target always includes the guard.
+
+The lab checks the unmodified production executable without logind, then
+simulates login responses and short writes with a test-only preload.
+The launcher calls listen on the fake IPC socket before executing Sway, so real kernel
+peer credentials match the Wayland server. The Python fixture supplies
+the replies. These checks exercise the worker pipes and GTK input events.
+Live Hyprland notification timing, Omarchy login configuration, VT changes,
+suspend and locker crashes still require a disposable graphical VM.

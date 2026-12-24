@@ -24,6 +24,9 @@
 #include "wlr-virtual-pointer-unstable-v1-client-protocol.h"
 #include "xdg-output-unstable-v1-client-protocol.h"
 
+/* Takes ownership of an already verified connection, including on failure. */
+tr_input_t *tr_input_create_connected(const char *display_id, struct wl_display *display);
+
 enum {
     TR_XKB_MOD_SHIFT = 1u << 0,
     TR_XKB_MOD_LOCK  = 1u << 1,

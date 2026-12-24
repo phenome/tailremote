@@ -263,10 +263,40 @@ static const struct zwp_linux_dmabuf_feedback_v1_listener k_dmabuf_feedback_list
 };
 #endif
 
+#ifdef TR_CAPTURE_WORKER
+#include "hyprland-lock-notify-v1-client-protocol.h"
+
+/* A completed transition between IPC samples still ends the grant. */
+static void lock_transition(void *data, struct hyprland_lock_notification_v1 *notification) {
+    (void)notification;
+    tr_capture_t *cap = data;
+    atomic_store(&cap->lock_seen, true);
+}
+
+static const struct hyprland_lock_notification_v1_listener lock_listener = {
+    .locked = lock_transition,
+    .unlocked = lock_transition,
+};
+#endif
+
 /* wl_registry listener */
 static void registry_handle_global(void *data, struct wl_registry *reg,
                                    uint32_t name, const char *iface, uint32_t version) {
     tr_capture_t *cap = (tr_capture_t *)data;
+#ifdef TR_CAPTURE_WORKER
+    if (!strcmp(iface, hyprland_lock_notifier_v1_interface.name) && !cap->lock_notification) {
+        struct hyprland_lock_notifier_v1 *manager =
+            wl_registry_bind(reg, name, &hyprland_lock_notifier_v1_interface, 1);
+        if (manager) {
+            cap->lock_notification = hyprland_lock_notifier_v1_get_lock_notification(manager);
+            hyprland_lock_notifier_v1_destroy(manager);
+        }
+        if (!cap->lock_notification ||
+            hyprland_lock_notification_v1_add_listener(cap->lock_notification, &lock_listener, cap))
+            atomic_store(&cap->display_failed, true);
+        return;
+    }
+#endif
     if (strcmp(iface, wl_compositor_interface.name) == 0) {
         uint32_t bind_ver = version < 4 ? version : 4;
         cap->compositor = (struct wl_compositor *)
@@ -597,6 +627,12 @@ static void try_rebind_target_output(tr_capture_t *cap) {
 
 void tr_capture_close_wayland(tr_capture_t *cap) {
     cap->wayland_initialized = false;
+#ifdef TR_CAPTURE_WORKER
+    if (cap->lock_notification) {
+        hyprland_lock_notification_v1_destroy(cap->lock_notification);
+        cap->lock_notification = NULL;
+    }
+#endif
     if (cap->active_frame) {
         zwlr_screencopy_frame_v1_destroy(cap->active_frame);
         cap->active_frame = NULL;
@@ -677,7 +713,7 @@ void tr_capture_close_wayland(tr_capture_t *cap) {
 }
 
 bool tr_capture_open_wayland(tr_capture_t *cap) {
-    cap->dpy = wl_display_connect(NULL);
+    if (!cap->dpy) cap->dpy = wl_display_connect(NULL);
     if (!cap->dpy) {
         atomic_store(&cap->display_failed, true);
         fprintf(stderr, "[capture] wl_display_connect failed\n");

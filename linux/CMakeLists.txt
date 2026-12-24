@@ -260,16 +260,24 @@ if(TR_BUILD_CAPTURE)
   if(NOT SYSTEMD_FOUND)
     message(FATAL_ERROR "The desktop worker needs libsystemd for session lock checks")
   endif()
-  add_executable(tailremote-capture
-    src/worker/main.c src/worker/video.c src/worker/commands.c src/worker/session.c
-    src/tr_json.c src/util/tr_hypr.c
-    ${TR_DESKTOP_SOURCES} ${TR_WL_GENERATED_SRCS} ${TR_WL_GENERATED_HDRS})
-  target_include_directories(tailremote-capture PRIVATE include src "${CMAKE_CURRENT_BINARY_DIR}")
-  target_compile_definitions(tailremote-capture PRIVATE _GNU_SOURCE TR_CAPTURE_WORKER TAILREMOTE_HAS_VAAPI=1)
-  target_compile_options(tailremote-capture PRIVATE -Wall -Wextra -Werror
-    $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation> -ffunction-sections -fdata-sections)
-  target_link_options(tailremote-capture PRIVATE -Wl,--gc-sections)
-  target_link_libraries(tailremote-capture PRIVATE PkgConfig::WAYLAND_CLIENT PkgConfig::JANSSON PkgConfig::SYSTEMD dl pthread m)
+  option(TR_CAPTURE_TEST_SWAY "Also build an isolated, unguarded Sway test executable" OFF)
+  tr_add_wayland_protocol("${CMAKE_CURRENT_SOURCE_DIR}/protocols/hyprland-lock-notify-v1.xml" "hyprland-lock-notify-v1")
+  function(add_capture_worker target session_source)
+    add_executable(${target}
+      src/worker/main.c src/worker/video.c src/worker/commands.c ${session_source}
+      src/tr_json.c src/util/tr_hypr.c
+      ${TR_DESKTOP_SOURCES} ${TR_WL_GENERATED_SRCS} ${TR_WL_GENERATED_HDRS})
+    target_include_directories(${target} PRIVATE include src "${CMAKE_CURRENT_BINARY_DIR}")
+    target_compile_definitions(${target} PRIVATE _GNU_SOURCE TR_CAPTURE_WORKER TAILREMOTE_HAS_VAAPI=1)
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Werror
+      $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation> -ffunction-sections -fdata-sections)
+    target_link_options(${target} PRIVATE -Wl,--gc-sections)
+    target_link_libraries(${target} PRIVATE PkgConfig::WAYLAND_CLIENT PkgConfig::JANSSON PkgConfig::SYSTEMD dl pthread m)
+  endfunction()
+  add_capture_worker(tailremote-capture src/worker/session.c)
+  if(TR_CAPTURE_TEST_SWAY)
+    add_capture_worker(tailremote-capture-sway tests/session_sway.c)
+  endif()
   if(BUILD_TESTING)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_test(NAME test_capture_worker COMMAND "${Python3_EXECUTABLE}"

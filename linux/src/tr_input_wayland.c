@@ -287,8 +287,14 @@ static const struct wl_registry_listener k_registry_listener = {
 };
 
 tr_input_t *tr_input_create_for_display(const char *display_id) {
+    return tr_input_create_connected(display_id, wl_display_connect(NULL));
+}
+
+tr_input_t *tr_input_create_connected(const char *display_id, struct wl_display *display) {
+    if (!display) return NULL;
     struct tr_input *in = (struct tr_input *)calloc(1, sizeof(*in));
     if (!in) {
+        wl_display_disconnect(display);
         return NULL;
     }
 
@@ -297,16 +303,12 @@ tr_input_t *tr_input_create_for_display(const char *display_id) {
     }
 
     if (pthread_mutex_init(&in->lock, NULL) != 0) {
+        wl_display_disconnect(display);
         free(in);
         return NULL;
     }
 
-    in->display = wl_display_connect(NULL);
-    if (!in->display) {
-        pthread_mutex_destroy(&in->lock);
-        free(in);
-        return NULL;
-    }
+    in->display = display;
 
     in->registry = wl_display_get_registry(in->display);
     if (!in->registry) {
