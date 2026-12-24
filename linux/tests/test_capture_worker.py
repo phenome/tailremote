@@ -30,6 +30,34 @@ def send(child, **message):
     child.stdin.flush()
 
 
+def wait_events(log, start, *expected):
+    deadline = time.monotonic() + 1
+    while True:
+        events = log.read_text()[start:]
+        if all(event in events for event in expected):
+            return
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"Expected {expected!r}, observed {events!r}")
+        time.sleep(.01)
+
+
+def hold_input(child):
+    log = Path(os.environ["LAB_EVIDENCE"], "fixture-events.log")
+    start = log.stat().st_size
+    Path("/work/check-input").touch()
+    wait_events(log, start, "INPUT ready\n")
+    send(child, t="move", x=.25, y=.5)
+    send(child, t="button", button=0, down=True)
+    wait_events(log, start, "BUTTON down 1 160 240\n")
+    send(child, t="key", code="F8", down=True, mods=0)
+    wait_events(log, start, "KEY down F8 ")
+    return log, log.stat().st_size
+
+
+def check_released(log, start):
+    wait_events(log, start, "BUTTON up 1 ", "KEY up F8 ")
+
+
 class Worker(unittest.TestCase):
     def launch(self, *args, **kwargs):
         child = subprocess.Popen([binary, *args], stdin=subprocess.PIPE,
@@ -144,20 +172,11 @@ class Worker(unittest.TestCase):
 
     @sway
     def test_release(self):
-        log = Path(os.environ["LAB_EVIDENCE"], "fixture-events.log")
         for action in ("release", "eof", "signal"):
             child = self.launch("--display", "HEADLESS-1", "--control")
             self.assertEqual(read_record(child), {"t": "started"})
             read_record(child)
-            start = log.stat().st_size
-            send(child, t="move", x=0.25, y=0.5)
-            send(child, t="button", button=0, down=True)
-            time.sleep(0.08)
-            send(child, t="key", code="F8", down=True, mods=0)
-            for _ in range(50):
-                if "KEY down F8 " in log.read_text()[start:]:
-                    break
-                time.sleep(0.02)
+            log, start = hold_input(child)
             if action != "release":
                 if action == "signal":
                     child.terminate()
@@ -166,13 +185,7 @@ class Worker(unittest.TestCase):
                 self.assertEqual(child.wait(2), 0)
             else:
                 send(child, t="release")
-            for _ in range(50):
-                events = log.read_text()[start:]
-                if "KEY up F8 " in events:
-                    break
-                time.sleep(0.02)
-            for expected in ("BUTTON down 1 160 240", "BUTTON up 1", "KEY down F8 ", "KEY up F8 "):
-                self.assertIn(expected, events)
+            check_released(log, start)
             if action == "release":
                 child.stdin.close()
                 self.assertEqual(child.wait(2), 0)
