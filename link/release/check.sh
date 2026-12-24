@@ -2,11 +2,19 @@
 # Run inside the release container on the final distribution.
 set -euo pipefail
 cd /out
-name=tailremote-v0.1.0-tailcat.1-arch-x86_64
+source "$(dirname "$0")/version.sh"
 sha256sum -c SHA256SUMS
 tar xzf "$name.tar.gz" -C /tmp
 cd "/tmp/$name"
 test -x host && test -x tailremote-capture || exit 1
+cmp README.md /out/RELEASE.md
+grep -Fq "# TailRemote $version ·" README.md
+readme=${2:-/out/src/README.md}
+grep -Fq "[Download $version](https://github.com/phenome/tailremote/releases/tag/$version)" "$readme"
+for doc in README.md "$readme"; do
+  grep -Fxq "  tar xzf $name.tar.gz &&" "$doc"
+  grep -Fxq "  cd $name" "$doc"
+done
 grep -F "https://github.com/phenome/tailremote/tree/$1" README.md
 cmp LICENSE /out/viewer/LICENSE.txt
 cmp NOTICES.txt /out/viewer/NOTICES.txt

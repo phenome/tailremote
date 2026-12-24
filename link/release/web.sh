@@ -8,7 +8,7 @@ cp /out/src/LICENSE LICENSE.txt
 sed -i "s|https://github.com/phenome/tailremote\"|https://github.com/phenome/tailremote/tree/$1\"|" index.html
 sed -i 's@</footer>@<a href="./LICENSE.txt">License</a><a href="./NOTICES.txt">Notices</a></footer>@' index.html
 cd /out/src/link
-tags=$(cat "$(go list -m -f '{{.Dir}}' github.com/tailscale/tailcat)/build-tags.txt"),ts_omit_ssh
+source ./build-tags.sh
 deps() {
   go list -tags "$tags" -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{.Dir}}{{end}}{{end}}' "$1"
 }

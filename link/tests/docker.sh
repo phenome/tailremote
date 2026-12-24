@@ -17,7 +17,7 @@ docker run "${opts[@]}" --user 0 --network none "$image" bash -ec '
 '
 docker run "${opts[@]}" --cap-drop ALL "$image" bash -ec '
   ./build.sh /out/pair
-  tags=$(cat "$(go list -m -f "{{.Dir}}" github.com/tailscale/tailcat)/build-tags.txt"),ts_omit_ssh
+  source ./build-tags.sh
   go build -trimpath -tags "$tags" -o /out/pair/fixture ./tests/fixture
   go build -trimpath -tags "$tags" -o /out/pair/probe ./tests/probe
 '

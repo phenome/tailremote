@@ -1,4 +1,4 @@
-# TailRemote v0.1.0-tailcat.1 · Omarchy preview
+# TailRemote @VERSION@ · Omarchy preview
 
 [Corresponding source at @COMMIT@](https://github.com/phenome/tailremote/tree/@COMMIT@) · [Static viewer](https://phenome.github.io/tailremote/)
 
@@ -12,8 +12,8 @@ is unsigned. Trust the release publisher and the code served by Pages.
 
 ```sh
 sha256sum -c SHA256SUMS &&
-  tar xzf tailremote-v0.1.0-tailcat.1-arch-x86_64.tar.gz &&
-  cd tailremote-v0.1.0-tailcat.1-arch-x86_64
+  tar xzf @NAME@.tar.gz &&
+  cd @NAME@
 hyprctl monitors
 ./host --display DP-1
 ```

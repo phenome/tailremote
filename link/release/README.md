@@ -35,8 +35,8 @@ actual Omarchy login, capture, control and lock in a disposable graphical
 session separately. The Sway simulation cannot establish these.
 
 After approval, make the exact source revision public first. Use the generated
-RELEASE.md as the v0.1.0-tailcat.1 prerelease body and upload only the tar.gz
-and SHA256SUMS to that release. Publish only the contents of viewer/ including
+RELEASE.md as the prerelease body for the tag in [version.sh](version.sh).
+Upload only the tar.gz and SHA256SUMS. Publish only the contents of viewer/ including
 .nojekyll at the root of an orphan gh-pages branch. Verify the downloaded
 checksum, all static bytes, source link and application/wasm response at
 https://phenome.github.io/tailremote/. Keep the optional

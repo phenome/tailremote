@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-name=tailremote-v0.1.0-tailcat.1-arch-x86_64
+source "$(dirname "$0")/version.sh"
 cmake -S src/linux -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DTR_BUILD_CAPTURE=ON -DTR_CAPTURE_TEST_SWAY=OFF
 cmake --build build --target tailremote-capture -j6
@@ -13,7 +13,7 @@ for xml in src/linux/protocols/*.xml /usr/share/wayland-protocols/{unstable/{lin
   sed -n '/<copyright>/,/<\/copyright>/p' "$xml"
 done >>viewer/NOTICES.txt
 cp viewer/NOTICES.txt "$name/"
-sed "s/@COMMIT@/$1/g" src/link/release/RELEASE.md >RELEASE.md
+sed "s/@COMMIT@/$1/g; s/@VERSION@/$version/g; s/@NAME@/$name/g" src/link/release/RELEASE.md >RELEASE.md
 cp RELEASE.md "$name/README.md"
 tar --sort=name --mtime="@$2" --owner=0 --group=0 --numeric-owner \
   -cf - "$name" | gzip -n >"$name.tar.gz"
