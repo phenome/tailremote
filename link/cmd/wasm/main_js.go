@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"log"
@@ -62,7 +61,7 @@ func open(_ js.Value, args []js.Value) any {
 		case queue <- msg:
 			return true
 		default:
-			cancel()
+			// A full queue has not accepted the message. The caller can retry.
 			return false
 		}
 	})
@@ -109,24 +108,10 @@ func connect(ctx context.Context, addr tailcat.Addr, code string, queue <-chan s
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer context.AfterFunc(ctx, func() { c.Close() })()
-	hello, _ := json.Marshal(map[string]any{"t": "hello", "v": 1, "k": code})
 	c.SetDeadline(time.Now().Add(6 * time.Second))
-	if wire.WriteControl(c, hello) != nil {
-		return "unreachable"
-	}
-	first, err := wire.ReadControl(c, 512)
-	if err != nil {
-		return "unreachable"
-	}
-	var reply struct{ T, Code string }
-	if json.Unmarshal(first, &reply) != nil {
-		return "lost"
-	}
-	if reply.T == "error" && reply.Code == "expired" {
-		return "expired"
-	}
-	if reply.T != "paired" {
-		return "denied"
+	first, reason := wire.Pair(c, code)
+	if reason != "" {
+		return reason
 	}
 	record.Invoke(string(first))
 	writeFailed := make(chan struct{})

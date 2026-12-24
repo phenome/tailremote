@@ -10,7 +10,9 @@ link/tests/lab/run.sh "$PWD" tests/direct.cjs
 ```
 
 The first argument defaults to the harness checkout. With no second argument
-the lab runs the capture worker suite and the original pairing suite.
+the lab runs the capture worker and pairing suites. On source checkouts with
+the regression tests it also runs the Go handshake and stalled relay tests,
+split terminal input tests and Chromium button and fallback tests.
 A supplied script replaces both suites. It runs as
 `node tests/relay.cjs "$bin"` from `/src/link` with Playwright Core,
 `/usr/bin/chromium`, `PIN`, `SSL_CERT_FILE` and the live private TLS fixture

@@ -1,8 +1,10 @@
 """Exercise the production worker against an isolated desktop and fake login service."""
 import os
 from pathlib import Path
+import signal
 import socket
 import threading
+import time
 import subprocess
 import sys
 import unittest
@@ -134,6 +136,27 @@ class Guard(unittest.TestCase):
                 self.assertEqual(child.wait(1), 1)
         finally:
             saved.replace(path)
+
+    def test_fatal_partial_frame(self):
+        self.reply = b'{"locked":false}'
+        for action in ("invalid", "truncated", "stall"):
+            with self.subTest(action=action):
+                child = self.launch(LAB_LOGIN="pause")
+                self.assertEqual(read_record(child), {"t": "started"})
+                os.waitpid(child.pid, os.WUNTRACED)
+                if action == "invalid":
+                    child.stdin.write(b"\x00" * 4)
+                    child.stdin.flush()
+                elif action == "stall":
+                    time.sleep(5.1)  # The frame write deadline expires mid-record.
+                else:
+                    child.stdin.write(b"\x00")
+                    child.stdin.close()
+                child.send_signal(signal.SIGCONT)
+                self.assertEqual(child.wait(2), 1)
+                data = child.stdout.read()
+                self.assertEqual(len(data), 8)
+                self.assertEqual(data[4], 2)
 
     def test_revoke_partial_frame(self):
         self.reply = b'{"locked":false}'

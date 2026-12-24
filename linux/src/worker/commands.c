@@ -2,6 +2,7 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <jansson.h>
+#include <poll.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -83,7 +84,15 @@ const char *read_command(struct commands *c, struct video *v, int64_t now, bool 
     if (++c->count > 500) return "protocol_failed";
     json_t *obj = json_loadb((char *)c->buf + 5, target - 5, JSON_REJECT_DUPLICATES, NULL);
     if (!obj) return "protocol_failed";
-    const char *error = dispatch(c->input, v, obj);
+    // The host may have closed its end while we read or parsed this record.
+    struct pollfd host = {STDIN_FILENO, 0, 0};
+    const char *error = NULL;
+    if (poll(&host, 1, 0) < 0 || (host.revents & (POLLERR | POLLNVAL)))
+        error = "read_failed";
+    else if (host.revents & POLLHUP)
+        error = "protocol_failed";
+    else
+        error = dispatch(c->input, v, obj);
     json_decref(obj);
     c->used = c->target = 0;
     return error;

@@ -93,9 +93,10 @@ Digit0–Digit9, Numpad0–Numpad9, F1–F24 and the literal DOM names in
 
 ## Terminal outcomes
 
-Clean stdin EOF between records or a handled stop signal exits 0. Fatal
+Clean stdin EOF between records or a handled stop signal exits 0.
+Hangup with unread or incomplete commands discards them and exits 1. Fatal
 errors exit 1 and send `{"t":"error","code":"display_failed"}` with the
-applicable code below when the pipe is writable. The host must treat a
+applicable code below only between records when the pipe is writable. The host must treat a
 truncated output or unexpected EOF as failure even without an error record.
 
 | Code | Meaning |

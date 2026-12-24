@@ -16,6 +16,7 @@ type worker struct {
 	cmd     *exec.Cmd
 	input   *os.File
 	frames  chan wire.Record
+	needIDR chan struct{}
 	started chan struct{}
 	failed  chan string
 	revoked atomic.Bool
@@ -43,9 +44,13 @@ func launch(ctx context.Context, display string, control bool) (*worker, error) 
 	if err = cmd.Start(); err != nil {
 		return nil, err
 	}
-	w := &worker{cmd: cmd, input: in.(*os.File), frames: make(chan wire.Record, 2), started: make(chan struct{}), failed: make(chan string, 1)}
+	w := &worker{
+		cmd: cmd, input: in.(*os.File),
+		frames: make(chan wire.Record, 1), needIDR: make(chan struct{}, 1),
+		started: make(chan struct{}), failed: make(chan string, 1),
+	}
 	go func() {
-		ready := false
+		ready, waiting := false, false
 		for {
 			r, err := wire.ReadDesktop(out)
 			if err != nil {
@@ -78,12 +83,31 @@ func launch(ctx context.Context, display string, control bool) (*worker, error) 
 				w.revoke("protocol_failed")
 				return
 			}
-			// Keep the pipe draining to observe revocation even during a blocked send.
+			// Never block the reader behind a send. Once a frame is lost,
+			// discard its dependent deltas until a new IDR arrives.
+			key := r.Body[12]&1 != 0
+			if waiting && !key {
+				continue
+			}
 			select {
 			case w.frames <- r:
+				waiting = false
 			default:
-				w.revoke("write_failed")
-				return
+				// The writer may have just taken the queued frame.
+				select {
+				case <-w.frames:
+				default:
+				}
+				if key {
+					w.frames <- r
+					waiting = false
+					continue
+				}
+				waiting = true
+				select {
+				case w.needIDR <- struct{}{}:
+				default:
+				}
 			}
 		}
 	}()

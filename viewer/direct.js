@@ -4,6 +4,7 @@ function openRemote(address, code, onRecord, onClose, onRoute) {
   'use strict'
   let peer, dc, deadline, watchdog, frame, offset
   const pending = []
+  let pump, stalled
   let paired = false
   let active = false
   let closed = false
@@ -26,6 +27,8 @@ function openRemote(address, code, onRecord, onClose, onRoute) {
   function finish(reason) {
     if (closed) return
     closed = true
+    clearTimeout(pump)
+    pending.length = 0
     stopPeer()
     relay?.close()
     onRoute('')
@@ -42,9 +45,34 @@ function openRemote(address, code, onRecord, onClose, onRoute) {
     }
   }
 
+  function enqueue(body) {
+    // Adjacent absolute positions supersede each other. A button or key
+    // transition is a barrier, preserving the position of every click.
+    const type = JSON.parse(body).t
+    // Disconnect revokes unsent input. Keep only the route handshake.
+    if (type === 'bye') pending.length = pending[0]?.resume ? 1 : 0
+    const move = type === 'move'
+    if (move && pending.at(-1)?.move) pending.pop()
+    if (pending.length >= 128) return false
+    pending.push({body, move})
+    return true
+  }
+
+  function drain() {
+    if (closed || !pending.length) return
+    if (relay?.send(pending[0].body)) {
+      pending.shift()
+      stalled = undefined
+    } else {
+      stalled ??= performance.now()
+      if (performance.now() - stalled >= 5000) return finish('write_failed')
+    }
+    if (pending.length) pump = setTimeout(drain, 5)
+  }
+
   function send(body) {
     if (closed) return false
-    if (!active) return relay?.send(body) ?? false
+    if (!active) return pending.length ? enqueue(body) : relay?.send(body) ?? false
     try {
       if (dc?.readyState !== 'open' || dc.bufferedAmount > 65536) throw Error()
       dc.send(body)
@@ -53,9 +81,7 @@ function openRemote(address, code, onRecord, onClose, onRoute) {
       // Queue only commands the browser did not accept. Replaying any
       // previously sent message could duplicate clicks or key presses.
       fallback()
-      if (closed || pending.length >= 32) return false
-      pending.push(body)
-      return true
+      return !closed && enqueue(body)
     }
   }
 
@@ -71,10 +97,8 @@ function openRemote(address, code, onRecord, onClose, onRoute) {
       if (msg.t === 'relay') {
         stopPeer()
         active = false
-        if (!relay.send('{"t":"resume"}')) return finish('lost')
-        for (const command of pending.splice(0)) {
-          if (!relay.send(command)) return finish('lost')
-        }
+        pending.unshift({body:'{"t":"resume"}', resume:true})
+        drain()
         onRoute('Relay')
         return
       }

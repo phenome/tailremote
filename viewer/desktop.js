@@ -91,8 +91,10 @@ function bindInput(canvas, send, signal) {
   canvas.classList.add('interactive')
   const listen = (target, name, fn) => target.addEventListener(name, fn, {signal, passive:false})
   const emit = msg => { if (!signal.aborted) send(JSON.stringify(msg)) }
-  let pending
+  let pending, pointer, buttons = 0
   function release() {
+    pointer = undefined
+    buttons = 0
     cancelAnimationFrame(pending)
     emit({t:'release'})
   }
@@ -101,22 +103,29 @@ function bindInput(canvas, send, signal) {
     const clamp = n => Math.min(1, Math.max(0,n))
     emit({t:'move', x:clamp((event.clientX-rect.left)/rect.width), y:clamp((event.clientY-rect.top)/rect.height)})
   }
-  listen(canvas, 'pointermove', event => {
+  // Pointer Events report intermediate chord transitions as pointermove.
+  // The buttons bit order swaps DOM button numbers for right and middle.
+  const masks = [1, 4, 2, 8, 16]
+  for (const type of ['pointerdown','pointermove','pointerup']) listen(canvas, type, event => {
     if (!event.isPrimary) return
-    cancelAnimationFrame(pending)
-    pending = requestAnimationFrame(() => move(event))
-  })
-  for (const type of ['pointerdown','pointerup']) listen(canvas, type, event => {
-    if (!event.isPrimary || event.button < 0 || event.button > 4) return
-    event.preventDefault()
-    const down = type === 'pointerdown'
-    if (down) {
+    if (type === 'pointerdown') {
+      event.preventDefault()
       canvas.focus({preventScroll:true})
       canvas.setPointerCapture(event.pointerId)
+      pointer = event.pointerId
     }
     cancelAnimationFrame(pending)
+    const next = pointer === event.pointerId ? event.buttons & 31 : buttons
+    if (type === 'pointerup') pointer = undefined
+    if (buttons === next) {
+      pending = requestAnimationFrame(() => move(event))
+      return
+    }
     move(event)
-    emit({t:'button', button:event.button, down})
+    masks.forEach((mask, button) => {
+      if ((buttons ^ next) & mask) emit({t:'button', button, down:Boolean(next & mask)})
+    })
+    buttons = next
   })
   listen(canvas, 'contextmenu', event => event.preventDefault())
   listen(canvas, 'wheel', event => {

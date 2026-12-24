@@ -61,7 +61,9 @@ If direct fails, input is released and the viewer tries to resume over Tailcat.
   desktop worker and one-hour deadline across both routes. The link returns
   one JSON body per Read and frames each record sent with Send. Close
   interrupts both directions.
-  The host permits two pending frames and one in flight. Overload ends sharing.
+  The host keeps one pending frame and one in flight. On overflow it drops
+  stale video, skips dependent deltas and requests an IDR once the send
+  completes. It keeps draining worker output for errors during the send.
 * Only desktop launches the worker. It sends `{"t":"ready","control":false}`
   (or true for the local grant) after worker startup. The host sends ping
   every five seconds. The viewer sends `{"t":"pong"}`, `{"t":"bye"}` and
@@ -71,8 +73,10 @@ If direct fails, input is released and the viewer tries to resume over Tailcat.
   If a write is outstanding, close immediately to discard media. The viewer
   may then see connection loss instead of the worker error.
 * `openRemote(address, code, onRecord, onClose, onRoute)` wraps the WASM
-  pairing bridge. The route callback updates the label independently of
-  painting. After ready, create `openDesktop(control, send, fail)` and call
+  pairing bridge. Its close callback distinguishes dial failure (unreachable),
+  pair_write_failed, pair_read_failed, pair_invalid, denied and expired.
+  Only an explicit denial is shown as an access denial. The route callback
+  updates the label independently of painting. After ready, create `openDesktop(control, send, fail)` and call
   `channel.upgrade()` once. Records are JSON strings or Uint8Array video
   bodies starting with the sequence number. The desktop's `video(body)` decodes
   frames. Only a successful canvas paint reveals the desktop and enables input.

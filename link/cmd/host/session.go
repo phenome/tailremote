@@ -120,12 +120,14 @@ func desktop(parent context.Context, path stream, display string, control bool) 
 			return nil
 		}
 		var frames <-chan wire.Record
+		var needIDR <-chan struct{}
 		if ready && !busy && ping {
 			write(wire.Control(`{"t":"ping"}`))
 			ping = false
 		}
 		if ready && !busy {
 			frames = w.frames
+			needIDR = w.needIDR
 		}
 		select {
 		case <-ctx.Done():
@@ -139,6 +141,12 @@ func desktop(parent context.Context, path stream, display string, control bool) 
 			started = nil
 			ready = true
 			write(wire.Control(fmt.Sprintf(`{"t":"ready","control":%t}`, control)))
+		case <-needIDR:
+			// Wait for the previous write before asking for a recovery frame.
+			w.input.SetWriteDeadline(time.Now().Add(time.Second))
+			if wire.Control(`{"t":"idr"}`).Write(w.input) != nil {
+				return fail("write_failed")
+			}
 		case r := <-frames:
 			write(r)
 		case err := <-sent:

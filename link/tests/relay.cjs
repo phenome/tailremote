@@ -1,3 +1,4 @@
+const { readInvitation } = require('./invitation.cjs')
 // Offline Sway + private DERP fixture only. Never log credentials or URLs.
 const { chromium } = require('playwright-core')
 const { spawn } = require('node:child_process')
@@ -27,11 +28,10 @@ async function checkFailure(browser, mode) {
   const env = mode === 'session' ? {...process.env, XDG_SESSION_ID:'42'} : process.env
   const display = mode === 'display' ? 'HEADLESS-99' : 'HEADLESS-1'
   const host = spawn('script', ['-qec', 'exec ./host --display ' + display + ' ' + args, '/dev/null'], {cwd:folder, env})
-  let terminal = ''
-  host.stdout.on('data', part => terminal += part)
   const page = await browser.newPage({viewport:{width:320,height:640}})
   try {
-    await until(() => /Pairing code: [\w-]{43}/.test(terminal), 'host')
+    const terminal = await readInvitation(host.stdout)
+    const {link, code} = terminal
     await page.addInitScript(() => {
       window.RTCPeerConnection = undefined
       // Exercise the authenticated API directly for a forged view-only event.
@@ -51,8 +51,8 @@ async function checkFailure(browser, mode) {
       if (sockets.cut) return socket.close()
       sockets.push(socket, socket.connectToServer())
     })
-    await page.goto(terminal.match(/https:\/\/\S+/)[0])
-    await page.getByLabel('Pairing code').fill(terminal.match(/Pairing code: ([\w-]+)/)[1])
+    await page.goto(link)
+    await page.getByLabel('Pairing code').fill(code)
     await page.getByText('Connect', {exact:true}).click()
     const status = text => until(async () => (await page.getByRole('status').textContent()) === text, text, 30000)
       .catch(async () => { throw Error('Timeout waiting for ' + text + ' Got ' + await page.getByRole('status').textContent()) })
@@ -101,18 +101,40 @@ async function checkFailure(browser, mode) {
   }
 }
 
+// CAPTURE.md defines the named codes by the worker's literal mapping.
+// Check for extra names in either copy as well as missing ones, then send
+// every permitted code through Chromium, the real host and the worker.
+async function checkKeys(canvas) {
+  const source = path => readFileSync(path, 'utf8')
+  const names = [...source('../linux/src/tr_input_keyboard.c').matchAll(/\{\s*"([A-Za-z0-9]+)"\s*,\s*\d+\s*\}/g)]
+    .map(match => match[1]).sort()
+  assert.ok(names.includes('Escape') && names.includes('MediaStop'))
+  const host = source('cmd/host/commands.go').match(/namedKeys = strings\.Fields\(`([^`]+)`/)[1]
+  const viewer = source('../viewer/desktop.js').match(/keys = new Set\(`([^`]+)`/)[1]
+  for (const list of [host, viewer]) assert.deepEqual(list.trim().split(/\s+/).sort(), names)
+  const codes = [...names, ...Array.from('ABCDEFGHIJKLMNOPQRSTUVWXYZ', c => 'Key' + c)]
+  for (let n = 0; n < 10; n++) codes.push('Digit' + n, 'Numpad' + n)
+  for (let n = 1; n <= 24; n++) codes.push('F' + n)
+  const rejected = await canvas.evaluate(async (element, codes) => {
+    const accepted = code => !element.dispatchEvent(new KeyboardEvent('keyup', {code, cancelable:true}))
+    for (const code of codes) {
+      if (!accepted(code)) return code
+      await new Promise(resolve => setTimeout(resolve, 5))
+    }
+    return ['F0','F01','F25','Keya','KeyAA','Digit10','Numpad10','escape','Unidentified'].find(accepted)
+  }, codes)
+  assert.equal(rejected, undefined)
+}
+
 async function main() {
   const browser = await chromium.launch({
     executablePath: '/usr/bin/chromium',
     args: ['--ignore-certificate-errors-spki-list=' + process.env.PIN]
   })
   const host = spawn('script', ['-qec', 'exec ./host --display HEADLESS-1 --control', '/dev/null'], {cwd})
-  let terminal = ''
-  host.stdout.on('data', part => terminal += part)
   try {
-    await until(() => /Pairing code: [\w-]{43}/.test(terminal), 'host')
-    const link = terminal.match(/https:\/\/\S+/)[0]
-    const code = terminal.match(/Pairing code: ([\w-]+)/)[1]
+    const terminal = await readInvitation(host.stdout)
+    const {link, code} = terminal
     const page = await browser.newPage()
     // Make a direct connection impossible, including after integration.
     await page.addInitScript(() => { window.RTCPeerConnection = undefined })
@@ -130,7 +152,7 @@ async function main() {
     await page.getByText('Enter the pairing code from your host.', {exact:true}).waitFor()
     assert.deepEqual(workers(), [])
     await connect('A'.repeat(43))
-    await page.getByText('Link rejected.', {exact:true}).waitFor()
+    await page.getByText('Access denied. Check the pairing code.', {exact:true}).waitFor()
     assert.deepEqual(workers(), [])
     assert.equal(await page.locator('canvas').isVisible(), false)
     await connect(code)
@@ -151,12 +173,19 @@ async function main() {
       return pixels.size >= 4 && bytes > before + 1000
     }, 'moving fixture and DERP traffic')
     console.log('PASS relay denial without worker, live H.264 pixels over DERP')
+    await checkKeys(canvas)
     const start = events().length
     const rect = await canvas.boundingBox()
     await page.mouse.move(rect.x + rect.width/4, rect.y + rect.height/2)
     await page.mouse.down()
+    await page.mouse.down({button:'right'})
+    await page.mouse.up()
+    await page.mouse.up({button:'right'})
+    await until(() => /BUTTON down 1 .*BUTTON down 3 .*BUTTON up 1 .*BUTTON up 3 /s.test(events().slice(start)), 'chorded buttons')
+    const held = events().length
+    await page.mouse.down()
     await page.keyboard.down('F8')
-    const check = async text => until(() => events().slice(start).includes(text), text, 4000)
+    const check = async text => until(() => events().slice(held).includes(text), text, 4000)
     await check('BUTTON down 1 160 240')
     await check('KEY down F8 ')
     await page.getByText('Disconnect', {exact:true}).evaluate(button => button.click())

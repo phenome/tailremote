@@ -1,7 +1,7 @@
+const { readInvitation } = require('./invitation.cjs')
 // Only the static site is local. Keep credentials and raw diagnostics in memory.
 const { chromium } = require('playwright-core')
 const { spawn } = require('node:child_process')
-const { setTimeout: delay } = require('node:timers/promises')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const site = 'https://phenome.github.io/tailremote/'
@@ -28,8 +28,6 @@ printf '\000\000\000\020\001{"t":"started"}'
 cat >/dev/null
 `, {mode:0o755, flag:'wx'})
   const host = spawn('script', ['-qec', 'exec ./host --display HEADLESS-1', '/dev/null'], {cwd})
-  let terminal = ''
-  host.stdout.on('data', chunk => terminal += chunk)
   try {
     const page = await browser.newPage()
     const observed = []
@@ -64,9 +62,8 @@ cat >/dev/null
         source: sanitize(event.sourceFile), line: event.lineNumber, column: event.columnNumber
       }))
     })
-    for (let i = 0; i < 200 && !/Pairing code: [\w-]{43}/.test(terminal); i++) await delay(100)
-    const link = terminal.match(/https:\/\/phenome\.github\.io\/tailremote\/#\S+/)[0]
-    const code = terminal.match(/Pairing code: ([\w-]+)/)[1]
+    const terminal = await readInvitation(host.stdout)
+    const {link, code} = terminal
     const address = new URLSearchParams(link.split('#')[1]).get('a')
     await page.goto(link)
     assert.ok(page.url() === site)
