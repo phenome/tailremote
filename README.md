@@ -1,3 +1,70 @@
+# TailRemote over Tailcat · Omarchy preview
+
+[Download v0.1.0-tailcat.1](https://github.com/phenome/tailremote/releases/tag/v0.1.0-tailcat.1) · [Browser viewer](https://phenome.github.io/tailremote/) · [Rebuild and verify](link/release/README.md)
+
+This fork shares one Arch Linux x86-64 Hyprland output with one browser.
+No account, viewer installation or tailnet is needed. The release notes,
+bundled README and viewer's **Source code** link identify the exact
+corresponding source commit (AGPLv3). Only the Linux host is packaged here.
+
+### Start a session
+
+Download both the tarball and `SHA256SUMS` from the release above into a
+private directory. The unsigned checksum checks for corruption. From that
+directory in a private terminal **inside your local desktop**, run as your
+normal user, without sudo.
+
+```sh
+sha256sum -c SHA256SUMS &&
+  tar xzf tailremote-v0.1.0-tailcat.1-arch-x86_64.tar.gz &&
+  cd tailremote-v0.1.0-tailcat.1-arch-x86_64
+hyprctl monitors
+```
+
+Keep both executables together and writable only by you. No system install
+is needed. Replace `DP-1` with the exact output name from the monitor list.
+
+```sh
+./host --display DP-1
+```
+
+1. Sharing defaults to view only. To allow keyboard and pointer control of
+   **the entire login session**, start with `./host --display DP-1 --control`.
+2. Open the full private link in a trusted recent Chromium browser with
+   WebAssembly and WebCodecs H.264. Check that it starts with
+   `https://phenome.github.io/tailremote/#`. Send the independent code by a
+   different private channel. Enter it and select **Connect** within five minutes.
+3. Click the desktop to focus input. Some shortcuts stay local. The label
+   shows Relay or Direct. Press **Ctrl+C** in the host terminal or select
+   **Disconnect** in the viewer to stop. A session lasts at most one hour.
+   Restart for a new invitation after a claim, expiry or disconnect.
+
+### Before you share
+
+- Anyone with both secrets can connect first. The link fragment contains
+  a WireGuard key. Protect terminal history, clipboard and browser history.
+  Trust the peer, extensions, release publisher and the shared Pages origin,
+  including any service worker. Never post credentials or screens in issues.
+- Pairing requires public Tailcat services. An encrypted relay can see
+  endpoint metadata. WebRTC attempts a direct path using Google STUN and
+  can reveal addresses to the peer. If it fails the viewer tries the relay.
+- The [production worker](linux/CAPTURE.md) needs glibc, wayland, jansson,
+  systemd-libs, a local active logind session, Hyprland lock IPC and wlroots
+  screencopy. Use x264 or openh264 for software encoding. Control requires
+  libxkbcommon and virtual keyboard and pointer support.
+- **Stop sharing before locking or walking away.** Lock or uncertain session
+  state should end sharing. Polling can miss brief transitions and cannot
+  recall sent frames. The [Docker lab](link/tests/lab/README.md) simulates
+  login and Hyprland on Sway. Real Omarchy lock behavior, hardware encoding
+  and public network traversal need separate verification.
+
+See the [protocol and trust model](link/README.md) and [fork security notes](SECURITY.md).
+
+---
+
+<details>
+<summary>Original upstream README · downloads, apps and benchmarks below belong to upstream</summary>
+
 <div align="center">
 
 <br />
@@ -278,3 +345,6 @@ Built by <a href="https://lewiso.com/about">Lewis Orton</a> · <a href="https://
 </sub>
 
 </div>
+
+
+</details>

@@ -7,6 +7,9 @@ Annex B support. Use the [capture build instructions](../linux/CAPTURE.md)
 and place the production `tailremote-capture` beside `host`. Keep the
 directory writable only by trusted users. Never distribute the Sway test build.
 
+For a distributable preview, use the [Docker release build and validation](release/README.md).
+The raw development build below omits the release source pin and notices.
+
 Build inside a disposable Linux amd64 container with Go 1.27.4 or newer.
 From this directory run `./build.sh /out`. This produces `/out/host` and
 `/out/viewer/`. Publish only the contents of the viewer directory at

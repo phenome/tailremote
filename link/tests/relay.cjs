@@ -24,7 +24,7 @@ async function checkFailure(browser, mode) {
     copyFileSync(cwd + '/host', folder + '/host')
   }
   const args = control ? '--control' : ''
-  const env = mode === 'session' ? {...process.env, XDG_SESSION_ID:'42'} : process.env
+  const env = mode === 'session' ? {...process.env, XDG_SESSION_ID:'43'} : process.env
   const display = mode === 'display' ? 'HEADLESS-99' : 'HEADLESS-1'
   const host = spawn('script', ['-qec', 'exec ./host --display ' + display + ' ' + args, '/dev/null'], {cwd:folder, env})
   let terminal = ''
@@ -64,6 +64,10 @@ async function checkFailure(browser, mode) {
       await status('Cannot verify host session. Sharing stopped.')
     } else if (mode === 'missing') {
       await status('Could not start the desktop worker.')
+    } else if (mode === 'lock') {
+      await status('Viewing desktop')
+      require('node:fs').writeFileSync(process.env.LAB_LOCK_FILE, 'locked')
+      await status('Host session locked. Sharing stopped.')
     } else if (mode === 'eof') {
       await status('Viewing desktop')
       assert.equal(workers().length, 1)
@@ -174,6 +178,7 @@ async function main() {
     console.log('PASS keyboard, pointer and held input release on disconnect')
     await page.close()
     for (const mode of ['display', 'missing', 'session', 'eof', 'view-only', 'loss', 'offline']) await checkFailure(browser, mode)
+    if (process.env.LAB_LOCK_FILE) await checkFailure(browser, 'lock')
   } finally {
     host.kill()
     await browser.close()

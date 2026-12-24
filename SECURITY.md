@@ -1,5 +1,18 @@
 # Security Policy
 
+## Tailcat preview in this fork
+
+The [private-link host and viewer](link/README.md) use public Tailcat
+infrastructure, encrypted relay traffic and optional direct WebRTC with
+Google STUN. Trust the viewer origin and the peer. Stop before locking.
+The preview archive has an unsigned checksum. Never post private links,
+pairing codes, credentials, screen captures or sensitive logs in public issues.
+
+The policy below describes upstream products. Its network, telemetry and
+signature claims and upstream support contact do not cover this fork.
+
+---
+
 ## Security Model
 
 TailRemote is designed around peer-to-peer, end-to-end encrypted remote access:
