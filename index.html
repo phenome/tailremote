@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://tailcat.dev/derpmap.json wss://*.ipn.dev; style-src 'self'; img-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pair a device · TailRemote</title>
+<script src="./desktop.js"></script>
+<script src="./direct.js"></script>
+<script src="./pair.js"></script>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<div class="shell">
+<header><svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#b3f8d1"/><path d="M10 12h20v13H10zM15 29h10M20 25v4" fill="none" stroke="#14372b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/></svg>TailRemote</header>
+<main>
+<div class="route" aria-hidden="true">
+<svg viewBox="0 0 232 64" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+<rect x="4" y="6" width="52" height="52" rx="16"/><rect x="18" y="22" width="24" height="16" rx="2"/><path d="M30 38v5m-6 0h12"/>
+<path stroke-dasharray="2 6" d="M64 32h36m32 0h36"/>
+<path d="M108 30h16v12h-16zM111 30v-4a5 5 0 0 1 10 0v4"/>
+<rect x="176" y="6" width="52" height="52" rx="16"/><rect x="190" y="22" width="24" height="20" rx="2"/><path d="M190 28h24m-20-3h1"/>
+</svg>
+</div>
+<h1>Pair a device</h1>
+<p role="status" aria-live="polite">Viewer failed to load.</p>
+<section hidden>
+<label for="code">Pairing code</label>
+<input id="code" type="password" maxlength="43" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Enter your code">
+<button id="connect">Connect</button>
+</section>
+<div id="details" hidden><strong id="route"></strong><span id="grant"></span></div>
+<canvas hidden tabindex="0" aria-label="Remote desktop"></canvas>
+<button id="disconnect" hidden>Disconnect</button>
+</main>
+<footer><span>Private session via Tailcat</span><a href="https://github.com/phenome/tailremote/tree/8b93d8d8b9065f888e278bb5fb77d5be0d0dcad3" rel="noreferrer">Source code ↗</a><a href="./LICENSE.txt">License</a><a href="./NOTICES.txt">Notices</a></footer>
+</div>
+</body>
+</html>
