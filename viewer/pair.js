@@ -9,7 +9,10 @@
   const invite = /^#v=1&a=(tc[A-Za-z0-9_-]{1,510})&e=([1-9]\d{9})$/.exec(fragment)
   const errors = {
     invalid: 'Invalid private link.',
-    denied: 'Link rejected.',
+    denied: 'Access denied. Check the pairing code.',
+    pair_write_failed: 'Could not send the pairing code.',
+    pair_read_failed: 'Could not read the pairing response.',
+    pair_invalid: 'Invalid pairing response.',
     expired: 'Link expired. Create a new link.',
     unreachable: 'Cannot reach host or relay.',
     lost: 'Connection lost. Sharing stopped.',
@@ -91,7 +94,7 @@
       channel = null
       stop()
       status.textContent = leaving ? 'Disconnected.' : errors[failure || reason] || errors.lost
-      if (!leaving && !failure && ['denied', 'unreachable'].includes(reason)) {
+      if (!leaving && !failure && ['denied', 'unreachable', 'pair_write_failed', 'pair_read_failed', 'pair_invalid'].includes(reason)) {
         section.hidden = false
         field.focus()
       }

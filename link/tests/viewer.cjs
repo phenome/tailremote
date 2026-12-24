@@ -1,3 +1,4 @@
+const { readInvitation } = require('./invitation.cjs')
 const { chromium } = require('playwright-core')
 const { spawn } = require('node:child_process')
 const { setTimeout: delay } = require('node:timers/promises')
@@ -31,8 +32,6 @@ printf '\000\000\000\020\001{"t":"started"}'
 cat >/dev/null
 `, {mode:0o755, flag:'wx'})
   const host = spawn('script', ['-qec', './host --display HEADLESS-1 >../stdout 2>../stderr', '/dev/null'], { cwd: dir })
-  let terminal = ''
-  host.stdout.on('data', chunk => terminal += chunk)
   const observed = []
   const sockets = []
   async function open(url, failRead = false) {
@@ -55,11 +54,8 @@ cat >/dev/null
     await landing.waitForURL(site, {timeout: 2000})
     await expectStatus(landing, 'Invalid private link.')
     await expectStatus(await open(site + '#v=1&a=tcBAD&k=secret&e=123'), 'Invalid private link.')
-    for (let i = 0; i < 150 && !terminal.includes('Pairing code:'); i++) await delay(100)
-    assert.ok(/https:\/\/phenome\.github\.io\/tailremote\/#v=1&a=tc[\w-]+&e=\d+\s/.test(terminal))
-    assert.ok(/Pairing code: [\w-]{43}\s/.test(terminal))
-    const link = terminal.match(/https:\/\/\S+/)[0]
-    const code = terminal.match(/Pairing code: ([\w-]+)/)[1]
+    const terminal = await readInvitation(host.stdout)
+    const {link, code} = terminal
     const address = new URLSearchParams(link.split('#')[1]).get('a')
     assert.ok(!link.includes(code))
     const probe = spawn('./probe', [], {cwd: process.argv[2], stdio: ['pipe', 'inherit', 'inherit']})
@@ -69,6 +65,27 @@ cat >/dev/null
     await expectStatus(await open(link, true), 'Viewer failed to load.')
     await expectStatus(await open(link.replace(address, 'tcBAD')), 'Invalid private link.')
     await expectStatus(await open(link.replace(/e=\d+$/, 'e=1000000000')), 'Link expired. Create a new link.')
+    // Exercise the real route wrapper and retry UI at the WASM close boundary.
+    const retry = await open(link)
+    await expectStatus(retry, prompt)
+    for (const [reason, message] of [
+      ['pair_write_failed', 'Could not send the pairing code.'],
+      ['pair_read_failed', 'Could not read the pairing response.'],
+      ['pair_invalid', 'Invalid pairing response.'],
+      ['expired', 'Link expired. Create a new link.']
+    ]) {
+      await retry.evaluate(reason => {
+        window.openTailcat = (address, code, record, close) => {
+          queueMicrotask(() => close(reason))
+          return {close() {}}
+        }
+      }, reason)
+      await retry.getByLabel('Pairing code').fill('invalid')
+      await retry.getByText('Connect', {exact:true}).click()
+      await expectStatus(retry, message)
+    }
+    assert.equal(await retry.getByLabel('Pairing code').isVisible(), false)
+    await retry.close()
     const viewer = await open(link)
     await viewer.evaluate(() => {
       window.violations = []
@@ -84,7 +101,7 @@ cat >/dev/null
     assert.ok(!observed.some(s => s.includes('tailcat.dev')))
     await field.fill('A'.repeat(43))
     await connect.click()
-    await expectStatus(viewer, 'Link rejected.')
+    await expectStatus(viewer, 'Access denied. Check the pairing code.')
     assert.ok(!terminal.includes('Paired'))
     await field.fill(code)
     await connect.click()
@@ -110,8 +127,8 @@ cat >/dev/null
     assert.equal(host.exitCode, 0)
     assert.ok(terminal.includes('Sharing stopped.'))
     await cannotJoin()
-    assert.equal(terminal.split(code).length, 2)
-    assert.equal(terminal.split(address).length, 2)
+    assert.equal(terminal.occurrences(code), 1)
+    assert.equal(terminal.occurrences(address), 1)
     assert.ok(!observed.some(text => text.includes(code) || text.includes(address)))
     console.log('PASS Chromium pairing, denial, single viewer, disconnect, expiry, load failure, unreachable and secret handling')
   } finally {

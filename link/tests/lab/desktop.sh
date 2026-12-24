@@ -86,6 +86,11 @@ if [[ -z $1 ]]; then
   bash tests/host.sh "$bin/host"
 fi
 export NODE_PATH=/work/node_modules PATH=/work:$PATH
+if [[ -z $1 && ! -d /release && -x /work/host.test ]]; then
+  /work/host.test -test.v
+  /work/wire.test -test.v
+  LD_LIBRARY_PATH=/work/lib node --test tests/*.test.cjs
+fi
 export SSL_CERT_FILE="$bin/cert.pem"
 PIN=$(cd "$bin" && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 \
   -nodes -days 1 -subj /CN=tailcat.dev \

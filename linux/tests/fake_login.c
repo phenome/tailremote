@@ -1,5 +1,6 @@
 /* Lab-only libsystemd boundary. The worker still connects to real Unix peers. */
 #include <errno.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <systemd/sd-bus.h>
@@ -59,7 +60,7 @@ int sd_bus_open_system(sd_bus **bus) { return sd_bus_new(bus); }
 int sd_bus_get_property_trivial(sd_bus *bus, const char *dest, const char *path,
                                 const char *iface, const char *member,
                                 sd_bus_error *error, char type, void *out) {
-    if (shortened || scenario("failed") || strcmp(path, "/org/freedesktop/login1/session/_342"))
+    if ((shortened && scenario("partial")) || scenario("failed") || strcmp(path, "/org/freedesktop/login1/session/_342"))
         return -EIO;
     if (!strcmp(member, "Active")) *(int *)out = !scenario("inactive");
     else if (!strcmp(member, "LockedHint")) *(int *)out = scenario("locked");
@@ -69,10 +70,12 @@ int sd_bus_get_property_trivial(sd_bus *bus, const char *dest, const char *path,
 
 /* Force a short media write even on a tiny, highly compressible desktop. */
 ssize_t write(int fd, const void *data, size_t size) {
-    if (fd == STDOUT_FILENO && scenario("partial") && !shortened && size > 8 &&
+    if (fd == STDOUT_FILENO && (scenario("partial") || scenario("pause")) && !shortened && size > 8 &&
         ((const unsigned char *)data)[4] == 2) {
         shortened = 1;
-        size = 8;
+        ssize_t n = syscall(SYS_write, fd, data, 8);
+        if (scenario("pause")) raise(SIGSTOP);
+        return n;
     }
     return syscall(SYS_write, fd, data, size);
 }

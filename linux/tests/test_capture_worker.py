@@ -1,6 +1,7 @@
 """Exercise the worker over its pipes. Run --sway only inside an isolated lab."""
 import json
 import os
+import signal
 import struct
 import subprocess
 import sys
@@ -86,17 +87,47 @@ class Worker(unittest.TestCase):
 
     @sway
     def test_backpressure(self):
-        for malformed in (True, False):
-            child = self.launch("--display", "HEADLESS-1", pipesize=4096)
-            self.assertEqual(read_record(child), {"t": "started"})
-            time.sleep(0.25)
-            if malformed:
-                send(child, t="quality", fps=-1, bps=500000)
-                time.sleep(0.05)
-                self.failure(child, "protocol_failed")
-            else:
-                child.stdin.close()
-                self.assertEqual(child.wait(2), 0)
+        for action in ("invalid", "eof", "stall"):
+            with self.subTest(action=action):
+                child = self.launch("--display", "HEADLESS-1", pipesize=4096)
+                self.assertEqual(read_record(child), {"t": "started"})
+                time.sleep(.25)
+                if action == "invalid":
+                    send(child, t="quality", fps=-1, bps=500000)
+                elif action == "eof":
+                    child.stdin.close()
+                # Do not free pipe space for an error path to drain media.
+                self.assertEqual(child.wait(6 if action == "stall" else 2), int(action != "eof"))
+                data = child.stdout.read()
+                self.assertEqual(data[4], 2)
+                size, = struct.unpack(">I", data[:4])
+                if size + 4 > len(data):
+                    self.assertEqual(len(data), 4096)
+                elif action == "eof":
+                    self.assertEqual(len(data), size + 4)
+                else:
+                    code = "protocol_failed" if action == "invalid" else "write_failed"
+                    status = data[size+4:]
+                    self.assertEqual(status[4], 1)
+                    self.assertEqual(struct.unpack(">I", status[:4])[0], len(status) - 4)
+                    self.assertEqual(json.loads(status[5:]), {"t": "error", "code": code})
+
+    @sway
+    def test_disconnect_with_backlog(self):
+        child = self.launch("--display", "HEADLESS-1", "--control")
+        self.assertEqual(read_record(child), {"t": "started"})
+        read_record(child)
+        log, start = hold_input(child)
+        child.send_signal(signal.SIGSTOP)
+        os.waitpid(child.pid, os.WUNTRACED)
+        for _ in range(8):
+            send(child, t="key", code="F9", down=True, mods=0)
+            send(child, t="key", code="F9", down=False, mods=0)
+        child.stdin.close()
+        child.send_signal(signal.SIGCONT)
+        self.assertEqual(child.wait(2), 1)
+        check_released(log, start)
+        self.assertNotIn("F9", log.read_text()[start:])
 
     @sway
     def test_decode(self):
@@ -148,7 +179,10 @@ class Worker(unittest.TestCase):
             self.assertEqual(read_record(child), {"t": "started"})
             read_record(child)
             child.stdin.write(data)
-            child.stdin.close()
+            if len(data) < 4:
+                child.stdin.close()
+            else:
+                child.stdin.flush()
             self.failure(child, "protocol_failed")
         for msg in (dict(t="move", x=1.01, y=0), dict(t="wheel", dx=0, dy=1001),
                     dict(t="button", button=5, down=True), dict(t="button", button=0, down=1),

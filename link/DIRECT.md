@@ -34,6 +34,11 @@ On fallback the host sends a relay marker and ignores stale commands until
 the browser replies with resume on the same ordered stream. Each transition
 requests an IDR and releases held input for control sessions. Neither side
 replays commands accepted by the old transport or opens a new invitation.
+While waiting for the relay marker, the viewer holds up to 128 unsent
+commands and coalesces consecutive absolute moves. It sends resume first,
+then drains commands in order at most once every 5 ms. A full WASM queue
+leaves the command pending for retry for up to five seconds. Disconnect
+discards any unsent input.
 
 ## Offline desktop verification
 

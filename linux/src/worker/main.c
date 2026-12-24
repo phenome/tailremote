@@ -45,26 +45,6 @@ static const char *check_access(struct session *session, struct video *v) {
     return error;
 }
 
-/* Never splice an error into an access unit already on the pipe. Give a
- * draining host a short grace period after input has been revoked. */
-static void report(const char *error, struct video *v, size_t offset, struct session *session) {
-    struct record *r = atomic_load(&v->pending);
-    int64_t deadline = now_ms() + 500;
-    while (!stopping && now_ms() < deadline) {
-        struct pollfd out = {1, POLLOUT, 0};
-        if (poll(&out, 1, 25) <= 0) continue;
-        if (!offset) {
-            status(error);
-            return;
-        }
-        if (check_access(session, v)) return;
-        ssize_t n = write(1, r->data + offset, r->size - offset);
-        if (n <= 0) return;
-        offset += n;
-        if (offset == r->size) offset = 0;
-    }
-}
-
 static const char *run(struct video *v, struct commands *commands, bool control,
                        struct session *session, size_t *offset) {
     bool started = false;
@@ -118,7 +98,11 @@ static const char *run(struct video *v, struct commands *commands, bool control,
         state = check_access(session, v);
         if (state) return state;
         if (stopping) break;
-        if (fds[0].revents) {
+        if (fds[0].revents & (POLLERR | POLLNVAL)) return "read_failed";
+        // A closed host revokes queued commands, even when POLLIN is also set.
+        if (fds[0].revents & POLLHUP)
+            return commands->used || (fds[0].revents & POLLIN) ? "protocol_failed" : NULL;
+        if (fds[0].revents & POLLIN) {
             bool eof = false;
             const char *err = read_command(commands, v, now_ms(), started, &eof);
             if (err || eof) return err;
@@ -191,13 +175,10 @@ int main(int argc, char **argv) {
         }
     }
     if (display) wl_display_disconnect(display);
-    bool revoked = error && (!strcmp(error, "session_locked") || !strcmp(error, "session_failed"));
-    if (revoked) {
-        if (!offset) status(error);
-        close(STDOUT_FILENO); /* Never finish even a single partial frame. */
-    }
+    // Never finish a partial frame or splice a status into its payload.
+    if (error && !offset) status(error);
+    close(STDOUT_FILENO);
     tr_input_destroy(commands.input);
-    if (error && !revoked) report(error, &v, offset, &session);
     sd_bus_unref(session.bus);
     free(session.path);
     video_destroy(&v);

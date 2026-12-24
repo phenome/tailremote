@@ -1,3 +1,4 @@
+const { readInvitation } = require('./invitation.cjs')
 // Run last. The final session takes the entire offline DERP fixture down.
 const { chromium } = require('playwright-core')
 const { spawn } = require('node:child_process')
@@ -59,8 +60,6 @@ async function hold(page, x) {
 async function exercise(browser, mode) {
   const cutRelay = mode === 'cut-relay'
   const host = spawn('script', ['-qec', 'exec ./host --display HEADLESS-1 --control', '/dev/null'], {cwd: process.argv[2]})
-  let terminal = ''
-  host.stdout.on('data', chunk => terminal += chunk)
   const page = await browser.newPage()
   let stopped
   try {
@@ -72,19 +71,20 @@ async function exercise(browser, mode) {
         }
       }
     })
-    for (let i = 0; i < 150 && !terminal.includes('Pairing code:'); i++) await delay(100)
-    await page.goto(terminal.match(/https:\/\/\S+/)[0])
+    const terminal = await readInvitation(host.stdout)
+    const {link, code} = terminal
+    await page.goto(link)
     const connect = page.getByRole('button', {name: 'Connect', exact: true})
     const field = page.getByLabel('Pairing code')
     await field.fill('invalid')
     await connect.click()
-    await page.getByText('Link rejected.', {exact:true}).waitFor()
+    await page.getByText('Access denied. Check the pairing code.', {exact:true}).waitFor()
     assert.equal(await page.evaluate(() => !!window.peer), false)
     if (lab) {
       assert.equal(findProcess('tailremote-capture'), undefined)
       assert.equal(await page.locator('canvas').isVisible(), false)
     }
-    await field.fill(terminal.match(/Pairing code: ([\w-]+)/)[1])
+    await field.fill(code)
     await connect.click()
     await page.getByText('Direct', {exact:true}).waitFor({timeout:15000})
     if (mode === 'worker-eof') {
@@ -136,8 +136,25 @@ async function exercise(browser, mode) {
       console.log('PASS direct traffic after DERP shutdown', {kind, sent, received})
     } else {
       if (lab) released = await hold(page, 160)
+      stopped = Number(findProcess('fixture'))
+      assert.ok(stopped > 1)
+      process.kill(stopped, 'SIGSTOP')
       await page.evaluate(() => peer.close())
+      await page.getByText('Reconnecting…', {exact:true}).waitFor({timeout:3000})
+      const start = events().length
+      await page.locator('canvas').evaluate(async canvas => {
+        const rect = canvas.getBoundingClientRect()
+        for (let i = 0; i < 70; i++) {
+          canvas.dispatchEvent(new PointerEvent('pointermove', {isPrimary:true,
+            clientX:rect.left + rect.width*(i+1)/140, clientY:rect.top+rect.height/2}))
+          await new Promise(resolve => requestAnimationFrame(resolve))
+        }
+      })
+      await page.keyboard.press('F10')
+      process.kill(stopped, 'SIGCONT')
+      stopped = undefined
       await page.getByText('Relay', {exact:true}).waitFor({timeout:12000})
+      if (lab) await until(() => /MOVE 320 240.*KEY down F10 .*KEY up F10 /s.test(events().slice(start)), 'queued input after fallback')
     }
     if (lab) {
       if (!cutRelay) {
