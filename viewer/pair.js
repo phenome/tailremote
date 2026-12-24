@@ -13,6 +13,20 @@
     expired: 'Link expired. Create a new link.',
     unreachable: 'Cannot reach host or relay.',
     lost: 'Connection lost. Sharing stopped.',
+    worker_failed: 'Could not start the desktop worker.',
+    startup_timeout: 'Desktop startup timed out.',
+    display_failed: 'Selected display unavailable.',
+    capture_failed: 'Desktop capture failed.',
+    encoder_failed: 'Video encoding failed.',
+    input_failed: 'Remote input unavailable.',
+    session_locked: 'Host session locked. Sharing stopped.',
+    session_failed: 'Cannot verify host session. Sharing stopped.',
+    control_denied: 'Control denied by host.',
+    protocol_failed: 'Invalid desktop command. Sharing stopped.',
+    read_failed: 'Desktop read failed. Sharing stopped.',
+    write_failed: 'Desktop write failed. Sharing stopped.',
+    decode_failed: 'Cannot decode H.264 video in this browser.',
+    video_timeout: 'No video received from host.',
     load: 'Viewer failed to load.'
   }
   const prompt = 'Enter the pairing code from your host.'
@@ -36,24 +50,47 @@
     if (expired()) return status.textContent = errors.expired
     status.textContent = prompt
     section.hidden = false
-    let channel
+    let channel, desktop, failure
     let leaving = false
+    function stop() {
+      desktop?.close()
+      desktop = null
+      disconnect.hidden = true
+    }
+    function fail(reason) {
+      if (failure || leaving) return
+      failure = reason
+      stop()
+      status.textContent = errors[reason] || errors.lost
+      channel?.close()
+    }
+    function send(message) {
+      if (!channel?.send(message)) fail('write_failed')
+    }
     function onRecord(body) {
+      if (leaving || failure) return
+      if (body instanceof Uint8Array) {
+        if (!desktop) return fail('read_failed')
+        return desktop.video(body)
+      }
       const msg = JSON.parse(body)
       if (msg.t === 'paired') {
-        status.textContent = 'Paired. Desktop sharing is not available in this build.'
+        status.textContent = 'Paired. Starting desktop…'
         disconnect.hidden = false
+      } else if (msg.t === 'ready' && typeof msg.control === 'boolean' && !desktop) {
+        status.textContent = 'Paired. Waiting for video…'
+        desktop = openDesktop(msg.control, 'Relay', send, fail)
       } else if (msg.t === 'ping') {
-        channel.send('{"t":"pong"}')
+        send('{"t":"pong"}')
       } else {
-        channel.close()
+        fail(msg.t === 'error' && Object.hasOwn(errors, msg.code) ? msg.code : 'read_failed')
       }
     }
     function onClose(reason) {
       channel = null
-      disconnect.hidden = true
-      status.textContent = leaving ? 'Disconnected.' : errors[reason]
-      if (!leaving && ['denied', 'unreachable'].includes(reason)) {
+      stop()
+      status.textContent = leaving ? 'Disconnected.' : errors[failure || reason] || errors.lost
+      if (!leaving && !failure && ['denied', 'unreachable'].includes(reason)) {
         section.hidden = false
         field.focus()
       }
@@ -77,13 +114,14 @@
     field.onkeydown = event => { if (event.key === 'Enter') connect.click() }
     disconnect.onclick = () => {
       leaving = true
-      disconnect.hidden = true
+      stop()
       status.textContent = 'Disconnecting…'
       channel.send('{"t":"bye"}')
       setTimeout(() => channel?.close(), 2000)
     }
     window.addEventListener('pagehide', () => {
       field.value = ''
+      stop()
       channel?.close()
     })
   })

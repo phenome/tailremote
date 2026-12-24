@@ -6,6 +6,7 @@
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pair a device · TailRemote</title>
+<script src="./desktop.js"></script>
 <script src="./pair.js"></script>
 <link rel="stylesheet" href="./style.css">
 </head>
@@ -28,6 +29,8 @@
 <input id="code" type="password" maxlength="43" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Enter your code">
 <button id="connect">Connect</button>
 </section>
+<div id="details" hidden><strong id="route"></strong><span id="grant"></span></div>
+<canvas hidden tabindex="0" aria-label="Remote desktop"></canvas>
 <button id="disconnect" hidden>Disconnect</button>
 </main>
 <footer><span>Private session via Tailcat</span><a href="https://github.com/phenome/tailremote" rel="noreferrer">Source code ↗</a></footer>

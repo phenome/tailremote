@@ -1,7 +1,10 @@
-# TailRemote private pairing
+# TailRemote private desktop
 
-This Linux x86-64 command only pairs devices. It never starts the legacy host
-or a desktop worker. No desktop, input, direct route or video is advertised.
+A Linux x86-64 host shares one Wayland output through an authenticated
+Tailcat relay. The viewer needs a secure context and WebCodecs with H.264
+Annex B support. Use the [capture build instructions](../linux/CAPTURE.md)
+and place the production `tailremote-capture` beside `host`. Keep the
+directory writable only by trusted users. Never distribute the Sway test build.
 
 Build inside a disposable Linux amd64 container with Go 1.27.4 or newer.
 From this directory run `./build.sh /out`. This produces `/out/host` and
@@ -12,10 +15,12 @@ release provide the corresponding source at the release revision, the AGPL
 license and dependency notices including Tailcat's BSD license.
 
 Run `./host --display DP-1` as the desktop user from a private terminal.
-The display name and optional `--control` flag are local selections reserved
-for desktop integration. This build validates the name's syntax only. Control
-will allow access to the entire session, even when sharing a single display.
-Ctrl+C stops the process.
+Use the exact name of a local output. The default is view only. Add
+`--control` to permit keyboard and pointer control of the entire session.
+Click the visible desktop to focus it. Browser and OS shortcuts can intercept
+keys. Stopping the host with Ctrl+C or pressing Disconnect ends the session.
+Check lock integration on the target compositor before sharing sensitive
+material. Stop sharing before using a locker without verified revocation.
 
 Open the terminal's private link on another trusted device. Send the separate
 code through a different private channel and enter it in the password field.
@@ -39,26 +44,39 @@ The relay can observe endpoint metadata. Use only with trusted peers.
   Four pending attempts, five seconds each, burst six with one token every
   two seconds. A closed listener looks unreachable. Create a new invitation
   after teardown.
-* `internal/wire` uses a big-endian uint32 byte count including one kind
-  byte. Only kind 1 UTF-8 JSON objects are currently accepted (512 bytes for
-  hello, 65536 otherwise, absolute record cap 4194304). The host rejects
-  binary viewer records. Extend the host-to-viewer reader separately for
-  media. Preserve a single writer per transport and bounded queues.
-* `cmd/host/session.go` starts **after** admission. It sends
-  `{"t":"paired","ends":UNIX_SECONDS}`, pings every five seconds and accepts
-  `{"t":"pong"}` or `{"t":"bye"}`. The one-hour cap and 20-second timeout
-  end this session. Attach worker startup and signaling here. Only announce
-  desktop readiness after worker startup, and video after a frame paints.
-* `cmd/wasm/main_js.go` exposes `validTailcat(address)` and
-  `openTailcat(address, code, onRecord, onClose)`. The returned handle has
-  `send(jsonString)` and `close()`. JSON strings exclude framing. The
-  bridge owns hello and calls onRecord with paired and later messages.
-  Drop the handle on onClose. `../viewer/pair.js` owns browser lifecycle.
-* Direct transport must carry both input and video independently of the
-  relay after authenticated bootstrap. Bind its peer to the authenticated
-  signaling exchange. Give each path the same local grant and cancellation
-  rules. Coordinate ownership, input sequencing and release before switching
-  paths. Never open a second admission stream to recover a session.
+* `internal/wire` uses a big-endian uint32 count including a one-byte kind.
+  Kind 1 carries UTF-8 JSON objects (hello 512 bytes, controls up to 65536,
+  desktop commands up to 512). Only worker and host output may contain kind
+  2. Its body begins with u32 sequence, u64 monotonic microseconds and u8
+  flags followed by Annex B, as specified in [CAPTURE.md](../linux/CAPTURE.md).
+  Count is capped at 4194304. Use `wire.ReadControl` for viewer input and
+  `wire.ReadDesktop` for host output. `wire.Record{Kind, Body}.Write(w)`
+  includes framing.
+* `session` sends `{"t":"paired","ends":UNIX_SECONDS}` after authentication.
+  This is the host transport selection point. Pass the selected path to
+  `desktop(ctx, path, display, control)` under the one-hour context. Implement
+  `stream.Read() ([]byte,error)` returning a single validated JSON body,
+  `Send(wire.Record) error` with a bounded write deadline, and
+  `Close() error` interrupting a concurrent read and write. One write may
+  run alongside one read. Never queue media after close or revocation.
+  The host permits two pending frames and one in flight. Overload ends sharing.
+* Only desktop launches the worker. It sends `{"t":"ready","control":false}`
+  (or true for the local grant) after worker startup. The host sends ping
+  every five seconds. The viewer sends `{"t":"pong"}`, `{"t":"bye"}` and
+  worker commands. Missing pong for 20 seconds ends sharing. Worker errors
+  use `{"t":"error","code":"…"}`. Launch failure is `worker_failed`,
+  startup timeout is `startup_timeout`, truncated output is `read_failed`.
+  If a write is outstanding, close immediately to discard media. The viewer
+  may then see connection loss instead of the worker error.
+* `openTailcat(address, code, onRecord, onClose)` owns hello. Its handle has
+  `send(jsonString)` returning a boolean and `close()`. Drop it on close.
+  In `viewer/pair.js`, select transport at paired, before ready. Feed
+  `onRecord` JSON strings or a Uint8Array of the video body starting with
+  sequence, without count or kind. Supply the selected route label to
+  `openDesktop(control, route, send, fail)`. Its `video(body)` method decodes
+  frames. Only a successful canvas paint reveals the desktop and enables input.
+  Call `close()` on teardown. Keep one authenticated owner for both directions
+  and never reopen admission to recover a path.
 
 ## Offline browser test
 
@@ -74,5 +92,8 @@ DERP server on loopback with Docker DNS overrides and an ephemeral certificate.
 Only the test client trusts the fixture certificate. The host and WASM have
 no test flags. Never publish the fixture, private key or test output.
 `tests/run.sh` takes the directory containing host, viewer, fixture and probe.
-Use the same offline topology to add desktop tests. This checks neither live
-Pages deployment nor public DERP performance.
+The pairing suite runs a copy of the host beside a temporary startup-only fixture.
+Run `link/tests/lab/run.sh "$PWD" tests/relay.cjs` from the repository root
+for the [isolated desktop suite](tests/lab/README.md). It disables WebRTC,
+observes DERP traffic alongside changing canvas pixels, checks real GTK input
+and cuts the relay. These tests cover neither live Pages nor public DERP.

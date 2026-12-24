@@ -4,7 +4,7 @@ const { setTimeout: delay } = require('node:timers/promises')
 const assert = require('node:assert/strict')
 const site = 'https://phenome.github.io/tailremote/'
 const prompt = 'Enter the pairing code from your host.'
-const paired = 'Paired. Desktop sharing is not available in this build.'
+const paired = 'Paired. Waiting for video…'
 const unreachable = 'Cannot reach host or relay.'
 
 async function expectStatus(page, message) {
@@ -20,7 +20,17 @@ async function main() {
     executablePath: '/usr/bin/chromium',
     args: ['--ignore-certificate-errors-spki-list=' + process.env.PIN]
   })
-  const host = spawn('script', ['-qec', './host --display HEADLESS-1 >stdout 2>stderr', '/dev/null'], { cwd: process.argv[2] })
+  // Pairing tests also run against a guarded build without a login session.
+  // Keep its production worker untouched and test the real desktop in relay.cjs.
+  const fs = require('node:fs')
+  const dir = fs.mkdtempSync(process.argv[2] + '/pair-')
+  fs.copyFileSync(process.argv[2] + '/host', dir + '/host')
+  fs.writeFileSync(dir + '/tailremote-capture', String.raw`#!/bin/sh
+test "$*" = "--display HEADLESS-1" || exit 1
+printf '\000\000\000\020\001{"t":"started"}'
+cat >/dev/null
+`, {mode:0o755, flag:'wx'})
+  const host = spawn('script', ['-qec', './host --display HEADLESS-1 >../stdout 2>../stderr', '/dev/null'], { cwd: dir })
   let terminal = ''
   host.stdout.on('data', chunk => terminal += chunk)
   const observed = []
@@ -101,6 +111,7 @@ async function main() {
     console.log('PASS Chromium pairing, denial, single viewer, disconnect, expiry, load failure, unreachable and secret handling')
   } finally {
     host.kill()
+    fs.rmSync(dir, {recursive:true})
     await browser.close()
   }
 }

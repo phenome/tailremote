@@ -112,6 +112,7 @@ func connect(ctx context.Context, addr tailcat.Addr, code string, queue <-chan s
 		return "denied"
 	}
 	record.Invoke(string(first))
+	writeFailed := make(chan struct{})
 	go func() {
 		for {
 			select {
@@ -120,6 +121,7 @@ func connect(ctx context.Context, addr tailcat.Addr, code string, queue <-chan s
 			case msg := <-queue:
 				c.SetWriteDeadline(time.Now().Add(5 * time.Second))
 				if wire.WriteControl(c, []byte(msg)) != nil {
+					close(writeFailed)
 					cancel()
 					return
 				}
@@ -128,10 +130,21 @@ func connect(ctx context.Context, addr tailcat.Addr, code string, queue <-chan s
 	}()
 	for {
 		c.SetReadDeadline(time.Now().Add(20 * time.Second))
-		msg, err := wire.ReadControl(c, wire.MaxJSON)
+		msg, err := wire.ReadDesktop(c)
 		if err != nil {
+			select {
+			case <-writeFailed:
+				return "write_failed"
+			default:
+			}
 			return "lost"
 		}
-		record.Invoke(string(msg))
+		if msg.Kind == wire.Video {
+			data := js.Global().Get("Uint8Array").New(len(msg.Body))
+			js.CopyBytesToJS(data, msg.Body)
+			record.Invoke(data)
+		} else {
+			record.Invoke(string(msg.Body))
+		}
 	}
 }
