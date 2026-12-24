@@ -1,0 +1,49 @@
+# Direct desktop transport
+
+Start with the admitted Tailcat connection. Send the paired response before
+calling `direct.Open(ctx, conn, control)`. The link owns that connection until
+Close or context cancellation. Use Read for viewer commands and pass one
+complete framed record to Write. Keep admission, lifetime, the control grant,
+input validation and capture in the same session across route changes.
+
+Load direct.js before pair.js. The returned handle from
+`openRemote(address, code, onRecord, onClose, onRoute)` wraps openTailcat.
+Call `channel.upgrade()` once the desktop is ready. This is a no-op before
+pairing. The route callback receives Relay, Direct or an empty string on close.
+Keep the route visible only while sharing and update it on every change.
+
+The browser sends one SDP offer through the authenticated stream. The host
+answers on that stream. Both use the browser/Pion DTLS fingerprint checks and
+a single reliable ordered data channel, negotiated ID 0. Each side allows two
+seconds to gather candidates. The browser abandons negotiation after 12 seconds.
+The host closes unused negotiation state 25 seconds after pairing, including
+desktop startup. JSON input uses text messages. Host records use ordered binary
+messages of up to 16 KiB each, with the usual length and kind at the beginning
+of each record.
+
+Both peers contact stun.l.google.com:19302 for address discovery. STUN can
+observe public addresses, and the paired peer may learn local addresses.
+No TURN servers are configured. With no usable candidate pair or unavailable
+WebRTC, the session stays on Tailcat.
+
+The host switches on a direct ready message and confirms over the same channel.
+Only the active path can deliver desktop commands. A standby Tailcat record
+keeps the WASM read deadline alive. Its loss does not end a direct session.
+On fallback the host sends a relay marker and ignores stale commands until
+the browser replies with resume on the same ordered stream. Each transition
+requests an IDR and releases held input for control sessions. Neither side
+replays commands accepted by the old transport or opens a new invitation.
+
+## Offline desktop verification
+
+Run from the combined desktop checkout in Docker with the lab images.
+
+```sh
+link/tests/lab/run.sh "$PWD" tests/direct.cjs
+```
+
+The test uses real Chromium, private DERP, the moving Sway fixture and the
+adjacent worker. It checks denial, host shutdown, direct failure with held
+input, relay recovery and desktop control after suspending DERP for longer
+than the session heartbeat timeout. Browser data channel counters must increase
+in both directions. The isolated bridge tests local ICE, not public NAT or STUN.
