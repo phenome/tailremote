@@ -1,0 +1,20 @@
+:root { color-scheme: dark; font: 16px/1.5 system-ui,sans-serif; color:#f4faf9; background:#0c1316 }
+* { box-sizing:border-box }
+body { margin:0; background:radial-gradient(ellipse at top,#18302f,transparent 65%) }
+.shell { min-height:100svh; display:grid; grid-template-rows:auto 1fr auto; padding:clamp(18px,4vw,48px); max-width:1200px; margin:auto }
+header,footer { display:flex; align-items:center; gap:12px }
+header { font-size:21px; font-weight:650; letter-spacing:-.8px }
+header svg { width:36px }
+main { width:min(100%,440px); justify-self:center; align-self:center; text-align:center; background:#152024; border:1px solid #304044; border-radius:24px; padding:clamp(24px,5vw,44px); margin:40px 0; box-shadow:0 22px 72px #0003 }
+.route svg { color:#9debc1; width:min(100%,212px) }
+h1 { font-size:clamp(26px,5vw,34px); letter-spacing:-1.3px; line-height:1.2; margin:26px 0 10px }
+p { margin:0; color:#b9c8cb; text-wrap:balance }
+section { text-align:left; margin-top:32px }
+label,footer { font-size:14px }
+input,button { width:100%; font:inherit; padding:13px 16px; border-radius:11px }
+input { margin-top:8px; border:1px solid #415258; background:#0d171a }
+button { margin-top:18px; font-weight:650; border:0; background:#aff4cf; color:#14372b; cursor:pointer }
+button:hover { background:#c9ffe2 }
+:focus-visible { outline:3px solid #7dd9f2; outline-offset:3px }
+footer { flex-wrap:wrap; justify-content:space-between; color:#a1b4b6 }
+a { color:inherit; text-underline-offset:4px }
