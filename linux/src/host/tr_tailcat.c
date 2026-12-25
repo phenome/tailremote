@@ -1,9 +1,9 @@
 #include "tr_host_internal.h"
-#include "tr_proc.h"
 #include "tr_settings.h"
 #include "util/tr_proc_internal.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
 #include <spawn.h>
@@ -12,8 +12,11 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define TR_TAILCAT_HELPER     "tailremote-tailcat"
 #define TR_TAILCAT_RESTART_MS 5000
+
+/* tr_tailcat_helper.S */
+extern const unsigned char tr_tailcat_helper[];
+extern const uint64_t tr_tailcat_helper_size;
 
 /* Neither a URL nor an error means that Tailcat is starting. */
 static void set_state(tr_host_t *host, const char *url, const char *error) {
@@ -88,8 +91,34 @@ static bool load_key(tr_host_t *host) {
     return true;
 }
 
+/* The helper as a file without a name, which is gone when nothing uses it. On
+   disk, unlike in a memfd, the kernel can drop the parts that are not in use. */
+static int open_helper(void) {
+    int out = open("/var/tmp", O_TMPFILE | O_WRONLY | O_CLOEXEC, 0700);
+    if (out < 0) return -1;
+    uint64_t at = 0;
+    ssize_t n = 0;
+    while (at < tr_tailcat_helper_size && (n = write(out, tr_tailcat_helper + at, tr_tailcat_helper_size - at)) >= 0) {
+        at += (uint64_t)n;
+    }
+    int fd = -1;
+    if (n >= 0) {
+        char path[32];
+        snprintf(path, sizeof(path), "/proc/self/fd/%d", out);
+        fd = open(path, O_RDONLY | O_CLOEXEC);
+    }
+    int err = errno;
+    close(out); /* a file open for writing cannot run */
+    errno = err;
+    return fd;
+}
+
 /* Follow the helper until it exits (true) or tr_tailcat_stop is called (false). */
-static bool run_helper(tr_host_t *host) {
+static bool run_helper(tr_host_t *host, int *program) {
+    if (*program < 0 && (*program = open_helper()) < 0) {
+        set_failure(host, "Could not write Tailcat to /var/tmp", strerror(errno));
+        return true;
+    }
     int in[2], out[2];
     bool have_in = tr_proc_open_cloexec_pipe(in) == 0;
     if (!have_in || tr_proc_open_cloexec_pipe(out) != 0) {
@@ -101,20 +130,21 @@ static bool run_helper(tr_host_t *host) {
         return true;
     }
     pid_t pid = 0;
-    char *argv[] = { TR_TAILCAT_HELPER, NULL };
+    char *argv[] = { "tailremote-tailcat", NULL };
     posix_spawn_file_actions_t files;
     posix_spawn_file_actions_init(&files);
     posix_spawn_file_actions_adddup2(&files, in[0], STDIN_FILENO);
     posix_spawn_file_actions_adddup2(&files, out[1], STDOUT_FILENO);
-    posix_spawn_file_actions_addclosefrom_np(&files, 3);
-    int err = posix_spawnp(&pid, TR_TAILCAT_HELPER, &files, NULL, argv, environ);
+    posix_spawn_file_actions_adddup2(&files, *program, 3);
+    posix_spawn_file_actions_addclosefrom_np(&files, 4);
+    int err = posix_spawn(&pid, "/proc/self/fd/3", &files, NULL, argv, environ);
     posix_spawn_file_actions_destroy(&files);
     close(in[0]);
     close(out[1]);
 
     bool stopped = false;
     if (err != 0) {
-        set_failure(host, "Could not start Tailcat", strerror(err));
+        set_failure(host, "Could not run Tailcat from /var/tmp", strerror(err));
     } else {
         /* The helper exits when this pipe closes, even if the host is killed. */
         dprintf(in[1], "%u %s %s\n", (unsigned)tailhttp_port(host->tailcat_http),
@@ -169,9 +199,11 @@ static bool run_helper(tr_host_t *host) {
 static void *tailcat_thread_main(void *arg) {
     tr_host_t *host = (tr_host_t *)arg;
     struct pollfd stop = { .fd = host->tailcat_stop[0], .events = POLLIN };
-    while (run_helper(host)) {
+    int program = -1;
+    while (run_helper(host, &program)) {
         if (poll(&stop, 1, TR_TAILCAT_RESTART_MS) > 0) break;
     }
+    if (program >= 0) close(program);
     return NULL;
 }
 
@@ -179,8 +211,8 @@ void tr_tailcat_start(tr_host_t *host) {
     char secret[65];
     if (!host->tailcat_http) {
         set_state(host, "", "Could not open a local port for Tailcat");
-    } else if (!tr_proc_find_in_path(TR_TAILCAT_HELPER)) {
-        set_state(host, "", "Tailcat is not installed");
+    } else if (tr_tailcat_helper_size == 0) {
+        set_state(host, "", "This build does not include Tailcat");
     } else if (!host->tailcat_key[0] && !load_key(host)) {
         return;
     } else if (!tr_host_generate_random_hex(secret, 32)) {

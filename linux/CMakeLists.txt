@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(TailRemoteLinux LANGUAGES C)
+project(TailRemoteLinux LANGUAGES C ASM)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -142,6 +142,7 @@ set(TR_LINUX_SOURCES
   src/host/tr_host_sessions.c
   src/host/tr_host_transfer.c
   src/host/tr_tailcat.c
+  src/host/tr_tailcat_helper.S
   src/host/tr_update.c
   src/capture/tr_capture_hypr.c
   src/capture/tr_capture_displays.c
@@ -212,6 +213,13 @@ target_compile_definitions(tailremote PRIVATE
   TAILREMOTE_HAS_VAAPI=1
   _GNU_SOURCE
 )
+set(TAILCAT_HELPER "" CACHE FILEPATH "Program from tailcat/build.sh to embed; without it the host has no Tailcat")
+if(TAILCAT_HELPER)
+  set_source_files_properties(src/host/tr_tailcat_helper.S PROPERTIES
+    COMPILE_DEFINITIONS "TAILCAT_HELPER=\"${TAILCAT_HELPER}\""
+    OBJECT_DEPENDS "${TAILCAT_HELPER}"
+  )
+endif()
 target_compile_options(tailremote PRIVATE
   -Wall -Wextra -Werror
   $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>

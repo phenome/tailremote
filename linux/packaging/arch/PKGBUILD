@@ -25,11 +25,12 @@ build() {
     CXXFLAGS="${CXXFLAGS//-fexceptions/}"
     CXXFLAGS="${CXXFLAGS//-fno-omit-frame-pointer/}"
     export CFLAGS CXXFLAGS
+    bash "${root}/tailcat/build.sh" "${srcdir}/tailcat"
     cmake -S "${root}/linux" -B "${srcdir}/build" -G Ninja \
         -DCMAKE_BUILD_TYPE=Release \
-        -DTAILREMOTE_VERSION="${pkgver}"
+        -DTAILREMOTE_VERSION="${pkgver}" \
+        -DTAILCAT_HELPER="${srcdir}/tailcat/tailremote-tailcat"
     cmake --build "${srcdir}/build"
-    bash "${root}/tailcat/build.sh" "${srcdir}/tailcat"
 }
 
 check() {
@@ -41,7 +42,6 @@ package() {
     install -Dm755 "${srcdir}/build/tailremote" "${pkgdir}/usr/bin/tailremote"
     strip --strip-all -R .comment -R .note.gnu.gold-version -R .note.ABI-tag \
         "${pkgdir}/usr/bin/tailremote"
-    install -Dm755 "${srcdir}/tailcat/tailremote-tailcat" "${pkgdir}/usr/bin/tailremote-tailcat"
     install -Dm644 "${srcdir}/tailcat/viewer/THIRD_PARTY_LICENSES.md" \
         "${pkgdir}/usr/share/licenses/${pkgname}/THIRD_PARTY_LICENSES.md"
     install -Dm644 "${root}/linux/packaging/tailremote-host.service" \

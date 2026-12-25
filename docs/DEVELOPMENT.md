@@ -30,13 +30,13 @@ Requires CMake, Ninja, GCC, `wayland`, `wayland-protocols`, `libpipewire`, `wl-c
 
 ```sh
 ./tailrtc/scripts/build_mbedtls_min.sh
-cmake -S linux -B linux/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+bash tailcat/build.sh "$PWD/linux/build/tailcat"
+cmake -S linux -B linux/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTAILCAT_HELPER="$PWD/linux/build/tailcat/tailremote-tailcat"
 cmake --build linux/build
 ctest --test-dir linux/build --output-on-failure
-bash tailcat/build.sh "$PWD/linux/build/tailcat"
 ```
 
-The last step runs the helper's tests and writes `tailremote-tailcat`, which must be in the host's `PATH`, and the page in `viewer/`.
+`tailcat/build.sh` runs the helper's tests and builds the helper, which goes into the `tailremote` executable, and the page in `viewer/`. The host runs the helper as its own process, from an unnamed file in `/var/tmp`. Without `TAILCAT_HELPER`, `tailremote` builds as upstream does, and its Tailcat tab says that this build does not include Tailcat.
 
 ### Slim WebRTC Source Build (macOS Benchmark / Receiver Harness Only)
 Production macOS, Windows, and Linux builds use the in-tree C `tailrtc/` engine. If you want to run the macOS head-to-head `MediaTransport` benchmark against libwebrtc M158 as a reference receiver:

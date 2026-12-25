@@ -7,6 +7,7 @@
 #undef NDEBUG
 #include <arpa/inet.h>
 #include <assert.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <stdio.h>
 #include <signal.h>
@@ -207,6 +208,22 @@ static int rotate_link(tr_host_t *host, uint16_t port) {
     return send_http(port, req).status;
 }
 
+/* Stands in for tr_tailcat_helper.S */
+unsigned char tr_tailcat_helper[256];
+uint64_t tr_tailcat_helper_size;
+
+static void set_helper(const char *text) {
+    tr_tailcat_helper_size = strlen(text);
+    assert(tr_tailcat_helper_size <= sizeof(tr_tailcat_helper));
+    memcpy(tr_tailcat_helper, text, tr_tailcat_helper_size);
+}
+
+static int count_fds(void) {
+    int n = 0;
+    for (int fd = 0; fd < 1024; ++fd) n += fcntl(fd, F_GETFD) >= 0;
+    return n;
+}
+
 /* What a new host process does */
 static void restart_tailcat(tr_host_t *host) {
     tr_tailcat_stop(host);
@@ -215,10 +232,9 @@ static void restart_tailcat(tr_host_t *host) {
 }
 
 static void test_tailcat(tr_host_t *host, const char *dir, uint16_t main_port) {
-    char helper[512], pid[512], link[512], next[512];
-    snprintf(helper, sizeof(helper), "%s/tailremote-tailcat", dir);
+    char pid[512], link[512], next[512];
     snprintf(pid, sizeof(pid), "%s/pid", dir);
-    assert(setenv("PATH", dir, 1) == 0);
+    assert(setenv("TEST_DIR", dir, 1) == 0);
 
     tr_tailcat_start(host);
     wait_tailcat(host, "Could not open a local port for Tailcat", false, link, sizeof(link));
@@ -235,21 +251,29 @@ static void test_tailcat(tr_host_t *host, const char *dir, uint16_t main_port) {
     close(fd);
 
     tr_tailcat_start(host);
-    wait_tailcat(host, "Tailcat is not installed", false, link, sizeof(link));
+    wait_tailcat(host, "This build does not include Tailcat", false, link, sizeof(link));
 
-    write_text(helper, "#!/missing\n");
-    assert(chmod(helper, 0700) == 0);
+    set_helper("#!/missing\n");
+    int fds = count_fds();
     tr_tailcat_start(host);
-    wait_tailcat(host, "Could not start Tailcat: No such file or directory", false, link, sizeof(link));
+    wait_tailcat(host, "Could not run Tailcat from /var/tmp: No such file or directory", false, link, sizeof(link));
     tr_tailcat_stop(host);
+    struct rlimit old_limit, no_files;
+    assert(getrlimit(RLIMIT_FSIZE, &old_limit) == 0);
+    no_files = (struct rlimit){ 0, old_limit.rlim_max };
+    signal(SIGXFSZ, SIG_IGN);
+    assert(setrlimit(RLIMIT_FSIZE, &no_files) == 0);
+    tr_tailcat_start(host);
+    wait_tailcat(host, "Could not write Tailcat to /var/tmp: File too large", false, link, sizeof(link));
+    tr_tailcat_stop(host);
+    assert(setrlimit(RLIMIT_FSIZE, &old_limit) == 0);
 
-    write_text(helper, "#!/bin/sh\n"
-                       "echo $$ >${0%/*}/pid\n"
-                       "read port secret key\n"
-                       "echo '!not yet'\n"
-                       "echo link:$port:${key%:7} ${key%:7}:7\n"
-                       "read wait\n");
-    assert(chmod(helper, 0700) == 0);
+    set_helper("#!/bin/sh\n"
+               "echo $$ >\"$TEST_DIR/pid\"\n"
+               "read port secret key\n"
+               "echo '!not yet'\n"
+               "echo link:$port:${key%:7} ${key%:7}:7\n"
+               "read wait\n");
     tr_tailcat_start(host);
     wait_tailcat(host, "link:", true, link, sizeof(link));
 
@@ -283,13 +307,14 @@ static void test_tailcat(tr_host_t *host, const char *dir, uint16_t main_port) {
     wait_tailcat(host, "link:", true, link, sizeof(link));
     assert(strcmp(link, next) != 0);
     tr_tailcat_stop(host);
+    for (int i = 0; i < 100 && count_fds() != fds; ++i) usleep(10000); /* the server's last connection */
+    assert(count_fds() == fds);
 }
 
 static void test_stable_link(tr_host_t *host, const char *dir, uint16_t main_port) {
     char path[600], settings[512], link[512], next[512], stored[TR_TAILCAT_KEY_CAP], old[TR_TAILCAT_KEY_CAP];
     snprintf(path, sizeof(path), "%s/tailcat.key", dir);
     snprintf(settings, sizeof(settings), "%s", getenv("TAILREMOTE_SETTINGS_PATH"));
-    assert(setenv("PATH", dir, 1) == 0);
     assert(access(path, F_OK) != 0);
 
     /* Without the option the file does not matter */
@@ -350,9 +375,10 @@ static void test_stable_link(tr_host_t *host, const char *dir, uint16_t main_por
     snprintf(stored, sizeof(stored), "%s", host->tailcat_key);
     assert(strcmp(stored + 64, ":7") == 0 && has_text(path, stored));
     gen = host->direct_auth_gen;
-    assert(setrlimit(RLIMIT_FSIZE, &no_files) == 0);
+    assert(unlink(path) == 0 && mkdir(path, 0700) == 0);
     assert(rotate_link(host, main_port) == 500);
-    assert(setrlimit(RLIMIT_FSIZE, &old_limit) == 0);
+    assert(rmdir(path) == 0);
+    write_text(path, stored);
     wait_tailcat(host, link, false, next, sizeof(next));
     assert(has_text(path, stored) && host->direct_auth_gen == gen);
     snprintf(next, sizeof(next), "%s/folder", dir);
@@ -364,12 +390,12 @@ static void test_stable_link(tr_host_t *host, const char *dir, uint16_t main_por
 
     /* If the old key cannot be stored again, its link works but the error stays until it can */
     assert(tr_tailcat_rotate(host, old, next, sizeof(next)));
-    assert(setrlimit(RLIMIT_FSIZE, &no_files) == 0);
+    assert(unlink(path) == 0 && mkdir(path, 0700) == 0);
     tr_tailcat_undo_rotate(host, old);
     assert(host->tailcat_started);
     usleep(300000);
-    wait_tailcat(host, "Could not write tailcat.key: File too large", false, next, sizeof(next));
-    assert(setrlimit(RLIMIT_FSIZE, &old_limit) == 0);
+    wait_tailcat(host, "Could not write tailcat.key: Is a directory", false, next, sizeof(next));
+    assert(rmdir(path) == 0);
     tr_tailcat_stop(host);
     tr_tailcat_start(host);
     wait_tailcat(host, link, false, next, sizeof(next));
@@ -378,7 +404,7 @@ static void test_stable_link(tr_host_t *host, const char *dir, uint16_t main_por
     tr_tailcat_stop(host);
     tailhttp_stop(host->tailcat_http);
     tailhttp_destroy(host->tailcat_http);
-    snprintf(next, sizeof(next), "cd '%s' && /bin/rm -rf folder folder.lock pid tailremote-tailcat tailcat.key", dir);
+    snprintf(next, sizeof(next), "cd '%s' && rm -rf folder folder.lock pid tailcat.key", dir);
     (void)!system(next);
 }
 
