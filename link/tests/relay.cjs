@@ -114,7 +114,7 @@ async function checkKeys(canvas) {
     .map(match => match[1]).sort()
   assert.ok(names.includes('Escape') && names.includes('MediaStop'))
   const host = source('cmd/host/commands.go').match(/namedKeys = strings\.Fields\(`([^`]+)`/)[1]
-  const viewer = source('../viewer/desktop.js').match(/keys = new Set\(`([^`]+)`/)[1]
+  const viewer = source('../viewer/desktop.js').match(/privateKeys = new Set\(`([^`]+)`/)[1]
   for (const list of [host, viewer]) assert.deepEqual(list.trim().split(/\s+/).sort(), names)
   const codes = [...names, ...Array.from('ABCDEFGHIJKLMNOPQRSTUVWXYZ', c => 'Key' + c)]
   for (let n = 0; n < 10; n++) codes.push('Digit' + n, 'Numpad' + n)
