@@ -8,6 +8,10 @@ import (
 	"github.com/go-json-experiment/json/jsontext"
 )
 
+func validDisplayName(name string) bool {
+	return name != "" && len(name) <= 63 && !strings.ContainsRune(name, 0)
+}
+
 // The native endpoint receives only scoped commands. Decode input here so
 // both the encoded and decoded size limits apply before native dispatch.
 func bridgeCommand(msg string, control bool) (string, uint32, string) {
@@ -46,7 +50,7 @@ func bridgeCommand(msg string, control bool) (string, uint32, string) {
 			var body struct {
 				Display string `json:"displayID"`
 			}
-			if json.Unmarshal(req.Body, &body, json.RejectUnknownMembers(true)) != nil || len(body.Display) == 0 || len(body.Display) > 63 || strings.ContainsRune(body.Display, 0) {
+			if json.Unmarshal(req.Body, &body, json.RejectUnknownMembers(true)) != nil || !validDisplayName(body.Display) {
 				return "", 0, bad
 			}
 		case "create", "mode":
@@ -60,7 +64,7 @@ func bridgeCommand(msg string, control bool) (string, uint32, string) {
 			if json.Unmarshal(req.Body, &body, json.RejectUnknownMembers(true)) != nil ||
 				body.Width == nil || body.Height == nil || body.HiDPI == nil ||
 				(body.Display != nil) != (req.Op == "mode") ||
-				body.Display != nil && (json.Unmarshal(body.Display, &name) != nil || name == "" || len(name) > 63 || strings.ContainsRune(name, 0)) {
+				body.Display != nil && (json.Unmarshal(body.Display, &name) != nil || !validDisplayName(name)) {
 				return "", 0, bad
 			}
 		case "stream", "stats", "stop":

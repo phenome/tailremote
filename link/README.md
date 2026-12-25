@@ -56,8 +56,8 @@ Only the trusted launcher can reset the route. The native host retains
 the last response for reconciliation during a route change.
 
 V2 video records prepend a big-endian uint32 epoch to the preview header.
-The viewer drops stale epochs, waits for a new keyframe, and reports
-`presented` after the video element presents it. Input carries the epoch
+The viewer drops stale epochs and waits for a new keyframe. With a control
+grant it reports `presented` after the video element presents that frame. Input carries the epoch
 and canonical base64 of a bounded upstream input packet. The launcher
 decodes up to 200 bytes and sends the native endpoint a byte array.
 The native host checks the grant, active output binding, epoch, input

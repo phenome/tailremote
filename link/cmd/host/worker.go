@@ -28,10 +28,7 @@ func launch(ctx context.Context, display string, control bool) (*worker, error) 
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(filepath.Join(filepath.Dir(exe), "tailremote-host"), "--tailcat-stdio")
-	if preview == "true" {
-		cmd = exec.Command(filepath.Join(filepath.Dir(exe), "tailremote-capture"))
-	}
+	cmd := exec.Command(filepath.Join(filepath.Dir(exe), protocol.executable), protocol.args...)
 	if display != "" {
 		cmd.Args = append(cmd.Args, "--display", display)
 	}
@@ -51,13 +48,9 @@ func launch(ctx context.Context, display string, control bool) (*worker, error) 
 	if err = cmd.Start(); err != nil {
 		return nil, err
 	}
-	capacity := 1
-	if preview != "true" {
-		capacity = 6
-	}
 	w := &worker{
 		cmd: cmd, input: in.(*os.File),
-		frames: make(chan wire.Record, capacity), needIDR: make(chan struct{}, 1),
+		frames: make(chan wire.Record, protocol.capacity), needIDR: make(chan struct{}, 1),
 		started: make(chan wire.Record, 1), failed: make(chan string, 1),
 	}
 	go func() {
@@ -77,12 +70,12 @@ func launch(ctx context.Context, display string, control bool) (*worker, error) 
 					Code string `json:"code"`
 				}
 				if json.Unmarshal(r.Body, &m) == nil {
-					if preview != "true" && m.T == "bridge" && !ready && string(r.Body) == fmt.Sprintf(`{"t":"bridge","v":2,"control":%t,"pinned":%t}`, control, display != "") {
+					if protocol.bridge && m.T == "bridge" && !ready && string(r.Body) == fmt.Sprintf(`{"t":"bridge","v":2,"control":%t,"pinned":%t}`, control, display != "") {
 						ready = true
 						w.started <- r
 						continue
 					}
-					if preview != "true" && ready && (m.T == "result" || m.T == "sync" || m.T == "display_lost") {
+					if protocol.bridge && ready && (m.T == "result" || m.T == "sync" || m.T == "display_lost") {
 						select {
 						case w.frames <- r:
 						default:
@@ -91,7 +84,7 @@ func launch(ctx context.Context, display string, control bool) (*worker, error) 
 						}
 						continue
 					}
-					if preview == "true" && m.T == "started" && !ready {
+					if !protocol.bridge && m.T == "started" && !ready {
 						ready = true
 						w.started <- wire.Control(fmt.Sprintf(`{"t":"ready","control":%t}`, control))
 						continue
@@ -104,39 +97,24 @@ func launch(ctx context.Context, display string, control bool) (*worker, error) 
 				w.revoke("protocol_failed")
 				return
 			}
-			if !ready || (preview != "true" && len(r.Body) <= 17) {
+			if !ready || len(r.Body) <= protocol.keyOffset+1 {
 				w.revoke("protocol_failed")
 				return
 			}
 			// Never block the reader behind a send. Once a frame is lost,
 			// discard its dependent deltas until a new IDR arrives.
-			if preview != "true" {
-				// Reserve room for RPC replies, even behind a stalled video write.
-				key := r.Body[16]&1 != 0
-				if waiting && !key {
-					continue
-				}
-				if len(w.frames) >= 2 {
-					waiting = true
-					select {
-					case w.needIDR <- struct{}{}:
-					default:
-					}
-					continue
-				}
+			key := r.Body[protocol.keyOffset]&1 != 0
+			if waiting && !key {
+				continue
+			}
+			if len(w.frames) < protocol.videoLimit {
 				w.frames <- r
 				waiting = false
 				continue
 			}
-			key := r.Body[12]&1 != 0
-			if waiting && !key {
-				continue
-			}
-			select {
-			case w.frames <- r:
-				waiting = false
-			default:
-				// The writer may have just taken the queued frame.
+			if !protocol.bridge {
+				// Only preview queues contain exclusively video. Replace
+				// a stale frame with an IDR if the writer is still busy.
 				select {
 				case <-w.frames:
 				default:
@@ -146,12 +124,13 @@ func launch(ctx context.Context, display string, control bool) (*worker, error) 
 					waiting = false
 					continue
 				}
-				waiting = true
-				select {
-				case w.needIDR <- struct{}{}:
-				default:
-				}
 			}
+			waiting = true
+			select {
+			case w.needIDR <- struct{}{}:
+			default:
+			}
+
 		}
 	}()
 	return w, nil
@@ -165,7 +144,7 @@ func (w *worker) revoke(code string) {
 
 func (w *worker) stop() {
 	timer := time.AfterFunc(12*time.Second, func() {
-		if w.cmd.Process.Kill() == nil && preview != "true" {
+		if w.cmd.Process.Kill() == nil && protocol.bridge {
 			fmt.Fprintln(os.Stderr, "Could not remove virtual display. Host cleanup timed out.")
 		}
 	})

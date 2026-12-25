@@ -30,7 +30,11 @@ WebRTC, the session stays on Tailcat.
 The host switches on a direct ready message and confirms over the same channel.
 Only the active path can deliver desktop commands. A standby Tailcat record
 keeps the WASM read deadline alive. Its loss does not end a direct session.
-After revoking input, the host uses SendTerminal for the final error.
+Revocation closes worker input and discards queued media. With an outstanding
+write the preview closes immediately. V2 allows up to 200 ms for that one
+record to finish. A timeout or write failure closes the connection without
+appending an error. Otherwise the host attempts SendTerminal for up to 1.5 s
+and allows up to one second for the viewer to close after a successful send.
 While direct is active it sends the same notice on both authenticated paths.
 The viewer accepts that notice even during fallback and closes both routes.
 A transport failure alone conveys no lock state.

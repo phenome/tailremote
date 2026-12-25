@@ -58,6 +58,10 @@ func (s *slowRelay) Send(r wire.Record) error {
 
 // Re-execute the test binary at the public adjacent-worker boundary.
 func TestMain(m *testing.M) {
+	bridge := len(os.Args) == 4 && os.Args[1] == "--tailcat-stdio"
+	if bridge {
+		os.Args = os.Args[1:]
+	}
 	if len(os.Args) != 3 || os.Args[1] != "--display" {
 		os.Exit(m.Run())
 	}
@@ -65,6 +69,9 @@ func TestMain(m *testing.M) {
 		body := make([]byte, 14)
 		binary.BigEndian.PutUint32(body, sequence)
 		body[12] = key
+		if bridge {
+			body = append([]byte{0, 0, 0, 1}, body...)
+		}
 		if (wire.Record{Kind: wire.Video, Body: body}).Write(os.Stdout) != nil {
 			os.Exit(1)
 		}
@@ -75,10 +82,18 @@ func TestMain(m *testing.M) {
 			os.Exit(1)
 		}
 	}
-	wire.Control(`{"t":"started"}`).Write(os.Stdout)
+	if bridge {
+		wire.Control(`{"t":"bridge","v":2,"control":false,"pinned":true}`).Write(os.Stdout)
+	} else {
+		wire.Control(`{"t":"started"}`).Write(os.Stdout)
+	}
 	frame(1, 1)
 	// The test sends this only once frame 1 is in flight.
-	expect(`{"t":"quality","fps":8,"bps":500000}`)
+	if bridge {
+		expect(`{"t":"sync","nonce":1}`)
+	} else {
+		expect(`{"t":"quality","fps":8,"bps":500000}`)
+	}
 	for seq := uint32(2); seq <= 5; seq++ {
 		frame(seq, 0)
 	}
@@ -94,8 +109,8 @@ func TestMain(m *testing.M) {
 }
 
 func TestSlowRelay(t *testing.T) {
-	preview = "true"
-	defer func() { preview = "" }()
+	original := protocol
+	defer func() { protocol = original }()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -105,8 +120,16 @@ func TestSlowRelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.Remove(path)
-	for _, mode := range []string{"resume", "revoke", "draining"} {
+	host := filepath.Join(filepath.Dir(exe), "tailremote-host")
+	if err := os.Link(exe, host); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(host)
+	for _, mode := range []string{"resume", "revoke", "draining", "bridge-blocked"} {
 		t.Run(mode, func(t *testing.T) {
+
+			bridge := mode == "draining" || mode == "bridge-blocked"
+			protocol = desktopProtocol(!bridge)
 			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 			defer cancel()
 			relay := &slowRelay{
@@ -120,6 +143,9 @@ func TestSlowRelay(t *testing.T) {
 				t.Helper()
 				select {
 				case r := <-relay.frames:
+					if bridge {
+						r.Body = r.Body[4:]
+					}
 					if binary.BigEndian.Uint32(r.Body) != seq || r.Body[12] != 1 {
 						t.Fatalf("expected IDR %d, got %v", seq, r.Body)
 					}
@@ -130,7 +156,11 @@ func TestSlowRelay(t *testing.T) {
 				}
 			}
 			frame(1)
-			relay.commands <- []byte(`{"t":"quality","fps":8,"bps":500000}`)
+			if bridge {
+				relay.commands <- []byte(`{"t":"sync","nonce":1}`)
+			} else {
+				relay.commands <- []byte(`{"t":"quality","fps":8,"bps":500000}`)
+			}
 			if mode == "draining" {
 				// Finish the in-flight record just after the worker revokes.
 				time.AfterFunc(50*time.Millisecond, func() { close(relay.resume) })
@@ -145,12 +175,18 @@ func TestSlowRelay(t *testing.T) {
 				}
 				return
 			}
-			if mode == "revoke" {
+			if mode == "revoke" || mode == "bridge-blocked" {
+				if !bridge {
+					time.AfterFunc(75*time.Millisecond, func() { close(relay.resume) })
+				}
+
 				select {
 				case err := <-done:
 					if err == nil || err.Error() != "Desktop error (session_locked)." {
 						t.Fatalf("lost revocation: %v", err)
 					}
+				case <-relay.terminal:
+					t.Fatal("preview waited for an outstanding frame after revocation")
 				case <-time.After(time.Second):
 					t.Fatal("blocked on relay during revocation")
 				}

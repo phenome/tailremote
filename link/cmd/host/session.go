@@ -30,7 +30,7 @@ func session(parent context.Context, c net.Conn, display string, control bool) e
 	if wire.Control(fmt.Sprintf(`{"t":"paired","ends":%d}`, ends.Unix())).Write(c) != nil {
 		return errors.New("Pairing response write failed.")
 	}
-	return desktop(ctx, direct.Open(ctx, c, control, preview != "true"), display, control)
+	return desktop(ctx, direct.Open(ctx, c, control, protocol.bridge), display, control)
 }
 
 func desktop(parent context.Context, path stream, display string, control bool) error {
@@ -109,6 +109,9 @@ func desktop(parent context.Context, path stream, display string, control bool) 
 	}
 	fail := func(code string) error {
 		w.input.Close()
+		if busy && !protocol.bridge {
+			return fmt.Errorf("Desktop error (%s).", code)
+		}
 		if busy {
 			// Only the current record may finish. Never drain queued video
 			// or append a control record after a failed or partial write.
@@ -174,7 +177,7 @@ func desktop(parent context.Context, path stream, display string, control bool) 
 				return fail("write_failed")
 			}
 		case r := <-frames:
-			if preview != "true" && r.Kind == wire.JSON {
+			if protocol.bridge && r.Kind == wire.JSON {
 				var result struct {
 					ID uint32 `json:"id"`
 					T  string `json:"t"`
@@ -213,7 +216,7 @@ func desktop(parent context.Context, path stream, display string, control bool) 
 			}
 			switch msg {
 			case "":
-				if preview == "true" {
+				if !protocol.bridge {
 					return fail("protocol_failed")
 				}
 				w.input.SetWriteDeadline(time.Now().Add(time.Second))
@@ -231,7 +234,7 @@ func desktop(parent context.Context, path stream, display string, control bool) 
 				if w.revoked.Load() {
 					return fail(<-w.failed)
 				}
-				if preview != "true" {
+				if protocol.bridge {
 					body, id, code := bridgeCommand(msg, control)
 					if code != "" {
 						return fail(code)

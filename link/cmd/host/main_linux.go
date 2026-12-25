@@ -23,6 +23,22 @@ import (
 
 // Only the original preview build launches the v1 capture worker.
 var preview string
+var protocol = desktopProtocol(preview == "true")
+
+type protocolMode struct {
+	bridge                          bool
+	executable                      string
+	args                            []string
+	capacity, videoLimit, keyOffset int
+}
+
+func desktopProtocol(legacy bool) protocolMode {
+	if legacy {
+		return protocolMode{executable: "tailremote-capture", capacity: 1, videoLimit: 1, keyOffset: 12}
+	}
+	// Reserve four entries for bridge replies behind a stalled video send.
+	return protocolMode{bridge: true, executable: "tailremote-host", args: []string{"--tailcat-stdio"}, capacity: 6, videoLimit: 2, keyOffset: 16}
+}
 
 var deliveryFailed = errors.New("Could not display the private link. Sharing stopped.")
 
@@ -45,7 +61,7 @@ func run() error {
 		return nil
 	})
 	control := flag.Bool("control", false, "allow control of your entire session")
-	if preview != "true" {
+	if protocol.bridge {
 		flag.Usage = func() {
 			fmt.Fprintln(flag.CommandLine.Output(), "Usage: tailremote [--display OUTPUT] [--control]")
 			fmt.Fprintln(flag.CommandLine.Output(), "Choose any display and manage one temporary display in the browser.")
@@ -60,7 +76,7 @@ func run() error {
 		return deliveryFailed
 	}
 	defer tty.Close()
-	if preview == "true" && display == "" {
+	if !protocol.bridge && display == "" {
 		return errors.New("The preview requires --display OUTPUT.")
 	}
 	if os.Geteuid() == 0 || flag.NArg() != 0 {
