@@ -76,3 +76,24 @@ func TestMixedOffersAtPairing(t *testing.T) {
 		t.Fatal("missing safe per-offer status")
 	}
 }
+
+func TestInitialOfferStat(t *testing.T) {
+	file, err := os.CreateTemp(t.TempDir(), "offer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if err := os.Remove(file.Name()); err != nil {
+		t.Fatal(err)
+	}
+	var list hostOffers
+	defer list.close()
+	for fd, want := range map[int]string{int(file.Fd()): "Offer withdrawn", -1: "Could not read file"} {
+		if err := list.addPinned(fd, "offer"); err == nil || err.Error() != want {
+			t.Errorf("addPinned(%d) = %v, want %s", fd, err, want)
+		}
+	}
+	if len(list) != 0 {
+		t.Fatal("unexpected offer")
+	}
+}

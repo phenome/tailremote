@@ -291,7 +291,7 @@ test('a delayed keyboard snapshot cannot replace a newer remote clipboard action
   assert.equal(await page.locator('#transferToastText').textContent(),'Host clipboard')
 })
 
-for (const manual of [true, false]) test((manual ? 'manual' : 'keyboard') + ' paste distinguishes missing, empty and protected data', async t => {
+for (const manual of [true, false]) test((manual ? 'manual' : 'keyboard') + ' paste distinguishes missing, failed, empty, unsupported and restricted data', async t => {
   const page = await viewer(t, {control:true})
   await page.evaluate(async () => {
     const {installInput} = await import('./web/input.js')
@@ -304,9 +304,16 @@ for (const manual of [true, false]) test((manual ? 'manual' : 'keyboard') + ' pa
     Object.defineProperty(ClipboardEvent.prototype,'clipboardData',{get:()=>window.data})
   })
   for (const [kind,message] of [['missing','Could not read clipboard'],['empty','Clipboard empty'],
-      ['protected','Protected clipboard content cannot be shared']]) {
+      ['failed','Could not read clipboard'],['rtf','Clipboard format unavailable'],
+      ['custom','Clipboard format unavailable'],['file','Images and files require file transfer'],
+      ['protected','Protected clipboard content cannot be shared'],['fallback','Sending clipboard…']]) {
     await page.evaluate(kind => {
       window.data = kind === 'missing' ? null : new DataTransfer()
+      if (kind === 'failed') data.getData = () => { throw Error('read failed') }
+      if (kind === 'custom') data.setData('application/x-custom','custom')
+      if (['rtf','file','protected','fallback'].includes(kind)) data.setData('text/rtf','rich')
+      if (kind === 'fallback') data.setData('text/plain','plain')
+      if (kind === 'file') data.items.add(new File(['x'],'x.txt'))
       if (kind === 'protected') data.setData('X-KDE-passwordManagerHint','secret')
     },kind)
     if (manual) {
@@ -315,8 +322,35 @@ for (const manual of [true, false]) test((manual ? 'manual' : 'keyboard') + ' pa
     } else await page.locator('#stage').focus()
     await page.keyboard.press('Control+v')
     assert.equal(await page.locator('#transferToastText').textContent(), message)
+    if (kind !== 'fallback') assert.deepEqual(await page.evaluate(() => sent),[])
   }
-  assert.deepEqual(await page.evaluate(() => sent),[])
+  assert.deepEqual(await page.evaluate(() => sent.map(m => [m.op,m.body])),[['put',{size:5,htmlBytes:0}]])
+})
+
+test('Clipboard API distinguishes unsupported formats from empty data and accepts a plain fallback', async t => {
+  const page = await viewer(t)
+  await page.evaluate(() => {
+    Object.defineProperty(navigator,'clipboard',{value:{
+      async read() {
+        if (!types.length) return []
+        return [{types, async getType(type) {
+          if (type !== 'text/plain') throw Error('unsupported')
+          return new Blob(['plain'])
+        }}]
+      },
+    }})
+  })
+  for (const [formats,message] of [[[],'Clipboard empty'],[['text/rtf'],'Clipboard format unavailable'],
+      [['text/rtf','image/png'],'Images and files require file transfer']]) {
+    await page.evaluate(value => { window.types = value },formats)
+    await page.getByRole('button',{name:'Paste',exact:true}).click()
+    assert.equal(await page.locator('#transferToastText').textContent(),message)
+    assert.deepEqual(await page.evaluate(() => sent),[])
+  }
+  await page.evaluate(() => { window.types = ['text/rtf','text/plain'] })
+  await page.getByRole('button',{name:'Paste',exact:true}).click()
+  await page.waitForFunction(() => sent.length)
+  assert.deepEqual(await page.evaluate(() => sent.map(m => [m.op,m.body])),[['put',{size:5,htmlBytes:0}]])
 })
 
 for (const direct of [false,true]) test((direct ? 'Direct' : 'Relay') + ' bounds paste snapshots and drains accepted keys in order under pressure', async t => {

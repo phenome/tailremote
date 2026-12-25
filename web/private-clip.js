@@ -20,9 +20,16 @@ function restricted(types) {
       type === 'x-special/gnome-copied-files')) return {kind:'files'};
 }
 
+const supportedText = type => type === 'text/plain' || type === 'text/html';
+
 function snapshotPaste(data) {
   try {
-    if (data) return restricted(data.types) || extractClipboardData(data);
+    if (data) {
+      const payload = restricted(data.types) || extractClipboardData(data);
+      if (payload.kind === 'empty' && data.types?.length && !Array.from(data.types).some(supportedText))
+        return {kind:'unsupported'};
+      return payload;
+    }
   } catch {}
   return {kind:'unreadable'};
 }
@@ -33,7 +40,7 @@ async function readLocal() {
   const items = await navigator.clipboard.read();
   const blocked = restricted(items.flatMap(item => [...item.types]));
   if (blocked) return blocked;
-  const item = items.find(i => i.types.includes('text/plain') || i.types.includes('text/html'));
+  const item = items.find(i => i.types.some(supportedText));
   if (!item) return {kind:items.length ? 'unsupported' : 'empty'};
   const load = async type => {
     if (!item.types.includes(type)) return '';

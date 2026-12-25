@@ -32,12 +32,15 @@ func (list *hostOffers) close() {
 	*list = nil
 }
 
+var (
+	errInvalidOffer    = errors.New("Choose a regular file with a valid name")
+	errUnreadableOffer = errors.New("Could not read file")
+)
+
 func (list *hostOffers) add(path string) error {
 	if len(*list) >= 8 {
 		return errors.New("at most eight offers")
 	}
-	invalid := errors.New("Choose a regular file with a valid name")
-	unreadable := errors.New("Could not read file")
 	// O_PATH avoids opening devices or waiting on pipes before checking type.
 	const pathOnly = 0x200000 | syscall.O_NOFOLLOW | syscall.O_CLOEXEC
 	root := "."
@@ -46,14 +49,14 @@ func (list *hostOffers) add(path string) error {
 	}
 	fd, err := syscall.Open(root, pathOnly, 0)
 	if err != nil {
-		return unreadable
+		return errUnreadableOffer
 	}
 	defer func() { syscall.Close(fd) }()
 	parts := strings.Split(path, "/")
 	name := parts[len(parts)-1]
 	if name == "" || name == "." || name == ".." || !utf8.ValidString(name) || len(name) > 180 ||
 		strings.ContainsAny(name, "\\:") || strings.IndexFunc(name, unicode.IsControl) >= 0 {
-		return invalid
+		return errInvalidOffer
 	}
 	for _, part := range parts {
 		if part == "" || part == "." {
@@ -64,27 +67,34 @@ func (list *hostOffers) add(path string) error {
 			return errors.New("File not found")
 		}
 		if err == syscall.ENOTDIR || err == syscall.ENAMETOOLONG || err == syscall.EINVAL {
-			return invalid
+			return errInvalidOffer
 		}
 		if err != nil {
-			return unreadable
+			return errUnreadableOffer
 		}
 		syscall.Close(fd)
 		fd = child
 	}
+	return list.addPinned(fd, name)
+}
+
+func (list *hostOffers) addPinned(fd int, name string) error {
 	var st syscall.Stat_t
-	if syscall.Fstat(fd, &st) != nil || st.Nlink == 0 {
-		return unreadable
+	if syscall.Fstat(fd, &st) != nil {
+		return errUnreadableOffer
+	}
+	if st.Nlink == 0 {
+		return errors.New("Offer withdrawn")
 	}
 	if st.Mode&syscall.S_IFMT != syscall.S_IFREG {
-		return invalid
+		return errInvalidOffer
 	}
 	if st.Size > 64<<20 {
 		return errors.New("File too large")
 	}
 	read, err := syscall.Open(fmt.Sprintf("/proc/self/fd/%d", fd), syscall.O_RDONLY|syscall.O_CLOEXEC, 0)
 	if err != nil {
-		return unreadable
+		return errUnreadableOffer
 	}
 	*list = append(*list, hostOffer{os.NewFile(uintptr(read), name), offerStamp(&st)})
 	return nil
