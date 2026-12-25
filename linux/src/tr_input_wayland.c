@@ -1,3 +1,4 @@
+#include "util/tr_wayland_sync.h"
 #include "tr_input_wayland_internal.h"
 /* Linux evdev mouse button codes (<linux/input-event-codes.h>) */
 enum {
@@ -26,6 +27,54 @@ uint32_t tr_input_now_ms(void) {
     }
     return (uint32_t)((uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL);
 }
+
+static void release_done(void *data, struct wl_callback *callback, uint32_t serial) {
+    (void)callback;
+    (void)serial;
+    *(bool *)data = true;
+}
+
+/* A flush only queues bytes. Closing the socket can make the compositor
+ * discard them on hangup. Wait for it to process releases before retiring
+ * either device. Dispatch only the barrier, never re-enter output removal
+ * or keymap callbacks while changing devices. */
+bool tr_wayland_sync_releases(struct wl_display *display) {
+    static const struct wl_callback_listener listener = {.done = release_done};
+    struct wl_event_queue *queue = wl_display_create_queue(display);
+    if (!queue) return false;
+    struct wl_callback *cb = wl_display_sync(display);
+    bool done = false;
+    if (!cb) goto out;
+    wl_proxy_set_queue((struct wl_proxy *)cb, queue);
+    if (wl_callback_add_listener(cb, &listener, &done)) goto out;
+
+    const uint32_t start = tr_input_now_ms();
+    while (!done) {
+        if (wl_display_dispatch_queue_pending(display, queue) < 0 || done) break;
+        uint32_t elapsed = tr_input_now_ms() - start;
+        if (elapsed >= 250) break;
+        struct pollfd fd = {.fd = wl_display_get_fd(display), .events = POLLIN};
+        if (wl_display_flush(display) < 0) {
+            if (errno != EAGAIN) break;
+            fd.events |= POLLOUT;
+        }
+        int rc = poll(&fd, 1, 250 - elapsed);
+        if (!rc) break;
+        if (rc < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (fd.revents & (POLLERR | POLLHUP | POLLNVAL)) break;
+        if ((fd.revents & POLLIN) && wl_display_prepare_read_queue(display, queue) == 0 &&
+            wl_display_read_events(display) < 0) break;
+    }
+out:
+    if (cb) wl_callback_destroy(cb);
+    wl_event_queue_destroy(queue);
+    return done;
+}
+
+static bool release_all_locked(struct tr_input *in);
 
 static void release_held_buttons_locked(struct tr_input *in) {
     if (!in || !in->vptr || in->held_buttons == 0) {
@@ -62,7 +111,7 @@ static void rebind_virtual_pointer_locked(struct tr_input *in) {
     }
 
     if (in->vptr) {
-        release_held_buttons_locked(in);
+        release_all_locked(in);
         zwlr_virtual_pointer_v1_destroy(in->vptr);
         in->vptr = NULL;
         in->bound_to_output = false;
@@ -267,7 +316,7 @@ static void registry_handle_global(void *data, struct wl_registry *registry,
 
 static void on_bound_output_removed(struct tr_input *in) {
     if (in->vptr) {
-        release_held_buttons_locked(in);
+        release_all_locked(in);
         zwlr_virtual_pointer_v1_destroy(in->vptr);
         in->vptr = NULL;
     }
@@ -394,9 +443,8 @@ void tr_input_destroy(tr_input_t *in) {
         return;
     }
 
-    tr_input_release_all(in);
-
     pthread_mutex_lock(&in->lock);
+    release_all_locked(in);
     if (in->idle_inhibitor) {
         zwp_idle_inhibitor_v1_destroy(in->idle_inhibitor);
         in->idle_inhibitor = NULL;
@@ -614,19 +662,13 @@ void tr_input_magnify(tr_input_t *in, tr_magnify_phase_t phase,
     pthread_mutex_unlock(&in->lock);
 }
 
-void tr_input_release_all(tr_input_t *in) {
-    if (!in) {
-        return;
-    }
-
-    pthread_mutex_lock(&in->lock);
+static bool release_all_locked(struct tr_input *in) {
+    bool released = true;
     if (in->display) {
         const uint32_t ts = tr_input_now_ms();
-        bool need_flush = false;
 
         if (in->vptr && in->held_buttons != 0) {
             release_held_buttons_locked(in);
-            need_flush = true;
         }
 
         if (in->vkbd) {
@@ -634,7 +676,6 @@ void tr_input_release_all(tr_input_t *in) {
                 if (!tr_input_key_bitset_get(in->pressed_keys, TR_KEY_LEFTCTRL)) {
                     zwp_virtual_keyboard_v1_key(
                         in->vkbd, ts, TR_KEY_LEFTCTRL, WL_KEYBOARD_KEY_STATE_RELEASED);
-                    need_flush = true;
                 }
                 in->magnify_synth_ctrl = false;
             }
@@ -643,7 +684,6 @@ void tr_input_release_all(tr_input_t *in) {
                     zwp_virtual_keyboard_v1_key(
                         in->vkbd, ts, keycode, WL_KEYBOARD_KEY_STATE_RELEASED);
                     tr_input_key_bitset_set(in->pressed_keys, keycode, false);
-                    need_flush = true;
                 }
             }
             tr_xkb_reset_state(&in->xkb);
@@ -652,18 +692,27 @@ void tr_input_release_all(tr_input_t *in) {
                 in->mods_latched = 0u;
                 in->mods_locked = 0u;
                 zwp_virtual_keyboard_v1_modifiers(in->vkbd, 0u, 0u, 0u, in->active_group);
-                need_flush = true;
             }
         }
 
-        if (need_flush) {
-            wl_display_flush(in->display);
+        // Explicit key/button ups may already have cleared our bitsets.
+        if ((in->vptr || in->vkbd) && !tr_wayland_sync_releases(in->display)) {
+            fputs("Input release unconfirmed.\n", stderr);
+            released = false;
         }
     }
     in->magnify_active = false;
     in->magnify_synth_ctrl = false;
     tr_input_portal_release_all(&in->portal);
+    return released;
+}
+
+bool tr_input_release_all(tr_input_t *in) {
+    if (!in) return true;
+    pthread_mutex_lock(&in->lock);
+    bool released = release_all_locked(in);
     pthread_mutex_unlock(&in->lock);
+    return released;
 }
 
 void tr_input_set_idle_inhibit(tr_input_t *in, bool active) {

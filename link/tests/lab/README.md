@@ -146,3 +146,24 @@ mode, position and scale should survive unchanged. The only extra output
 is the deliberate same-name replacement recorded in `/tmp/replacement`.
 The test also covers repeat creation, portrait HiDPI, refused configuration,
 lost acknowledgements, failed removal, retry and cleanup under lock.
+
+### Held input on teardown
+
+Run `test_input_release` only in a disposable Hyprland desktop guest.
+It injects real left clicks and F8 keystrokes. Never run it on a workstation.
+Configure the Linux build with `TR_BUILD_CAPTURE=ON` and `BUILD_TESTING=ON`,
+then build the explicit `test_input_release` target. It is excluded from
+the default build and CTest.
+
+Inside the unlocked guest, focus the fullscreen GTK fixture from
+`link/tests/lab/window.c` on the target output and redirect its stdout to
+a fresh log. Run the probe from a separate shell that leaves focus on GTK,
+substituting the guest output name and log path.
+
+```bash
+TR_DISPOSABLE_INPUT_GUEST=1 ./test_input_release HEADLESS-1 /tmp/gtk.log
+```
+
+Without the opt-in the probe exits 77 before connecting. Each of 24 cycles
+requires GTK to observe both presses and both releases. The cycles alternate
+between release-all, explicit releases and destruction with input held.

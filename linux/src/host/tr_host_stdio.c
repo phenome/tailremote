@@ -171,12 +171,12 @@ static void result(struct bridge *b, uint32_t id, int status, json_t *body) {
     json_decref(msg);
 }
 
-static void stop_stream(struct bridge *b) {
-    if (!b->session) return;
+static bool stop_stream(struct bridge *b) {
+    if (!b->session) return true;
     pthread_mutex_lock(&b->input_mu);
     b->active_input = NULL;
     pthread_mutex_unlock(&b->input_mu);
-    tr_input_release_all(b->session->input);
+    bool released = tr_input_release_all(b->session->input);
     b->presented = b->key_sent = false;
     tr_host_teardown_session_resources(b->session);
     b->session = NULL;
@@ -184,6 +184,7 @@ static void stop_stream(struct bridge *b) {
     video_destroy(&b->video);
     close(b->video.wake);
     memset(&b->video, 0, sizeof(b->video));
+    return released;
 }
 
 static const char *stream_error(struct bridge *b) {
@@ -371,7 +372,7 @@ static const char *mutate(struct bridge *b, uint32_t id, const char *op, json_t 
     if (!create && strcmp(name, b->managed.name)) return output_failure(b, id, OUTPUT_DENIED);
     // A failed mode change returns the viewer to the chooser too. Fence
     // the selected output even when validation fails before the IPC call.
-    if (!create && viewing_owned(b)) stop_stream(b);
+    if (!create && viewing_owned(b) && !stop_stream(b)) return "input_failed";
     int scale = hidpi ? 2 : 1;
     if (!remove && (width < 640 || width > 7680 / scale || height < 480 || height > 4320 / scale))
         return output_failure(b, id, OUTPUT_INVALID);
@@ -401,7 +402,7 @@ static const char *mutate(struct bridge *b, uint32_t id, const char *op, json_t 
                 fputs("Could not remove virtual display. Creation may have left an output.\n", stderr);
         }
         bool lost = viewing_owned(b) && (rc == OUTPUT_EXPIRED || rc == OUTPUT_READ_FAILED || rc == OUTPUT_UNKNOWN);
-        if (lost) stop_stream(b);
+        if (lost && !stop_stream(b)) return "input_failed";
         const char *error = output_failure(b, id, rc);
         return lost ? "display_failed" : error;
     }
@@ -423,8 +424,9 @@ static const char *command(struct bridge *b, json_t *obj, uint32_t *last) {
             b->presented = b->key_sent = false;
             b->resuming = true;
             pthread_mutex_lock(&b->input_mu);
-            tr_input_release_all(b->session->input);
+            bool released = tr_input_release_all(b->session->input);
             pthread_mutex_unlock(&b->input_mu);
+            if (!released) return "input_failed";
             b->session->last_pointer_seq = 0;
             pthread_mutex_lock(&b->session->media_mu);
             b->video.frame_epoch = ++b->epoch;
@@ -488,7 +490,7 @@ static const char *command(struct bridge *b, json_t *obj, uint32_t *last) {
         if (!s || strcmp(s->id, session_id) || epoch != b->epoch) {
             result(b, id, 409, json_pack("{s:s}", "error", "Selection changed"));
         } else if (!strcmp(op, "stop")) {
-            stop_stream(b);
+            if (!stop_stream(b)) return "input_failed";
             result(b, id, 200, json_object());
         } else {
             pthread_mutex_lock(&s->media_mu);
@@ -514,7 +516,7 @@ static const char *command(struct bridge *b, json_t *obj, uint32_t *last) {
     if (!strcmp(op, "select")) {
         if (json_unpack(body, "{s:s!}", "displayID", &name) || !*name || strlen(name) > 63)
             return "protocol_failed";
-        stop_stream(b);
+        if (!stop_stream(b)) return "input_failed";
     } else if (strcmp(op, "status") || body) return "protocol_failed";
     struct wl_display *dpy = wl_display_connect(NULL);
     if (dpy && !session_matches(&b->login, dpy)) {
@@ -528,7 +530,7 @@ static const char *command(struct bridge *b, json_t *obj, uint32_t *last) {
         enum output_result rc = output_inspect(b->lease, &info);
         if (rc != OUTPUT_OK) {
             bool lost = viewing_owned(b);
-            if (lost) stop_stream(b);
+            if (lost && !stop_stream(b)) return "input_failed";
             const char *error = output_failure(b, id, rc);
             return lost ? "display_failed" : error;
         }
@@ -552,13 +554,14 @@ static const char *command(struct bridge *b, json_t *obj, uint32_t *last) {
         struct output_info info;
         enum output_result rc = output_inspect(b->lease, &info);
         if (rc != OUTPUT_OK) {
-            stop_stream(b);
+            if (!stop_stream(b)) return "input_failed";
             return output_failure(b, id, rc);
         }
     }
     if (error) {
-        stop_stream(b);
+        bool released = stop_stream(b);
         if (!strcmp(error, "session_failed")) return error;
+        if (!released) return "input_failed";
         result(b, id, !strcmp(error, "display_failed") ? 404 : 503, json_pack("{s:s,s:s}", "code", error, "error", "Could not switch display"));
     } else {
         result(b, id, 200, json_pack("{s:s,s:s,s:I}", "sessionID", b->session->id, "displayID", name, "epoch", (json_int_t)b->epoch));
@@ -566,11 +569,11 @@ static const char *command(struct bridge *b, json_t *obj, uint32_t *last) {
     return NULL;
 }
 
-static bool display_lost(struct bridge *b, const char *error) {
-    if (strcmp(error, "display_failed")) return false;
-    stop_stream(b);
+static const char *handle_stream_error(struct bridge *b, const char *error) {
+    if (strcmp(error, "display_failed")) return error;
+    if (!stop_stream(b)) return "input_failed";
     deliver(b, (struct delivery){.data = "{\"t\":\"display_lost\"}"});
-    return true;
+    return NULL;
 }
 
 static const char *serve(struct bridge *b) {
@@ -587,7 +590,7 @@ static const char *serve(struct bridge *b) {
                 enum output_result rc = output_inspect(b->lease, &info);
                 if (rc == OUTPUT_SESSION_FAILED) return "session_failed";
                 if (rc != OUTPUT_OK) {
-                    stop_stream(b);
+                    if (!stop_stream(b)) return "input_failed";
                     if (rc == OUTPUT_EXPIRED) {
                         output_free(b->lease);
                         b->lease = NULL;
@@ -601,8 +604,11 @@ static const char *serve(struct bridge *b) {
                 verify_at = boot_ms() + 500;
             }
             const char *error = stream_error(b);
-            if (error && display_lost(b, error)) continue;
-            if (error) return error;
+            if (error) {
+                error = handle_stream_error(b, error);
+                if (error) return error;
+                continue;
+            }
         }
         if (fds[0].revents) {
             uint32_t length;
@@ -614,7 +620,7 @@ static const char *serve(struct bridge *b) {
             json_t *obj = json_loadb(buf + 1, length - 1, JSON_REJECT_DUPLICATES, NULL);
             const char *error = command(b, obj, &last);
             json_decref(obj);
-            if (error && display_lost(b, error)) continue;
+            if (error) error = handle_stream_error(b, error);
             if (error) return error;
             continue;
         }

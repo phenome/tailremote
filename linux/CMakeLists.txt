@@ -119,6 +119,15 @@ set(TR_WOL_SOURCES
   src/wol/tr_wol_relay.c
 )
 
+set(TR_INPUT_SOURCES
+  src/tr_input_wayland.c
+  src/tr_input_keyboard.c
+  src/input/tr_input_outputs.c
+  src/input/tr_input_portal.c
+  src/input/tr_input_xkb.c
+  src/input/tr_input_hypr.c
+)
+
 set(TR_DESKTOP_SOURCES
   src/capture/tr_capture_hypr.c
   src/capture/tr_capture_displays.c
@@ -142,12 +151,7 @@ set(TR_DESKTOP_SOURCES
   src/encoder/tr_sw_csc.c
   src/encoder/tr_encoder_sw.c
   src/encoder/tr_encoder.c
-  src/tr_input_wayland.c
-  src/tr_input_keyboard.c
-  src/input/tr_input_outputs.c
-  src/input/tr_input_portal.c
-  src/input/tr_input_xkb.c
-  src/input/tr_input_hypr.c
+  ${TR_INPUT_SOURCES}
 )
 
 set(TR_LINUX_SOURCES
@@ -283,6 +287,17 @@ if(TR_BUILD_CAPTURE)
     add_capture_worker(tailremote-capture-sway tests/session_sway.c)
   endif()
   if(BUILD_TESTING)
+    # Guest-only. Injects real input into a focused GTK fixture.
+    add_executable(test_input_release EXCLUDE_FROM_ALL tests/test_input_release.c
+      src/tr_json.c src/util/tr_hypr.c ${TR_INPUT_SOURCES}
+      ${TR_WL_GENERATED_SRCS} ${TR_WL_GENERATED_HDRS})
+    target_include_directories(test_input_release PRIVATE include src "${CMAKE_CURRENT_BINARY_DIR}")
+    target_compile_definitions(test_input_release PRIVATE _GNU_SOURCE)
+    target_compile_options(test_input_release PRIVATE -UNDEBUG -Wall -Wextra -Werror -ffunction-sections
+      $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>)
+    target_link_options(test_input_release PRIVATE -Wl,--gc-sections)
+    target_link_libraries(test_input_release PRIVATE PkgConfig::WAYLAND_CLIENT PkgConfig::JANSSON dl pthread m)
+
     # Guest-only. This test changes compositor outputs and locks the session.
     add_executable(test_output EXCLUDE_FROM_ALL tests/test_output.c
       src/worker/output.c src/worker/session.c src/util/tr_hypr.c)

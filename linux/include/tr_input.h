@@ -59,7 +59,8 @@ void tr_input_magnify(tr_input_t *in, tr_magnify_phase_t phase,
 bool tr_input_supports_key(const char *code);
 void tr_input_key(tr_input_t *in, const char *dom_code, bool down, uint8_t mods);
 void tr_input_text(tr_input_t *in, const char *utf8_text);
-void tr_input_release_all(tr_input_t *in);
+/* False if the compositor did not acknowledge the release batch. */
+bool tr_input_release_all(tr_input_t *in);
 
 /* Keep Hyprland / hypridle awake while a viewer session is active. */
 void tr_input_set_idle_inhibit(tr_input_t *in, bool active);

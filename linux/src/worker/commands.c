@@ -32,7 +32,7 @@ static const char *input(tr_input_t *in, const char *type, json_t *obj) {
             mods < 0 || mods > 15 || !tr_input_supports_key(code)) return "protocol_failed";
         tr_input_key(in, code, down, mods);
     } else if (!strcmp(type, "release") && json_object_size(obj) == 1) {
-        tr_input_release_all(in);
+        if (!tr_input_release_all(in)) return "input_failed";
     } else {
         return "protocol_failed";
     }
