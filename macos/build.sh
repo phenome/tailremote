@@ -81,6 +81,16 @@ cp Packaging/com.phenome.tailremote.daemon.plist "$app/Contents/Library/LaunchDa
 cp "$products/TailRemote" "$app/Contents/MacOS/"
 rsync -a --delete ../web/ "$app/Contents/Resources/Web/"
 
+# Reachable from the app as a signed file. TAILCAT_HELPER takes one that is already built.
+helper="$app/Contents/Helpers/tailremote-tailcat"
+if [[ -z "${TAILCAT_HELPER:-}" ]]; then
+    rm -rf .build/tailcat # has read-only files
+    MACOSX_DEPLOYMENT_TARGET=13.0 GOARCH=${arch/x86_64/amd64} ../tailcat/build.sh "$PWD/.build/tailcat"
+    TAILCAT_HELPER="$PWD/.build/tailcat/tailremote-tailcat"
+fi
+mkdir -p "${helper%/*}"
+cp "$TAILCAT_HELPER" "$helper"
+
 if [[ "$configuration" == "release" ]]; then
     # Served dynamically (180x180 PNG cached from TailRemote.icns) by Server.swift.
     rm -f "$app/Contents/Resources/Web/icon-180.png"
@@ -118,6 +128,7 @@ elif [[ "$identity" == "Developer ID Application:"* ]]; then
 else
     sign_flags+=(--timestamp=none)
 fi
+codesign "${sign_flags[@]}" "$helper"
 codesign "${sign_flags[@]}" "$app"
 codesign --verify --deep --strict "$app"
 # Finder tracks the bundle's modification time when refreshing its icon.
