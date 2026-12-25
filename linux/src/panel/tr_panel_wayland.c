@@ -1,4 +1,5 @@
 #include "tr_panel_internal.h"
+#include "tr_service.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
@@ -174,6 +175,8 @@ typedef struct {
     tr_wl_panel_t *panel;
     uint16_t host_port;
     bool fuzz_mode;
+    bool start_host;
+    char start_error[256];
 } tr_refresh_job_t;
 
 static void *refresh_worker_main(void *arg) {
@@ -182,7 +185,13 @@ static void *refresh_worker_main(void *arg) {
 
     tr_panel_state_t *snap = (tr_panel_state_t *)calloc(1, sizeof(*snap));
     if (snap) {
+        memcpy(snap->start_error, job->start_error, sizeof(snap->start_error));
         tr_panel_refresh_live_state(snap, job->host_port, job->fuzz_mode);
+        if (job->start_host && !snap->host_running) {
+            (void)tr_service_start(TR_LINK_KEEP, &p->start_cancel, snap->start_error, sizeof(snap->start_error));
+            tr_panel_refresh_live_state(snap, job->host_port, job->fuzz_mode);
+        }
+        if (snap->host_running) snap->start_error[0] = '\0';
     }
 
     if (p->refresh_mu_init) {
@@ -224,6 +233,9 @@ void tr_panel_start_refresh_async(tr_wl_panel_t *p) {
     job->panel = p;
     job->host_port = p->cfg.host_port;
     job->fuzz_mode = (p->cfg.fuzz_steps > 0);
+    job->start_host = p->start_host;
+    p->start_host = false;
+    memcpy(job->start_error, p->state.start_error, sizeof(job->start_error));
     p->refresh_start_gen = p->refresh_gen;
 
     pthread_mutex_lock(&p->refresh_mu);
@@ -256,6 +268,8 @@ void tr_panel_poll_refresh_result(tr_wl_panel_t *p) {
     p->refresh_thread_active = false;
 
     if (snap) {
+        if (snap->start_error[0] && !p->state.start_error[0]) tr_panel_show_toast(p, snap->start_error, 5000);
+        memcpy(p->state.start_error, snap->start_error, sizeof(p->state.start_error));
         if (p->refresh_start_gen == p->refresh_gen) {
             bool keep_autostart = p->state.launch_at_login;
             tr_panel_merge_live_state(&p->state, snap);
@@ -274,6 +288,7 @@ void tr_panel_poll_refresh_result(tr_wl_panel_t *p) {
 void tr_panel_cleanup_refresh(tr_wl_panel_t *p) {
     if (!p) return;
     if (p->refresh_thread_active) {
+        atomic_store(&p->start_cancel, true);
         pthread_join(p->refresh_thread, NULL);
         p->refresh_thread_active = false;
     }
@@ -474,6 +489,7 @@ int tr_panel_run(const tr_panel_config_t *cfg) {
     tr_panel_compute_layout(p.width, p.height, &p.state, &p.layout);
     p.last_refresh_ms = tr_panel_monotonic_ms();
     if (p.cfg.fuzz_steps == 0) {
+        p.start_host = p.cfg.host_port == 7442; /* the service's port */
         tr_panel_start_refresh_async(&p);
     }
     tr_panel_theme_watch_init(&p);
