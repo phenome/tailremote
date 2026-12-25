@@ -90,7 +90,7 @@ This fork adds one thing to TailRemote on Linux: a link which opens your desktop
 
 To keep one link across restarts, run `tailremote start --stable-link`. This also holds when the window or your session starts the host. A plain `tailremote start` goes back to a new link each time, and deletes the stored one. **A leaked stable link, also one in a browser's history, works until you rotate it.** It is stored in `~/.config/tailremote/tailcat.key`.
 
-**On macOS**, build it from source: with Xcode's Command Line Tools and Go installed, run `./macos/install.sh`, then open `~/Applications/TailRemote.app`. The app is 16 MB. It has its own ID and settings, so upstream's app and updates never replace it, but do not run both at once: they use the same port. `tailremote start --stable-link` keeps one link, also when the app starts at login. A plain `tailremote start` goes back to a new link each time and deletes the stored one, `~/Library/Application Support/TailRemote Tailcat/tailcat.key`.
+**On macOS**, build it from source: install Xcode's Command Line Tools, CMake and Go, run `./tailrtc/scripts/build_mbedtls_min.sh` once and then `./macos/install.sh`, then open `~/Applications/TailRemote.app`. The app is 16 MB. It has its own ID and settings, so upstream's app and updates never replace it, but do not run both at once: they use the same port. `tailremote start --stable-link` keeps one link, also when the app starts at login. A plain `tailremote start` goes back to a new link each time and deletes the stored one, `~/Library/Application Support/TailRemote Tailcat/tailcat.key`.
 
 <br />
 

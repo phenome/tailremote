@@ -7,9 +7,10 @@ This document covers building TailRemote from source, signing/notarizing macOS r
 ## Build from Source
 
 ### macOS
-Requires Xcode Command Line Tools (Swift 5.10+) on Apple Silicon (macOS 13.0+), and Go for the Tailcat helper:
+Requires Xcode Command Line Tools (Swift 5.10+) on Apple Silicon (macOS 13.0+), CMake for Mbed TLS, and Go for the Tailcat helper:
 
 ```sh
+./tailrtc/scripts/build_mbedtls_min.sh
 ./macos/install.sh
 open ~/Applications/TailRemote.app
 ```
