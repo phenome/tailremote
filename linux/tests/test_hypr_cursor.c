@@ -1,6 +1,7 @@
 /* Cursor hiding for captures of Hyprland's headless outputs, against a fake Hyprland command socket. */
 #include "capture/tr_capture_internal.h"
 #include "tr_capture.h"
+#include "util/tr_hypr.h"
 
 #include <pthread.h>
 #include <stdio.h>
@@ -31,8 +32,8 @@ int tr_portal_virtual_ensure(int w, int h, int fps, float scale, char *out, size
 }
 int tr_portal_virtual_remove(const char *id) { (void)id; return -1; }
 
-static char       g_mark[256];
-static atomic_int g_invisible, g_writes, g_x, g_lua, g_refuse;
+static char       g_mark[256], g_sock[108];
+static atomic_int g_invisible, g_writes, g_x, g_lua, g_refuse, g_hang;
 
 static void *fake_hyprland(void *arg) {
     int srv = *(int *)arg;
@@ -40,7 +41,11 @@ static void *fake_hyprland(void *arg) {
         int fd = accept(srv, NULL, NULL);
         if (fd < 0) return NULL;
         char req[512] = {0}, reply[512];
-        CHECK(read(fd, req, sizeof(req) - 1) > 0);
+        while (g_hang) usleep(1000);
+        if (read(fd, req, sizeof(req) - 1) <= 0) { /* gave up on us */
+            close(fd);
+            continue;
+        }
         const char *key = g_lua ? "invisible = " : "keyword cursor:invisible ";
         const char *set = strstr(req, key);
         if (set && !g_refuse) {
@@ -50,7 +55,7 @@ static void *fake_hyprland(void *arg) {
         int n = snprintf(reply, sizeof(reply), "%d, 50\n\n\n%s\nset: true", g_x,
                          g_lua ? (g_invisible ? "bool: true" : "bool: false")
                                : (g_invisible ? "int: 1" : "int: 0"));
-        CHECK(write(fd, reply, (size_t)n) == n);
+        (void)!send(fd, reply, (size_t)n, MSG_NOSIGNAL);
         close(fd);
     }
 }
@@ -120,6 +125,32 @@ static void run(bool lua) {
     tr_capture_restore_cursor();
     CHECK(!g_invisible && access(g_mark, F_OK) != 0);
 
+    /* A lost marker does not leave it hidden. */
+    pointer(1200, a);
+    CHECK(g_invisible && unlink(g_mark) == 0);
+    tr_capture_release_cursor_hide(a);
+    CHECK(!g_invisible);
+
+    /* A Hyprland which hangs until its queue is full does not hold us up, and is repaired later. */
+    pointer(1200, a);
+    g_hang = 1;
+    int queued[32], n = 0;
+    while (n < 32 && (queued[n] = tr_hypr_connect_socket(g_sock, true)) >= 0) n++;
+    CHECK(n > 0 && n < 32);
+    alarm(5); /* ends the test if one of these waits */
+    pointer(1200, a);
+    tr_capture_release_cursor_hide(a);
+    tr_capture_restore_cursor();
+    alarm(0);
+    CHECK(g_invisible && access(g_mark, F_OK) == 0);
+    while (n > 0) close(queued[--n]);
+    g_hang = 0;
+    for (int i = 0; i < 100 && g_invisible; i++) {
+        usleep(10000);
+        tr_capture_restore_cursor();
+    }
+    CHECK(!g_invisible && access(g_mark, F_OK) != 0);
+
     free(a);
     free(b);
 }
@@ -137,7 +168,7 @@ int main(void) {
     int srv = socket(AF_UNIX, SOCK_STREAM, 0);
     CHECK(srv >= 0 && bind(srv, (struct sockaddr *)&addr, sizeof(addr)) == 0 && listen(srv, 8) == 0);
     setenv("XDG_RUNTIME_DIR", dir, 1);
-    setenv("HYPRLAND_INSTANCE_SIGNATURE", "test", 1);
+    snprintf(g_sock, sizeof(g_sock), "%s", addr.sun_path);
     pthread_t thread;
     CHECK(pthread_create(&thread, NULL, fake_hyprland, &srv) == 0);
 
@@ -145,6 +176,10 @@ int main(void) {
     g_lua = 1;
     g_invisible = 1;
     fclose(fopen(g_mark, "w"));
+    unsetenv("HYPRLAND_INSTANCE_SIGNATURE"); /* not our session: leave it alone */
+    tr_capture_restore_cursor();
+    CHECK(g_invisible && access(g_mark, F_OK) == 0);
+    setenv("HYPRLAND_INSTANCE_SIGNATURE", "test", 1);
     tr_capture_restore_cursor();
     CHECK(!g_invisible && access(g_mark, F_OK) != 0);
 

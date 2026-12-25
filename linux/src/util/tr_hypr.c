@@ -199,20 +199,18 @@ bool tr_hypr_request(const char *cmd, char *out, size_t cap) {
     char path[300];
     if (!tr_hypr_resolve_dir(path, sizeof(path) - sizeof("/.socket.sock"), false)) return false;
     strcat(path, "/.socket.sock");
-    int fd = tr_hypr_connect_socket(path, false);
+    int fd = tr_hypr_connect_socket(path, true); /* a full queue must fail, not wait */
     if (fd < 0) return false;
+    fcntl(fd, F_SETFL, 0);
     const struct timeval timeout = { .tv_usec = 500000 };
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
-    size_t len = 0;
-    ssize_t n = send(fd, cmd, strlen(cmd), MSG_NOSIGNAL) == (ssize_t)strlen(cmd) ? 1 : -1;
-    while (n > 0 && len + 1 < cap) {
-        n = recv(fd, out + len, cap - 1 - len, 0);
-        if (n > 0) len += (size_t)n;
-    }
+    /* One call for the whole reply, so that the timeout covers all of it. */
+    ssize_t n = send(fd, cmd, strlen(cmd), MSG_NOSIGNAL) == (ssize_t)strlen(cmd)
+                    ? recv(fd, out, cap - 1, MSG_WAITALL) : -1;
     close(fd);
-    out[len] = '\0';
-    return n == 0;
+    out[n > 0 ? n : 0] = '\0';
+    return n > 0;
 }
 
 int tr_hypr_ctl_run(const char *const argv[], int timeout_ms, size_t max_bytes,

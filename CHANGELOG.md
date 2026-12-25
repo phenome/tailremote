@@ -11,6 +11,9 @@ Each release section is the single source of truth for GitHub Release notes (ext
 - **Tailcat links**: Open a Linux desktop from any network with one link, without Tailscale on the viewing device. The Hub has a Tailcat tab, `tailremote status` shows the link, and `tailremote up --stable-link` keeps it across restarts.
 - **Tray icon on Linux**: Shows that the host is running and whether someone is connected, opens the Hub, and quits the host.
 
+### Fixes
+- **Mouse cursor on Hyprland**: Viewing a virtual display no longer hides the cursor on the physical monitors. It is hidden only while the pointer is on the virtual display, and comes back after a crash or while Hyprland is not responding.
+
 ## v2.4.0 (2026-12-21)
 
 > Native apps for iPad, Android, Desktop & Steam Deck: [tailremote.com/apps](https://tailremote.com/apps/) (feedback: [#179](https://github.com/LewisOrton/tailremote/issues/179)).

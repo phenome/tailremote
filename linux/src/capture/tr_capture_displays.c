@@ -583,6 +583,7 @@ void tr_capture_wake_dpms(void) {
 static pthread_mutex_t g_cursor_hide_mu = PTHREAD_MUTEX_INITIALIZER;
 static int  g_cursor_hide_refs = 0;
 static bool g_cursor_restore = true; /* we hid the cursor, or a host before us may have */
+static bool g_cursor_ours = false;   /* it was us, whatever happened to the marker file */
 
 /* Hyprland draws the cursor into headless outputs, and so into every capture of them. The only
  * way to leave it out is an option for all monitors, so it is set only while the pointer is on
@@ -616,15 +617,16 @@ static bool hypr_set_cursor_invisible(bool on) {
 static bool cursor_restore_locked(void) {
     char mark[320];
     if (g_cursor_hide_refs > 0 || !g_cursor_restore) return true;
-    if (cursor_mark_path(mark, sizeof(mark)) && access(mark, F_OK) == 0) {
+    if (cursor_mark_path(mark, sizeof(mark)) && (g_cursor_ours || access(mark, F_OK) == 0)) {
         if (!hypr_set_cursor_invisible(false)) return false;
         unlink(mark);
     }
-    g_cursor_restore = false;
+    g_cursor_restore = g_cursor_ours = false;
     return true;
 }
 
 void tr_capture_restore_cursor(void) {
+    if (!has_hyprland_sig()) return; /* do not touch somebody else's Hyprland */
     pthread_mutex_lock(&g_cursor_hide_mu);
     (void)cursor_restore_locked();
     pthread_mutex_unlock(&g_cursor_hide_mu);
@@ -674,7 +676,7 @@ void tr_capture_sync_cursor_hide(tr_capture_t *cap) {
     if (!invisible && cursor_mark_path(mark, sizeof(mark)) &&
         (fd = open(mark, O_CREAT | O_WRONLY | O_CLOEXEC, 0600)) >= 0) {
         close(fd);
-        g_cursor_restore = true;
+        g_cursor_restore = g_cursor_ours = true;
         (void)hypr_set_cursor_invisible(true); /* checked again next time */
     }
 out:
