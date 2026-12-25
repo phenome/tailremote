@@ -296,3 +296,14 @@ test('malformed completion after end checks status and a malformed receipt stays
   await page.evaluate(() => reply('done',{ok:false,code:'expired',error:'Clipboard request expired',extra:true}))
   assert.match(await page.locator('#transferToastText').textContent(),/Clipboard status unknown/)
 })
+
+test('a display change after submission reconciles only on a fresh presentation', async t => {
+  const page = await viewer(t)
+  await submittedPaste(page)
+  await page.evaluate(() => { epoch=0; clip.reset('selection') })
+  assert.match(await page.locator('#transferToastText').textContent(),/Clipboard status unknown/)
+  await page.evaluate(() => clip.presented(epoch=8))
+  assert.deepEqual(await page.evaluate(() => sent.map(m=>m.op)),['put','chunk','end','check'])
+  await page.evaluate(() => reply('done',{ok:false,code:'changed',error:'Clipboard changed'}))
+  assert.equal(await page.locator('#transferToastText').textContent(),'Clipboard changed')
+})

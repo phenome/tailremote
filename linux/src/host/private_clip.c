@@ -33,18 +33,19 @@ static struct {
 
 // Only the worker accesses the Wayland connection, transaction and receipts.
 static struct selection *desktop;
-static struct receipt receipts[HISTORY];
+static struct receipt receipts[HISTORY], *publication;
 static unsigned cursor;
 static struct {
     struct request req;
     struct private_bytes bytes;
     uint8_t *data;
     size_t html;
-    bool put, ended;
+    bool put, ended, submitted;
     int64_t deadline;
 } tx;
 
 static const struct { const char *code, *error; } errors[] = {
+    [CLIP_UNKNOWN] = {"unknown", "Clipboard status unknown. Check the host clipboard before retrying"},
     [CLIP_EMPTY] = {"empty", "Clipboard empty"},
     [CLIP_CHANGED] = {"changed", "Clipboard changed"},
     [CLIP_FORMAT] = {"format", "Clipboard format unavailable"},
@@ -78,7 +79,8 @@ static bool send_reply(const struct request *r, const char *op, json_t *body) {
     bool ok = false;
     int64_t deadline = millis() + TIMEOUT_MS;
     while (body && current(r) && millis() < deadline) {
-        if (strcmp(op, "done") && (!private_clipboard(r->aux) || r->id == inbox.cancel)) break;
+        if (strcmp(op, "done") && (!private_clipboard(r->aux) ||
+            (strcmp(op, "working") && r->id == inbox.cancel))) break;
         if (private_send(r->aux, "clip", r->epoch, r->id, op, json_incref(body))) {
             ok = true;
             break;
@@ -97,9 +99,14 @@ static void done(const struct request *r, enum clip_result result) {
 }
 
 static void finish(enum clip_result result) {
-    receipts[cursor++ % HISTORY] = (struct receipt){tx.req.id, result};
+    struct receipt *slot = &receipts[cursor++ % HISTORY];
+    if (publication == slot) publication = NULL;
+    *slot = (struct receipt){tx.req.id, result};
+    if (tx.submitted && desktop) publication = slot;
     free(tx.data);
-    done(&tx.req, result);
+    // Release the transaction on deadline. The source and its barrier can
+    // still resolve the bounded receipt, without holding up the next begin.
+    if (result != CLIP_PENDING) done(&tx.req, result);
     memset(&tx, 0, sizeof(tx));
 }
 
@@ -170,9 +177,12 @@ static void handle(struct request *r) {
     if (!strcmp(r->op, "check") && empty) {
         if (tx.req.id == r->id) { send_reply(r, "working", json_object()); return; }
         for (unsigned i = 0; i < HISTORY; i++) {
-            if (receipts[i].id == r->id) { done(r, receipts[i].result); return; }
+            if (receipts[i].id != r->id) continue;
+            if (receipts[i].result == CLIP_PENDING) send_reply(r, "working", json_object());
+            else done(r, receipts[i].result);
+            return;
         }
-        done(r, CLIP_EXPIRED);
+        done(r, CLIP_UNKNOWN);
         return;
     }
     if (!strcmp(r->op, "put") || !strcmp(r->op, "get")) {
@@ -183,6 +193,7 @@ static void handle(struct request *r) {
         if (strcmp(r->op, "cancel")) done(r, CLIP_EXPIRED);
         return;
     }
+    if (tx.submitted) return;
     if (!live() || (!strcmp(r->op, "cancel") && empty)) { finish(CLIP_CANCELED); return; }
     if (tx.put && !strcmp(r->op, "chunk")) {
         uint8_t chunk[PRIVATE_CHUNK];
@@ -193,7 +204,14 @@ static void handle(struct request *r) {
     } else if (tx.put && !strcmp(r->op, "end") && empty && private_bytes_complete(&tx.bytes)) {
         if (!valid_text(tx.data, tx.html) || !valid_text(tx.data + tx.html, tx.bytes.size - tx.html))
             finish(CLIP_INVALID);
-        else finish(selection_publish(desktop, &tx.data, tx.bytes.size, tx.html, live));
+        else {
+            enum clip_result result = selection_publish(desktop, &tx.data, tx.bytes.size, tx.html, live);
+            if (result == CLIP_PENDING) {
+                if (publication) publication->result = CLIP_CHANGED;
+                publication = NULL;
+                tx.submitted = true;
+            } else finish(result);
+        }
     } else if (!tx.put && !strcmp(r->op, "ack") && private_bytes_ack(&tx.bytes, r->body)) {
         download();
     } else if (!tx.put && tx.ended && !strcmp(r->op, "finish") && empty) {
@@ -218,18 +236,24 @@ static void *worker(void *unused) {
         }
         pthread_mutex_unlock(&inbox.lock);
         if (desktop && !selection_poll(desktop, r.id ? 0 : tx.req.id ? 2 : 16)) {
+            if (publication && publication->result == CLIP_PENDING) publication->result = CLIP_UNKNOWN;
+            publication = NULL;
             selection_close(desktop);
             desktop = NULL;
-            if (tx.req.id) finish(tx.put ? CLIP_WRITE : CLIP_READ);
+            if (tx.req.id && !tx.submitted) finish(tx.put ? CLIP_WRITE : CLIP_READ);
         }
-        if (tx.req.id && (!live() || millis() >= tx.deadline))
+        if (publication) publication->result = selection_status(desktop);
+        if (tx.submitted) {
+            enum clip_result result = selection_status(desktop);
+            if (result != CLIP_PENDING || millis() >= tx.deadline) finish(result);
+        } else if (tx.req.id && (!live() || millis() >= tx.deadline))
             finish(tx.req.id == inbox.cancel ? CLIP_CANCELED : CLIP_EXPIRED);
         if (r.id) {
             handle(&r);
             json_decref(r.body);
         } else if (!desktop) usleep(16000);
     }
-    if (tx.req.id) finish(CLIP_EXPIRED);
+    if (tx.req.id) finish(tx.submitted ? CLIP_UNKNOWN : CLIP_EXPIRED);
     selection_close(desktop);
     desktop = NULL;
     return NULL;

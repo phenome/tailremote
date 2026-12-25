@@ -282,7 +282,7 @@ export function privateClip(api) {
   window.addEventListener('blur', blur);
   function reset(reason) {
     const pending = Boolean(active) || reading;
-    receipt = reason === 'route' ? active?.receipt?.() ?? receipt : undefined;
+    receipt = reason === 'route' || reason === 'selection' ? active?.receipt?.() ?? receipt : undefined;
     epoch = 0;
     remote = false;
     stop(false);

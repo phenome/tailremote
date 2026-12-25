@@ -25,6 +25,7 @@ struct outgoing {
 
 struct selection {
     struct wl_display *display;
+    struct wl_callback *publication;
     struct wl_registry *registry;
     struct wl_seat *seat;
     struct zwlr_data_control_manager_v1 *manager;
@@ -110,8 +111,12 @@ static const struct zwlr_data_control_device_v1_listener device_events = {
 };
 
 static void synced(void *data, struct wl_callback *cb, uint32_t serial) {
-    (void)cb; (void)serial;
-    ((struct selection *)data)->synced = true;
+    struct selection *s = data;
+    (void)serial;
+    if (cb == s->publication) {
+        wl_callback_destroy(cb);
+        s->publication = NULL;
+    } else s->synced = true;
 }
 
 static const struct wl_callback_listener sync_events = {synced};
@@ -198,6 +203,7 @@ static bool sync_display(struct selection *s, clip_live_fn live) {
 void selection_close(struct selection *s) {
     if (!s) return;
     retire(s);
+    if (s->publication) wl_callback_destroy(s->publication);
     discard(&s->incoming);
     discard(&s->current);
     if (s->device) zwlr_data_control_device_v1_destroy(s->device);
@@ -293,7 +299,10 @@ enum clip_result selection_publish(struct selection *s, uint8_t **bytes, size_t 
                                    size_t html, clip_live_fn live) {
     struct zwlr_data_control_source_v1 *source = zwlr_data_control_manager_v1_create_data_source(s->manager);
     if (!source) return CLIP_WRITE;
-    zwlr_data_control_source_v1_add_listener(source, &source_events, s);
+    if (zwlr_data_control_source_v1_add_listener(source, &source_events, s)) {
+        zwlr_data_control_source_v1_destroy(source);
+        return CLIP_WRITE;
+    }
     if (html) zwlr_data_control_source_v1_offer(source, "text/html");
     if (size > html) {
         for (size_t i = 0; i < sizeof(text_types)/sizeof(*text_types); i++)
@@ -311,6 +320,18 @@ enum clip_result selection_publish(struct selection *s, uint8_t **bytes, size_t 
     *bytes = NULL;
     s->size = size;
     s->html = html;
-    if (!sync_display(s, live)) return CLIP_WRITE;
-    return s->source ? CLIP_OK : CLIP_CHANGED;
+    // set_selection cannot be withdrawn. Keep its barrier separate from
+    // cancellable reads and let the worker service it across route resets.
+    s->publication = wl_display_sync(s->display);
+    if (!s->publication || wl_callback_add_listener(s->publication, &sync_events, s)) {
+        s->broken = true;
+        return CLIP_UNKNOWN;
+    }
+    return CLIP_PENDING;
+}
+
+enum clip_result selection_status(struct selection *s) {
+    if (!s || s->broken) return CLIP_UNKNOWN;
+    if (!s->source) return CLIP_CHANGED;
+    return s->publication ? CLIP_PENDING : CLIP_OK;
 }

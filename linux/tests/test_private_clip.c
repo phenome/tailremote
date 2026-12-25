@@ -16,7 +16,7 @@ static atomic_bool blocked;
 // Faults at the Wayland boundary, on the fixture's private display only.
 // Count sync requests from the point where the test arms the fault.
 static atomic_int syncs;
-static atomic_bool no_globals, fail_dispatch;
+static atomic_bool no_globals, fail_dispatch, hold_dispatch, waiting;
 
 int wl_proxy_add_listener(struct wl_proxy *proxy, void (**listener)(void), void *data) {
     const char *type = wl_proxy_get_class(proxy);
@@ -27,6 +27,11 @@ int wl_proxy_add_listener(struct wl_proxy *proxy, void (**listener)(void), void 
 }
 
 int wl_display_dispatch(struct wl_display *display) {
+    if (!syncs && hold_dispatch) {
+        waiting = true;
+        usleep(1000);
+        return 0;
+    }
     if (!syncs && fail_dispatch) return -1;
     typeof(&wl_display_dispatch) next = dlsym(RTLD_NEXT, "wl_display_dispatch");
     return next(display);
@@ -79,6 +84,20 @@ static void expect(unsigned id, const char *op, const char *json) {
 #define READY "{\"size\":3}"
 #define CHUNK "{\"offset\":0,\"data\":\"YWJj\"}"
 #define ACK "{\"next\":3}"
+
+static void delay_publication(unsigned id) {
+    request(id, "put", PUT);
+    expect(id, "ready", READY);
+    request(id, "chunk", CHUNK);
+    expect(id, "ack", ACK);
+    // One preflight sync and then the barrier following set_selection.
+    waiting = false;
+    syncs = 2;
+    hold_dispatch = true;
+    request(id, "end", "{}");
+    for (int i = 0; !waiting && i < 2500; i++) usleep(1000);
+    assert(waiting);
+}
 
 int main(void) {
     // This fixture replaces the selection. Only run on a disposable compositor.
@@ -176,6 +195,67 @@ int main(void) {
     private_clip.receive(&host, "clip", 2, 14, "end", end);
     json_decref(end);
     assert(!system("test \"$(wl-paste -nt text/plain)\" = ok"));
+    host.epoch = 4;
+    delay_publication(16);
+    request(16, "cancel", "{}");
+    usleep(30000);
+    hold_dispatch = false;
+    expect(16, "done", SUCCESS);
+    request(16, "check", "{}");
+    expect(16, "done", SUCCESS);
+    assert(!system("test \"$(wl-paste -n)\" = abc"));
+
+    delay_publication(17);
+    host.epoch++;
+    private_clip.reset(false);
+    request(17, "check", "{}");
+    expect(17, "working", "{}");
+    hold_dispatch = false;
+    usleep(30000);
+    request(17, "check", "{}");
+    expect(17, "done", SUCCESS);
+
+    delay_publication(18);
+    usleep(1600000);
+    assert(!system("printf replacement | wl-copy"));
+    hold_dispatch = false;
+    expect(18, "done", "{\"ok\":false,\"code\":\"changed\",\"error\":\"Clipboard changed\"}");
+    assert(!system("test \"$(wl-paste -n)\" = replacement"));
+
+    request(17, "check", "{}");
+    expect(17, "done", "{\"ok\":false,\"code\":\"changed\",\"error\":\"Clipboard changed\"}");
+
+    delay_publication(19);
+    fail_dispatch = true;
+    hold_dispatch = false;
+    expect(19, "done", "{\"ok\":false,\"code\":\"unknown\",\"error\":\"Clipboard status unknown. Check the host clipboard before retrying\"}");
+    fail_dispatch = false;
+    request(19, "check", "{}");
+    expect(19, "done", "{\"ok\":false,\"code\":\"unknown\",\"error\":\"Clipboard status unknown. Check the host clipboard before retrying\"}");
+    delay_publication(20);
+    usleep(10100000);
+    request(20, "check", "{}");
+    expect(20, "working", "{}");
+    hold_dispatch = false;
+    usleep(30000);
+    request(20, "check", "{}");
+    expect(20, "done", SUCCESS);
+    assert(!system("test \"$(wl-paste -n)\" = abc"));
+
+    assert(!system("printf untouched | wl-copy"));
+    request(21, "put", PUT);
+    expect(21, "ready", READY);
+    request(21, "chunk", CHUNK);
+    expect(21, "ack", ACK);
+    syncs = 1;
+    fail_dispatch = true;
+    request(21, "end", "{}");
+    expect(21, "done", "{\"ok\":false,\"code\":\"write_failed\",\"error\":\"Could not write clipboard\"}");
+    fail_dispatch = false;
+    assert(!system("test \"$(wl-paste -n)\" = untouched"));
+
+    request(1, "check", "{}");
+    expect(1, "done", "{\"ok\":false,\"code\":\"unknown\",\"error\":\"Clipboard status unknown. Check the host clipboard before retrying\"}");
     private_clip.reset(true);
     private_clip.reset(true);
 }

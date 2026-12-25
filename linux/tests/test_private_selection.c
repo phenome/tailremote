@@ -28,7 +28,9 @@ int main(void) {
     assert(selection_watch(s, live) == CLIP_OK);
     assert(selection_read(s, &bytes, &len, live) == CLIP_FORMAT);
     bytes = (uint8_t *)strdup("<b>html</b>fallback");
-    assert(selection_publish(s, &bytes, 19, 11, live) == CLIP_OK && !bytes);
+    assert(selection_publish(s, &bytes, 19, 11, live) == CLIP_PENDING && !bytes);
+    while (selection_status(s) == CLIP_PENDING) assert(selection_poll(s, 10));
+    assert(selection_status(s) == CLIP_OK);
     assert(selection_watch(s, live) == CLIP_OK);
     assert(selection_read(s, &bytes, &len, live) == CLIP_OK);
     assert(len == 8 && !memcmp(bytes, "fallback", len));
