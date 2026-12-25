@@ -116,6 +116,18 @@ uint32_t tr_input_now_ms(void);
 bool tr_input_key_bitset_get(const uint64_t bits[4], uint32_t keycode);
 void tr_input_key_bitset_set(uint64_t bits[4], uint32_t keycode, bool down);
 void tr_input_sync_events_locked(struct tr_input *in, bool force_roundtrip, bool poll_hypr);
+
+/* Dispatch may remove the selected output. A successful call holds the
+ * input lock through emission. Never fall back to a different device. */
+static inline bool tr_input_begin_event(struct tr_input *in, bool poll_hypr) {
+    pthread_mutex_lock(&in->lock);
+    tr_input_sync_events_locked(in, false, poll_hypr);
+    if (!in->require_bound_output || (in->bound_to_output && in->display &&
+                                     !wl_display_get_error(in->display))) return true;
+    pthread_mutex_unlock(&in->lock);
+    return false;
+}
+
 void tr_input_ensure_default_keymap(struct tr_input *in);
 int tr_input_upload_xkb_keymap(struct tr_input *in);
 void tr_input_push_modifiers_locked(struct tr_input *in, uint32_t dep, uint32_t lat,

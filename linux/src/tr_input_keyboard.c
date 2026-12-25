@@ -378,9 +378,8 @@ void tr_input_key(tr_input_t *in, const char *dom_code, bool down, uint8_t mods)
         return;
     }
 
-    pthread_mutex_lock(&in->lock);
-    tr_input_sync_events_locked(in, false, true);
-    if (in->vkbd && in->display && (!in->require_bound_output || in->bound_to_output)) {
+    if (!tr_input_begin_event(in, true)) return;
+    if (in->vkbd && in->display) {
         const uint32_t ts = tr_input_now_ms();
         const bool was_down = tr_input_key_bitset_get(in->pressed_keys, keycode) ||
                               (keycode == TR_KEY_LEFTCTRL && in->magnify_synth_ctrl);
@@ -448,8 +447,7 @@ void tr_input_text(tr_input_t *in, const char *utf8_text) {
         return;
     }
 
-    pthread_mutex_lock(&in->lock);
-    tr_input_sync_events_locked(in, false, true);
+    if (!tr_input_begin_event(in, true)) return;
     if (in->vkbd && in->display) {
         const uint32_t saved_locked = in->mods_locked;
         const uint32_t saved_group = in->active_group;

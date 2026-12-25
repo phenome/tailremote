@@ -1,6 +1,7 @@
 /* Guest only. Run against a focused fullscreen link/tests/lab/window.c
  * fixture (or equivalent GTK event log). Arguments: output and log path. */
 #include "tr_input.h"
+#include "tr_input_wayland_internal.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,9 +27,33 @@ static void expect_pair(FILE *log, const char *button, const char *key) {
 int main(int argc, char **argv) {
     const char *guest = getenv("TR_DISPOSABLE_INPUT_GUEST");
     if (!guest || strcmp(guest, "1")) return 77;
-    assert(argc == 3);
+    assert(argc == 3 || argc == 4);
     FILE *log = fopen(argv[2], "r");
     assert(log);
+    if (argc == 4) {
+        // Sway lab only. Remove the bound output between input calls while
+        // the GTK window keeps keyboard focus on the first output.
+        assert(!strcmp(argv[3], "--remove"));
+        tr_input_t *in = tr_input_create_for_display(argv[1]);
+        assert(in && in->bound_to_output);
+        in->require_bound_output = true;
+        assert(!fseek(log, 0, SEEK_END));
+        usleep(150000);
+        tr_input_text(in, "a");
+        expect_pair(log, "KEY down a ", "KEY up a ");
+        assert(!system("swaymsg output HEADLESS-2 disable"));
+        tr_input_text(in, "b");
+        tr_input_key(in, "F8", true, 0);
+        tr_input_destroy(in);
+        usleep(200000);
+        clearerr(log);
+        char line[256];
+        while (fgets(line, sizeof(line), log)) {
+            assert(!strstr(line, "KEY down b ") && !strstr(line, "KEY down F8 "));
+        }
+        fclose(log);
+        return 0;
+    }
     for (int i = 0; i < 24; ++i) {
         tr_input_t *in = tr_input_create_for_display(argv[1]);
         assert(in);

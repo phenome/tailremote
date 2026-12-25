@@ -131,3 +131,10 @@ LD_LIBRARY_PATH=/work/lib node "${1:-tests/viewer.cjs}" "$bin"
 if [[ -z $1 ]]; then
   test ! -s "$bin/stdout" && test ! -s "$bin/stderr"
 fi
+if [[ $1 == tests/chooser.cjs && ! -d /release ]]; then
+  cmake --build /work/build --target test_input_release -j6 >/work/input-build.log
+  swaymsg -q focus output HEADLESS-1
+  TR_DISPOSABLE_INPUT_GUEST=1 /work/build/test_input_release HEADLESS-2 \
+    "$LAB_EVIDENCE/fixture-events.log" --remove
+  echo 'PASS text and keys suppressed after bound output removal'
+fi

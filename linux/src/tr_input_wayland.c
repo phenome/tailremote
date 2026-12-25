@@ -102,7 +102,8 @@ static void rebind_virtual_pointer_locked(struct tr_input *in) {
     tr_input_output_t *target =
         (in->vptr_mgr_version >= 2u) ? tr_input_find_target_output_locked(in) : NULL;
     const bool want_pinned = (target != NULL);
-    if (in->require_bound_output && !in->bound_to_output) return;
+    if (in->require_bound_output && (!in->bound_to_output || !target ||
+                                     target->global_name != in->bound_output_global)) return;
     const uint32_t want_global = target ? target->global_name : 0u;
 
     if (in->vptr && in->bound_to_output == want_pinned &&
@@ -231,6 +232,7 @@ void tr_input_sync_events_locked(struct tr_input *in, bool force_roundtrip, bool
         wl_display_roundtrip(in->display);
     }
 
+    if (in->require_bound_output && !in->bound_to_output) return;
     if (in->outputs_dirty || !in->vptr) {
         in->outputs_dirty = false;
         rebind_virtual_pointer_locked(in);
@@ -522,8 +524,7 @@ void tr_input_mouse_move(tr_input_t *in, double norm_x, double norm_y) {
     const uint32_t x = (uint32_t)(norm_x * 65535.0 + 0.5);
     const uint32_t y = (uint32_t)(norm_y * 65535.0 + 0.5);
 
-    pthread_mutex_lock(&in->lock);
-    tr_input_sync_events_locked(in, false, false);
+    if (!tr_input_begin_event(in, false)) return;
     if (in->vptr && in->display) {
         zwlr_virtual_pointer_v1_motion_absolute(in->vptr, tr_input_now_ms(), x, y, 65535u, 65535u);
         zwlr_virtual_pointer_v1_frame(in->vptr);
@@ -544,8 +545,7 @@ void tr_input_mouse_button(tr_input_t *in, uint32_t button_index, bool down) {
         return;
     }
 
-    pthread_mutex_lock(&in->lock);
-    tr_input_sync_events_locked(in, false, false);
+    if (!tr_input_begin_event(in, false)) return;
     if (in->vptr && in->display) {
         const uint32_t bit = 1u << button_index;
         if (down) {
@@ -582,8 +582,7 @@ void tr_input_mouse_wheel(tr_input_t *in, double dx, double dy) {
     if (dy < -10000.0) dy = -10000.0;
     if (dy >  10000.0) dy =  10000.0;
 
-    pthread_mutex_lock(&in->lock);
-    tr_input_sync_events_locked(in, false, false);
+    if (!tr_input_begin_event(in, false)) return;
     if (in->vptr && in->display) {
         const uint32_t ts = tr_input_now_ms();
         zwlr_virtual_pointer_v1_axis_source(in->vptr, WL_POINTER_AXIS_SOURCE_CONTINUOUS);
@@ -611,8 +610,7 @@ void tr_input_magnify(tr_input_t *in, tr_magnify_phase_t phase,
         return;
     }
 
-    pthread_mutex_lock(&in->lock);
-    tr_input_sync_events_locked(in, false, false);
+    if (!tr_input_begin_event(in, false)) return;
     if (!in->vptr && tr_input_portal_is_active(&in->portal)) {
         tr_input_portal_magnify(&in->portal, phase, has_pos, norm_x, norm_y, amount);
         pthread_mutex_unlock(&in->lock);
