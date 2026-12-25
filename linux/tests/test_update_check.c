@@ -258,7 +258,7 @@ static void test_command_formatting(void) {
     CHECK(strstr(cmd, "d=$(mktemp -d)") != NULL);
     CHECK(strstr(cmd, "/tmp/tailremote") == NULL);
     CHECK(strstr(cmd, "f=\"$d/tailremote-2.4.0-arm64.deb\"") != NULL);
-    CHECK(strstr(cmd, "'https://github.com/phenome/tailremote/releases/download/v2.4.0/tailremote_2.4.0_arm64.deb'") != NULL);
+    CHECK(strstr(cmd, "'https://github.com/LewisOrton/tailremote/releases/download/v2.4.0/tailremote_2.4.0_arm64.deb'") != NULL);
     CHECK(strstr(cmd, "sudo apt-get install -y \"$f\"") != NULL);
 
     /* Default platform key is valid and formats a command */

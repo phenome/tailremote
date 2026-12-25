@@ -82,38 +82,18 @@ Or, if you prefer the traditional way:
 
 This fork adds one thing to TailRemote on Linux: a link which opens your desktop from any network, without Tailscale on the viewing device. It uses [Tailcat](https://github.com/tailscale/tailcat). Install the Arch package from [this fork's releases](https://github.com/phenome/tailremote/releases), then open the **Tailcat** tab of the Hub, or run `tailremote status`.
 
-- **The link is the only key.** Anyone who has it controls this computer. It is new each time the host starts and never stored, but `tailremote up` prints it, so the systemd journal has it. The rotate button replaces it at once, together with the LAN link.
+- **The link is the only key.** Anyone who has it controls this computer. It is new each time the host starts and never stored on it. The rotate button replaces it at once, together with the LAN link. The browser that opens a link keeps it in its history, where it works until the host restarts or you rotate it.
 - **Video needs a direct UDP path.** Some strict NATs, firewalls and VPNs do not allow one, and the page then says so. Everything else uses Tailcat's public relay, which is free and has no guarantee.
 - **Others involved:** the relay and Cloudflare's STUN server see both IP addresses, but no content. The page at `phenome.github.io/tailremote` holds the link while its tab is open, so whoever controls that site controls its viewers.
+- **Only open links from people you trust.** A link runs the web app of the computer it leads to, on `phenome.github.io`. That code can see other links you open later in the same tab.
 
-To keep one link across restarts, run `tailremote up --stable-link`. For the systemd service, run `systemctl --user edit tailremote-host`, add the lines below, and restart the service. **A leaked stable link works until you rotate it.** It is stored in `~/.config/tailremote/tailcat.key`.
+To keep one link across restarts, run `tailremote up --stable-link`. For the systemd service, run `systemctl --user edit tailremote-host`, add the lines below, and restart the service. **A leaked stable link, also one in a browser's history, works until you rotate it.** It is stored in `~/.config/tailremote/tailcat.key`.
 
 ```ini
 [Service]
 ExecStart=
 ExecStart=/usr/bin/tailremote up --stable-link
 ```
-
-<details>
-<summary>Publishing a release</summary>
-
-1. Set `pkgver` in `linux/packaging/arch/PKGBUILD` above the last release, for example `2.4.1`, and run `makepkg` there.
-2. Publish the files in `src/tailcat/viewer/` as `https://phenome.github.io/tailremote/`.
-3. Create the GitHub release `v2.4.1` with the package and this `latest.json`, which installed hosts check for updates:
-
-```json
-{
-  "version": "2.4.1",
-  "platforms": {
-    "linux-arch-x86_64": {
-      "url": "https://github.com/phenome/tailremote/releases/download/v2.4.1/tailremote-2.4.1-1-x86_64.pkg.tar.zst",
-      "sha256": "<sha256sum of the package>"
-    }
-  }
-}
-```
-
-</details>
 
 <br />
 

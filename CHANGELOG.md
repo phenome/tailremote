@@ -3,6 +3,13 @@
 All notable changes to TailRemote are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
+## v2.4.1 (unreleased)
+
+> Release of the [phenome/tailremote](https://github.com/phenome/tailremote) fork, Linux only.
+
+### Highlights
+- **Tailcat links**: Open a Linux desktop from any network with one link, without Tailscale on the viewing device. The Hub has a Tailcat tab, `tailremote status` shows the link, and `tailremote up --stable-link` keeps it across restarts.
+
 ## v2.4.0 (2026-12-21)
 
 > Native apps for iPad, Android, Desktop & Steam Deck: [tailremote.com/apps](https://tailremote.com/apps/) (feedback: [#179](https://github.com/LewisOrton/tailremote/issues/179)).

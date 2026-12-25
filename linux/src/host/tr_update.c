@@ -339,7 +339,7 @@ bool tr_update_format_command_for_platform(const char *latest_version, const cha
     } else if (is_deb) {
         const char *deb_arch = strcmp(plat, "linux-deb-arm64") == 0 ? "arm64" : "amd64";
         snprintf(url_buf, sizeof(url_buf),
-                 "https://github.com/phenome/tailremote/releases/download/v%s/tailremote_%s_%s.deb",
+                 "https://github.com/LewisOrton/tailremote/releases/download/v%s/tailremote_%s_%s.deb",
                  norm_ver, norm_ver, deb_arch);
     } else {
         snprintf(url_buf, sizeof(url_buf),

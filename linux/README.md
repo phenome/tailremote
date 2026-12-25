@@ -59,6 +59,8 @@ cmake -S linux -B linux/build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build linux/build
 ```
 
+Tailcat also needs its helper in the host's `PATH`. With Go installed, `bash tailcat/build.sh "$PWD/linux/build/tailcat"` builds it.
+
 Run the C contract test suite with:
 
 ```sh

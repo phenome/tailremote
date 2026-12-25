@@ -26,14 +26,17 @@ Requires CMake 3.24+ and Visual Studio 2022 Build Tools. See [windows/README.md]
 ```
 
 ### Omarchy / Arch Linux
-Requires CMake, Ninja, GCC, `wayland`, `wayland-protocols`, `libpipewire`, `wl-clipboard`, and `curl`:
+Requires CMake, Ninja, GCC, `wayland`, `wayland-protocols`, `libpipewire`, `wl-clipboard`, and `curl`, and Go for the Tailcat helper and page:
 
 ```sh
 ./tailrtc/scripts/build_mbedtls_min.sh
 cmake -S linux -B linux/build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build linux/build
 ctest --test-dir linux/build --output-on-failure
+bash tailcat/build.sh "$PWD/linux/build/tailcat"
 ```
+
+The last step runs the helper's tests and writes `tailremote-tailcat`, which must be in the host's `PATH`, and the page in `viewer/`.
 
 ### Slim WebRTC Source Build (macOS Benchmark / Receiver Harness Only)
 Production macOS, Windows, and Linux builds use the in-tree C `tailrtc/` engine. If you want to run the macOS head-to-head `MediaTransport` benchmark against libwebrtc M158 as a reference receiver:
@@ -62,6 +65,26 @@ NOTARY_PROFILE=tailremote ./macos/release.sh
 ```
 
 Output artifacts are written to `macos/dist/`.
+
+---
+
+## Publishing a Release of This Fork
+
+1. Set `pkgver` in `linux/packaging/arch/PKGBUILD` above the last release, for example `2.4.1`, and run `makepkg` there.
+2. Publish the files in `src/tailcat/viewer/` as `https://phenome.github.io/tailremote/`.
+3. Create the GitHub release `v2.4.1` with the package and this `latest.json`, which installed hosts check for updates:
+
+```json
+{
+  "version": "2.4.1",
+  "platforms": {
+    "linux-arch-x86_64": {
+      "url": "https://github.com/phenome/tailremote/releases/download/v2.4.1/tailremote-2.4.1-1-x86_64.pkg.tar.zst",
+      "sha256": "<sha256sum of the package>"
+    }
+  }
+}
+```
 
 ---
 
