@@ -551,7 +551,7 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, double scale_x, double scal
     /* 8. Subtle toast overlay if active */
     if (st->toast_text[0] && now_ms < st->toast_until_ms) {
         double tw = 0.0, th = 0.0;
-        tr_panel_measure_text(g, cr, st->toast_text, &f_pill, 280.0, &tw, &th);
+        tr_panel_measure_text(g, cr, st->toast_text, &f_pill, 400.0, &tw, &th);
         double box_w = tw + 24.0;
         double box_h = 28.0;
         double box_x = l->content_x + (l->content_w - box_w) * 0.5;

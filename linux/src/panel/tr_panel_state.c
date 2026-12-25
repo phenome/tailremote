@@ -1,4 +1,5 @@
 #include "tr_panel_state.h"
+#include "tr_service.h"
 #include "tr_capture.h"
 #include "tr_json.h"
 #include "tr_proc.h"
@@ -88,7 +89,7 @@ void tr_panel_update_direct_url_and_qr(tr_panel_state_t *st) {
     }
 }
 
-static const char *const k_systemd_service_name = "tailremote-host.service";
+static const char *const k_systemd_service_name = TR_SERVICE_UNIT;
 
 typedef enum {
     AUTOSTART_SD_UNAVAILABLE = 0,
@@ -384,7 +385,7 @@ static bool fetch_local_status_port(uint16_t port, tr_panel_state_t *st) {
     tr_jv_t *root = tr_json_parse(blen ? body : "", blen);
     if (!root || !tr_jv_is_obj(root)) {
         tr_json_free(root);
-        if (err != ECONNREFUSED && !st->start_error[0]) {
+        if (err != ECONNREFUSED) {
             snprintf(st->tailcat_error, sizeof(st->tailcat_error), "%s",
                      status == 401 ? "Not shown while running with --direct"
                      : err         ? "The TailRemote host did not answer"
@@ -569,8 +570,7 @@ void tr_panel_refresh_live_state(tr_panel_state_t *st, uint16_t host_port, bool 
 
     st->host_running = false;
     st->tailcat_url[0] = '\0';
-    snprintf(st->tailcat_error, sizeof(st->tailcat_error), "%s",
-             st->start_error[0] ? st->start_error : "TailRemote host is not running");
+    snprintf(st->tailcat_error, sizeof(st->tailcat_error), "TailRemote host is not running");
     uint16_t p1 = host_port ? host_port : 7442;
     if (!fetch_local_status_port(p1, st) && p1 != TR_TS_DEFAULT_HTTPS_PORT) {
         char why[sizeof(st->tailcat_error)];

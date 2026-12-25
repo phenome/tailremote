@@ -122,8 +122,9 @@ typedef struct {
     bool refresh_thread_active;
     bool refresh_done;
     bool refresh_queued;
-    bool start_host; /* with the next refresh, if none runs */
+    bool start_host; /* with the first refresh, if none runs */
     atomic_bool start_cancel;
+    char start_error[128]; /* the refresh thread's, until it is joined */
     uint64_t refresh_gen;
     uint64_t refresh_start_gen;
     tr_panel_state_t *refresh_result;

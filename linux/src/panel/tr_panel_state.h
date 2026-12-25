@@ -75,7 +75,6 @@ typedef struct {
     /* Tailcat */
     char tailcat_url[512];
     char tailcat_error[512];
-    char start_error[256]; /* why the Hub could not start the host */
     uint8_t tailcat_qr_buf[MINIQR_BUF_LEN];
     bool tailcat_qr_valid;
 

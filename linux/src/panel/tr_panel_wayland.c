@@ -175,8 +175,6 @@ typedef struct {
     tr_wl_panel_t *panel;
     uint16_t host_port;
     bool fuzz_mode;
-    bool start_host;
-    char start_error[256];
 } tr_refresh_job_t;
 
 static void *refresh_worker_main(void *arg) {
@@ -185,13 +183,12 @@ static void *refresh_worker_main(void *arg) {
 
     tr_panel_state_t *snap = (tr_panel_state_t *)calloc(1, sizeof(*snap));
     if (snap) {
-        memcpy(snap->start_error, job->start_error, sizeof(snap->start_error));
         tr_panel_refresh_live_state(snap, job->host_port, job->fuzz_mode);
-        if (job->start_host && !snap->host_running) {
-            (void)tr_service_start(TR_LINK_KEEP, &p->start_cancel, snap->start_error, sizeof(snap->start_error));
+        if (p->start_host && !snap->host_running) {
+            (void)tr_service_start(TR_LINK_KEEP, &p->start_cancel, p->start_error, sizeof(p->start_error));
             tr_panel_refresh_live_state(snap, job->host_port, job->fuzz_mode);
         }
-        if (snap->host_running) snap->start_error[0] = '\0';
+        p->start_host = false;
     }
 
     if (p->refresh_mu_init) {
@@ -233,9 +230,6 @@ void tr_panel_start_refresh_async(tr_wl_panel_t *p) {
     job->panel = p;
     job->host_port = p->cfg.host_port;
     job->fuzz_mode = (p->cfg.fuzz_steps > 0);
-    job->start_host = p->start_host;
-    p->start_host = false;
-    memcpy(job->start_error, p->state.start_error, sizeof(job->start_error));
     p->refresh_start_gen = p->refresh_gen;
 
     pthread_mutex_lock(&p->refresh_mu);
@@ -266,10 +260,10 @@ void tr_panel_poll_refresh_result(tr_wl_panel_t *p) {
 
     pthread_join(p->refresh_thread, NULL);
     p->refresh_thread_active = false;
+    if (p->start_error[0]) tr_panel_show_toast(p, p->start_error, 10000);
+    p->start_error[0] = '\0';
 
     if (snap) {
-        if (snap->start_error[0] && !p->state.start_error[0]) tr_panel_show_toast(p, snap->start_error, 5000);
-        memcpy(p->state.start_error, snap->start_error, sizeof(p->state.start_error));
         if (p->refresh_start_gen == p->refresh_gen) {
             bool keep_autostart = p->state.launch_at_login;
             tr_panel_merge_live_state(&p->state, snap);

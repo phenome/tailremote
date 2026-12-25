@@ -355,7 +355,7 @@ static int cmd_status(int argc, char **argv) {
             printf("Status:     Error (invalid response from 127.0.0.1:%u/api/status)\n", (unsigned)port);
         }
         print_local_diagnostics();
-        return 1;
+        return qerr != STATUS_Q_DIRECT_MODE;
     }
 
     printf("Status:     Running\n");
@@ -419,7 +419,7 @@ static int cmd_status(int argc, char **argv) {
             }
         }
     } else {
-        printf("Displays:   none\n");
+        printf("Displays:   none, so viewers get no picture. Has systemd no WAYLAND_DISPLAY? See linux/README.md\n");
     }
 
     const tr_jv_t *sessions = tr_jv_get(root, "sessions");
@@ -622,9 +622,6 @@ static int cmd_start(int argc, char **argv) {
     for (int i = 0; i < argc; ++i) {
         if (strcmp(argv[i], "--stable-link") == 0) {
             link = TR_LINK_STABLE;
-        } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
-            print_help();
-            return 0;
         } else {
             fprintf(stderr, "Unknown option: %s\n", argv[i]);
             return 1;

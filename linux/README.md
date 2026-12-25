@@ -17,6 +17,8 @@ Native C11 Wayland host with PipeWire audio, Wayland/portal capture and input, h
 
 Enable HTTPS Certificates in your [Tailscale Admin Console](https://login.tailscale.com/admin/dns) (or switch TailRemote to **LAN / VPN** mode), then run `tailremote status` or open the Hub UI (`tailremote`) to connect. Opening the Hub starts the host in the background, and `tailremote start` and `tailremote stop` do it without the Hub. To start it with your session, switch on **Launch at Login** in the Hub.
 
+If `tailremote status` shows no displays, your desktop does not tell systemd its Wayland display. Have it run `systemctl --user import-environment WAYLAND_DISPLAY SWAYSOCK HYPRLAND_INSTANCE_SIGNATURE XDG_CURRENT_DESKTOP` when it starts, and restart the host.
+
 ## Support Matrix
 
 ### Tested & Supported
