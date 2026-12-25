@@ -100,6 +100,17 @@ export function privateAudio(api) {
     }
   };
 
+  function late(s, now) {
+    // A brief stall may deliver a whole backlog at once. Never re-anchor
+    // that backlog. Only a new subscription can establish a fresh clock.
+    if (s.lateSince === undefined || now - s.lastLate > .08) s.lateSince = now;
+    s.lastLate = now;
+    if (now - s.lateSince < .2) return;
+    flush(s);
+    s.cancel = true;
+    request(s, 'cancel');
+  }
+
   function play(s, decoder, frame) {
     try {
       if (!live(s) || s.decoder !== decoder) return;
@@ -108,7 +119,8 @@ export function privateAudio(api) {
         return mute(unavailable);
       const now = context.currentTime;
       let when = s.anchor + frame.timestamp / 1e6;
-      if (when < now) return;
+      if (when < now) return late(s, now);
+      s.lateSince = undefined;
       if (when > now + .1) {
         flush(s);
         s.anchor = now + .06 - frame.timestamp / 1e6;
@@ -140,7 +152,7 @@ export function privateAudio(api) {
     // may be followed by more of the same backlog.
     const now = context.currentTime;
     s.anchor ??= now + .06 - ptsUs / 1e6;
-    if (s.anchor + ptsUs / 1e6 < now) return;
+    if (s.anchor + ptsUs / 1e6 < now) return late(s, now);
     if (s.pending >= 4 || (s.seq != null && (seq !== s.seq + 1 || ptsUs !== s.pts + 20000)))
       flush(s);
     s.seq = seq;

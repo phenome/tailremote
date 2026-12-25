@@ -194,3 +194,31 @@ test('only missing support or a missing output reports unavailable on start', as
     assert.equal(v.status.textContent, message);
   }
 });
+
+test('a sustained 100 ms latency step renews once and plays only the fresh stream', async t => {
+  const v = viewer(t);
+  v.present();
+  await v.button.onclick();
+  v.track.receive({ lane:'audio', epoch:1, id:1, op:'ready' });
+  v.packet(1);
+  v.outputs.shift()();
+  for (let seq = 2; seq <= 22; seq++) {
+    v.time(.1 + (seq - 1) * .02);
+    v.packet(seq);
+    v.outputs.shift()?.();
+  }
+  assert.deepEqual(v.starts, [.06]);
+  assert.deepEqual(v.sent.map(m => m[3]), ['start', 'cancel']);
+  v.done(1);
+  assert.deepEqual(v.sent.at(-1).slice(2,4), [2, 'start']);
+  v.track.receive({ lane:'audio', epoch:1, id:2, op:'ready' });
+  v.track.receive({ lane:'audio', epoch:1, id:1, op:'packet', body:{seq:23,ptsUs:460000,data:'AA=='} });
+  assert.equal(v.outputs.length, 0);
+  for (let seq = 1; seq <= 30; seq++) {
+    v.time(.5 + seq * .02);
+    v.packet(seq);
+    v.outputs.shift()();
+  }
+  assert.equal(v.starts.length, 31);
+  assert.equal(v.sent.length, 3);
+});
