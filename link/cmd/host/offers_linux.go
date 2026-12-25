@@ -1,0 +1,91 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+	"syscall"
+	"unicode"
+	"unicode/utf8"
+)
+
+// One launcher, one admission. Keep the original inode pinned while pairing.
+var selected hostOffers
+
+type hostOffer struct {
+	file  *os.File
+	ctime syscall.Timespec
+}
+type hostOffers []hostOffer
+
+func (list *hostOffers) close() {
+	for _, item := range *list {
+		item.file.Close()
+	}
+	*list = nil
+}
+
+func (list *hostOffers) add(path string) error {
+	if len(*list) >= 8 {
+		return errors.New("at most eight offers")
+	}
+	unreadable := errors.New("Could not read file")
+	// O_PATH avoids opening devices or waiting on pipes before checking type.
+	const pathOnly = 0x200000 | syscall.O_NOFOLLOW | syscall.O_CLOEXEC
+	root := "."
+	if strings.HasPrefix(path, "/") {
+		root = "/"
+	}
+	fd, err := syscall.Open(root, pathOnly, 0)
+	if err != nil {
+		return unreadable
+	}
+	defer func() { syscall.Close(fd) }()
+	parts := strings.Split(path, "/")
+	name := parts[len(parts)-1]
+	if name == "" || name == "." || name == ".." || !utf8.ValidString(name) || len(name) > 180 ||
+		strings.ContainsAny(name, "\\:") || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		return unreadable
+	}
+	for _, part := range parts {
+		if part == "" || part == "." {
+			continue
+		}
+		child, err := syscall.Openat(fd, part, pathOnly, 0)
+		if err != nil {
+			return unreadable
+		}
+		syscall.Close(fd)
+		fd = child
+	}
+	var st syscall.Stat_t
+	if syscall.Fstat(fd, &st) != nil || st.Mode&syscall.S_IFMT != syscall.S_IFREG || st.Nlink == 0 {
+		return unreadable
+	}
+	if st.Size > 64<<20 {
+		return errors.New("File too large")
+	}
+	read, err := syscall.Open(fmt.Sprintf("/proc/self/fd/%d", fd), syscall.O_RDONLY|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return unreadable
+	}
+	*list = append(*list, hostOffer{os.NewFile(uintptr(read), name), st.Ctim})
+	return nil
+}
+
+func (list hostOffers) attach(cmd *exec.Cmd, g grants) error {
+	if len(list) != 0 && !g.has(fileGrant) {
+		return errors.New("--offer requires --files or --full-access")
+	}
+	for _, item := range list {
+		var st syscall.Stat_t
+		if syscall.Fstat(int(item.file.Fd()), &st) != nil || st.Ctim != item.ctime || st.Nlink == 0 {
+			return errors.New("Offer withdrawn")
+		}
+		cmd.ExtraFiles = append(cmd.ExtraFiles, item.file)
+		cmd.Args = append(cmd.Args, "--offer-fd", fmt.Sprintf("%d.%d", st.Ctim.Sec, st.Ctim.Nsec), item.file.Name())
+	}
+	return nil
+}

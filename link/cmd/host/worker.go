@@ -40,6 +40,9 @@ func launch(ctx context.Context, display string, g grants) (*worker, error) {
 	if g&^controlGrant != 0 {
 		cmd.Args = append(cmd.Args, "--aux-v1", fmt.Sprint(g))
 	}
+	if err := selected.attach(cmd, g); err != nil {
+		return nil, err
+	}
 	cmd.Stderr = os.Stderr
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -53,6 +56,7 @@ func launch(ctx context.Context, display string, g grants) (*worker, error) {
 	if err = cmd.Start(); err != nil {
 		return nil, err
 	}
+	selected.close()
 	w := &worker{
 		cmd: cmd, input: in.(*os.File),
 		aux: make(chan wire.Record, 20), frames: make(chan wire.Record, protocol.capacity), needIDR: make(chan struct{}, 1),

@@ -1,0 +1,158 @@
+#include "private_aux_internal.h"
+#include "private_file.h"
+#include <assert.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static struct private_aux aux = {.file = &private_file};
+static atomic_bool revoked;
+static unsigned epoch = 1;
+
+static bool send_cmd(unsigned id, const char *op, json_t *body) {
+    json_t *msg = json_pack("{s:s,s:i,s:s,s:i,s:s,s:o}", "t", "aux", "epoch", epoch,
+                            "lane", "file", "id", id, "op", op, "body", body);
+    bool ok = private_receive(&aux, msg, json_dumpb(msg, NULL, 0, JSON_COMPACT));
+    json_decref(msg);
+    return ok;
+}
+
+static json_t *expect(unsigned id, const char *op) {
+    struct pollfd p = {.fd = aux.wake, .events = POLLIN};
+    assert(poll(&p, 1, 3000) == 1);
+    size_t n;
+    char *raw = private_pop(&aux, &n);
+    assert(raw);
+    json_t *msg = json_loadb(raw + 5, n - 5, 0, NULL);
+    free(raw);
+    assert(json_integer_value(json_object_get(msg, "id")) == id);
+    assert(!strcmp(json_string_value(json_object_get(msg, "op")), op));
+    json_t *body = json_incref(json_object_get(msg, "body"));
+    json_decref(msg);
+    return body;
+}
+
+static void outcome(unsigned id, const char *error) {
+    json_t *b = expect(id, "done");
+    if (error) assert(!strcmp(json_string_value(json_object_get(b, "error")), error));
+    else assert(json_is_true(json_object_get(b, "ok")));
+    json_decref(b);
+}
+
+static void upload(unsigned id, const char *name, int size) {
+    assert(send_cmd(id, "put", json_pack("{s:s,s:i}", "name", name, "size", size)));
+}
+
+int main(void) {
+    char home[] = "/tmp/tr-files-XXXXXX";
+    assert(mkdtemp(home) && !setenv("HOME", home, 1) && !chdir(home));
+    int source = open("chosen", O_CREAT | O_WRONLY, 0600);
+    assert(source >= 0 && write(source, "selected", 8) == 8);
+    close(source);
+    source = open("chosen", O_RDONLY);
+    struct stat st;
+    char stamp[64];
+    assert(!fstat(source, &st));
+    snprintf(stamp, sizeof(stamp), "%ld.%ld", st.st_ctim.tv_sec, st.st_ctim.tv_nsec);
+    assert(private_offer(source, stamp, "chosen"));
+    assert(private_init(&aux, &revoked, 0));
+    private_present(&aux, epoch);
+    assert(!send_cmd(1, "offers", json_object()));
+    assert(!send_cmd(2, "put", json_pack("{s:s,s:i}", "name", "blocked", "size", 0)));
+    assert(access("Downloads", F_OK));
+    private_reset(&aux, true);
+    assert(private_init(&aux, &revoked, PRIVATE_FILE));
+    private_present(&aux, epoch);
+    upload(1, "猫", 3);
+    json_decref(expect(1, "ready"));
+    assert(send_cmd(1, "chunk", json_pack("{s:i,s:s}", "offset", 0, "data", "YWJj")));
+    json_decref(expect(1, "ack"));
+    assert(access("Downloads/TailRemote/猫", F_OK));
+    assert(send_cmd(1, "end", json_object()));
+    outcome(1, NULL);
+    char data[4] = {0};
+    int fd = open("Downloads/TailRemote/猫", O_RDONLY);
+    assert(fd >= 0 && read(fd, data, 4) == 3 && !strcmp(data, "abc"));
+    close(fd);
+    upload(2, "猫", 0);
+    json_decref(expect(2, "ready"));
+    assert(send_cmd(2, "end", json_object()));
+    outcome(2, NULL);
+    assert(send_cmd(2, "check", json_object()));
+    outcome(2, NULL);
+    assert(!stat("Downloads/TailRemote/猫 (1)", &st) && !st.st_size);
+    assert(!stat("Downloads/TailRemote/猫", &st) && st.st_size == 3);
+    assert(!unlink("Downloads/TailRemote/猫 (1)"));
+    upload(3, "../chosen", 1);
+    outcome(3, "Invalid file request");
+    upload(4, "huge", 67108865);
+    outcome(4, "File too large");
+    upload(5, "partial", 100);
+    json_decref(expect(5, "ready"));
+    assert(send_cmd(5, "cancel", json_object()));
+    outcome(5, "Canceled");
+    assert(send_cmd(6, "get", json_pack("{s:s}", "path", "chosen")));
+    outcome(6, "Invalid file request");
+    assert(send_cmd(7, "offers", json_object()));
+    json_t *list = expect(7, "done");
+    json_t *item = json_array_get(json_object_get(json_object_get(list, "value"), "offers"), 0);
+    const char *token = json_string_value(json_object_get(item, "token"));
+    assert(token && !strcmp(json_string_value(json_object_get(item, "name")), "chosen"));
+    private_reset(&aux, false);
+    private_present(&aux, ++epoch);
+    assert(send_cmd(8, "get", json_pack("{s:s}", "token", token)));
+    outcome(8, "Offer withdrawn");
+    json_decref(list);
+    assert(send_cmd(9, "offers", json_object()));
+    list = expect(9, "done");
+    item = json_array_get(json_object_get(json_object_get(list, "value"), "offers"), 0);
+    token = json_string_value(json_object_get(item, "token"));
+#ifdef PRIVATE_OFFER_MS
+    usleep((PRIVATE_OFFER_MS + 25) * 1000);
+    assert(send_cmd(10, "get", json_pack("{s:s}", "token", token)));
+    outcome(10, "Offer expired");
+#else
+    assert(send_cmd(10, "get", json_pack("{s:s}", "token", token)));
+    json_decref(expect(10, "ready"));
+    json_t *chunk = expect(10, "chunk");
+    assert(!strcmp(json_string_value(json_object_get(chunk, "data")), "c2VsZWN0ZWQ="));
+    json_decref(chunk);
+    assert(send_cmd(10, "ack", json_pack("{s:i}", "next", 8)));
+    json_decref(expect(10, "end"));
+    assert(send_cmd(10, "finish", json_object()));
+    outcome(10, NULL);
+    assert(send_cmd(11, "get", json_pack("{s:s}", "token", token)));
+    outcome(11, "Offer withdrawn");
+#endif
+    json_decref(list);
+    assert(!unlink("chosen"));
+    upload(12, "abandoned", 0);
+    json_decref(expect(12, "ready"));
+    private_reset(&aux, false);
+    assert(!send_cmd(12, "end", json_object()));
+    private_present(&aux, ++epoch);
+    upload(12, "replay", 0);
+    outcome(12, "Transfer interrupted");
+    assert(send_cmd(2, "check", json_object()));
+    outcome(2, NULL);
+    assert(!rename("Downloads/TailRemote", "saved"));
+    assert(!symlink("../saved", "Downloads/TailRemote"));
+    upload(13, "escaped", 0);
+    outcome(13, "Could not save file");
+    assert(!unlink("Downloads/TailRemote") && !rename("saved", "Downloads/TailRemote"));
+    upload(14, "truncated", 3);
+    json_decref(expect(14, "ready"));
+    assert(send_cmd(14, "end", json_object()));
+    outcome(14, "Invalid file request");
+    upload(15, "revoked", 0);
+    json_decref(expect(15, "ready"));
+    atomic_store(&revoked, true);
+    assert(!send_cmd(15, "end", json_object()));
+    private_reset(&aux, true);
+    assert(!unlink("Downloads/TailRemote/猫") && !rmdir("Downloads/TailRemote") &&
+           !rmdir("Downloads") && !chdir("/") && !rmdir(home));
+}

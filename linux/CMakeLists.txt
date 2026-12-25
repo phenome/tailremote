@@ -269,7 +269,7 @@ if(TR_BUILD_CAPTURE)
   tr_add_wayland_protocol("${CMAKE_CURRENT_SOURCE_DIR}/protocols/hyprland-lock-notify-v1.xml" "hyprland-lock-notify-v1")
   tr_add_wayland_protocol("${CMAKE_CURRENT_SOURCE_DIR}/protocols/wlr-data-control-unstable-v1.xml" "wlr-data-control-unstable-v1")
   target_sources(tailremote PRIVATE src/host/tr_host_stdio.c src/host/private_aux.c src/host/private_audio.c
-    src/host/private_clip.c src/host/private_bytes.c src/host/private_selection.c
+    src/host/private_clip.c src/host/private_bytes.c src/host/private_selection.c src/host/private_file.c
     src/worker/session.c src/worker/video.c src/worker/output.c
     ${TR_WL_GENERATED_SRCS} ${TR_WL_GENERATED_HDRS})
   target_link_libraries(tailremote PRIVATE PkgConfig::JANSSON OpenSSL::Crypto)
@@ -296,6 +296,12 @@ if(TR_BUILD_CAPTURE)
     target_compile_options(test_private_aux PRIVATE -UNDEBUG -Wall -Wextra -Werror)
     target_link_libraries(test_private_aux PRIVATE PkgConfig::JANSSON pthread)
     add_test(NAME private_aux COMMAND test_private_aux)
+    add_executable(test_private_file tests/test_private_file.c src/host/private_file.c src/host/private_bytes.c src/host/private_aux.c)
+    target_include_directories(test_private_file PRIVATE src/host)
+    target_compile_options(test_private_file PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+    target_compile_definitions(test_private_file PRIVATE _GNU_SOURCE)
+    target_link_libraries(test_private_file PRIVATE PkgConfig::JANSSON pthread OpenSSL::Crypto)
+    add_test(NAME private_file COMMAND test_private_file)
     add_executable(test_private_bytes tests/test_private_bytes.c src/host/private_bytes.c)
     add_test(NAME private_bytes COMMAND test_private_bytes)
 

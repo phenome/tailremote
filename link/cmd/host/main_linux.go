@@ -62,8 +62,10 @@ func run() error {
 	})
 	g := registerGrants(flag.CommandLine, protocol.bridge)
 	if protocol.bridge {
+		flag.Func("offer", "offer one regular file (repeat up to eight times, needs --files or --full-access)", selected.add)
+		defer selected.close()
 		flag.Usage = func() {
-			fmt.Fprintln(flag.CommandLine.Output(), "Usage: tailremote [--display OUTPUT] [--control] [--audio] [--clipboard] [--files] [--full-access]")
+			fmt.Fprintln(flag.CommandLine.Output(), "Usage: tailremote [--display OUTPUT] [--control] [--audio] [--clipboard] [--files] [--full-access] [--offer FILE]...")
 			fmt.Fprintln(flag.CommandLine.Output(), "Choose any display and manage one temporary display in the browser.")
 			fmt.Fprintln(flag.CommandLine.Output(), "With --display, only that output is available and temporary displays are disabled.")
 			fmt.Fprintln(flag.CommandLine.Output(), "View only by default. For LAN or Tailscale, see tailremote-host --help.")
@@ -71,6 +73,9 @@ func run() error {
 		}
 	}
 	flag.Parse()
+	if len(selected) != 0 && !g.has(fileGrant) {
+		return errors.New("--offer requires --files or --full-access")
+	}
 	tty, err := os.OpenFile("/dev/tty", os.O_WRONLY, 0)
 	if err != nil {
 		return deliveryFailed
@@ -109,6 +114,9 @@ func run() error {
 	}
 	if protocol.bridge {
 		rights = g.description()
+		if g.has(fileGrant) {
+			rights += fmt.Sprintf("\nUploads to ~/Downloads/TailRemote · %d explicit offers · 64 MiB per file", len(selected))
+		}
 	}
 	scope := "only " + display + " (no temporary display)"
 	if display == "" {

@@ -1,5 +1,6 @@
 #include "tr_host_internal.h"
 #include "private_aux_internal.h"
+#include "private_file.h"
 #include "capture/tr_capture_internal.h"
 #include "worker/deadline.h"
 #include "worker/output.h"
@@ -843,14 +844,20 @@ int tr_host_stdio(int argc, char **argv) {
     if (control) { argv++; argc--; }
     unsigned grants = control ? PRIVATE_CONTROL : 0;
     if (argc) {
-        if (argc != 2 || strcmp(argv[0], "--aux-v1") || !*argv[1] ||
+        if (argc < 2 || strcmp(argv[0], "--aux-v1") || !*argv[1] ||
             strlen(argv[1]) > 2 || strspn(argv[1], "0123456789") != strlen(argv[1])) return 1;
         grants = (unsigned)atoi(argv[1]);
         if (grants < 2 || (grants & PRIVATE_CONTROL) != control) return 1;
+        if ((argc - 2) % 3 || argc > 26) return 1;
+        for (int i = 2; i < argc; i += 3) {
+            if (!(grants & PRIVATE_FILE) || strcmp(argv[i], "--offer-fd") ||
+                !private_offer(3 + (i - 2) / 3, argv[i + 1], argv[i + 2])) return 1;
+        }
     }
     // Register built-in tracks before accepting any auxiliary grant.
     b.aux.audio = &private_audio;
     b.aux.clip = &private_clip;
+    b.aux.file = &private_file;
     if (!private_init(&b.aux, &b.revoked, grants)) return 1;
     const char *socket = getenv("WAYLAND_DISPLAY");
     struct wl_display *dpy = geteuid() && socket && *socket && !getenv("WAYLAND_SOCKET")
