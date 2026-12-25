@@ -307,3 +307,18 @@ test('a display change after submission reconciles only on a fresh presentation'
   await page.evaluate(() => reply('done',{ok:false,code:'changed',error:'Clipboard changed'}))
   assert.equal(await page.locator('#transferToastText').textContent(),'Clipboard changed')
 })
+
+test('a delayed keyboard snapshot cannot replace a newer remote clipboard action', async t => {
+  const page = await viewer(t,{control:true})
+  const proceed = await page.evaluate(async () => {
+    let release
+    const ready = new Promise(resolve => { release = resolve })
+    const pending = clip.inputHooks.onBeforePaste(ready,{signal:new AbortController().signal})
+    clip.inputHooks.onRemoteClipboardAction()
+    release({kind:'text',text:'stale'})
+    return pending
+  })
+  assert.equal(proceed,false)
+  assert.deepEqual(await page.evaluate(() => sent),[])
+  assert.equal(await page.locator('#transferToastText').textContent(),'Host clipboard')
+})

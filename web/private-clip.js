@@ -245,7 +245,7 @@ export function privateClip(api) {
   }
   const inputHooks = allowed && api.control ? {
     async onBeforePaste(ready, options) {
-      const before = epoch;
+      const before = epoch, token = serial;
       // input.js snapshots ordinary paste representations for the keyboard
       // queue. Check sensitive MIME hints before that conversion drops them.
       let blocked;
@@ -254,7 +254,7 @@ export function privateClip(api) {
       let payload;
       try { payload = await ready; }
       finally { api.stage.removeEventListener('paste', inspect, true); }
-      if (!before || epoch !== before || !live(serial) || options.signal.aborted || payload?.cancelled) return false;
+      if (!before || epoch !== before || !live(token) || options.signal.aborted || payload?.cancelled) return false;
       if (remote && focused()) return true;
       return paste(blocked || payload, options);
     },
