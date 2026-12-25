@@ -73,7 +73,7 @@ func TestRewriteSDP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &forwarder{pub: []*net.UDPConn{pub}, local: netip.MustParseAddr("127.0.0.1"), mapped: make(chan netip.AddrPort, 1), flows: map[netip.AddrPort]*net.UDPConn{}}
+	f := &forwarder{pub: []*net.UDPConn{pub}, local: netip.MustParseAddr("127.0.0.1"), mapped: make(chan netip.AddrPort, 1), works: make(chan string, 1), flows: map[netip.AddrPort]*net.UDPConn{}, mids: map[netip.AddrPort]string{}}
 	defer f.close()
 	const private = "a=candidate:1 1 udp 2 192.168.1.2 5000 typ host\r\n"
 	offer := f.rewriteOffer("v=0\r\n" + private + "a=candidate:2 1 udp 1 203.0.113.9 6000 typ srflx raddr 0.0.0.0 rport 0\r\n")
@@ -100,6 +100,70 @@ func TestRewriteSDP(t *testing.T) {
 	f.close()
 	if f.flow(netip.MustParseAddrPort("203.0.113.9:6001")) != nil {
 		t.Error("a closed forwarder opened a socket")
+	}
+}
+
+// Chromium's offer has a socket for each media section, and only one may work.
+func TestKeepTheSocketThatWorks(t *testing.T) {
+	f, err := newForwarder(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.close()
+	const private = "a=candidate:1 1 udp 2 192.168.1.2 5000 typ host\r\n"
+	const answer = "a=group:BUNDLE 0 1 2\r\n" + private
+	f.rewriteOffer("v=0\r\nm=video\r\na=candidate:1 1 udp 1 203.0.113.9 6000 typ srflx\r\na=mid:0\r\n")
+	if got := f.rewriteAnswer(answer); got != answer {
+		t.Error("one socket:", got)
+	}
+	f.rewriteOffer("v=0\r\nm=video\r\na=mid:0\r\nm=audio\r\n" + private + "a=candidate:1 1 udp 1 203.0.113.9 6001 typ srflx\r\na=mid:1\r\nm=application\r\na=mid:2\r\n")
+	if got := f.mids[netip.MustParseAddrPort("203.0.113.9:6001")]; got != "1" || len(f.mids) != 2 {
+		t.Error(f.mids)
+	}
+
+	port := uint16(f.pub[0].LocalAddr().(*net.UDPAddr).Port)
+	browser, err := net.DialUDP("udp4", nil, net.UDPAddrFromAddrPort(netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), port)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer browser.Close()
+	remote := netip.MustParseAddrPort(browser.LocalAddr().String())
+	f.mu.Lock()
+	f.mids[remote] = "1"
+	f.mu.Unlock()
+	select {
+	case <-f.works: // nothing for the first offer
+	case <-time.After(2 * time.Second):
+		t.Fatal("the first answer waited")
+	}
+	browser.Write(stun.Response(stun.NewTxID(), remote))
+	if got := f.rewriteAnswer(answer); !strings.HasPrefix(got, "a=group:BUNDLE 1 0 2\r\n") {
+		t.Error(got)
+	}
+
+	// Of TailRTC's checks, one in 200 ms goes on, and everything else.
+	host, err := net.ListenUDP("udp4", net.UDPAddrFromAddrPort(netip.AddrPortFrom(f.local, 0)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.Close()
+	f.mu.Lock()
+	f.host = netip.MustParseAddrPort(host.LocalAddr().String())
+	f.mu.Unlock()
+	flow := f.flow(remote).LocalAddr()
+	for _, b := range [][]byte{stun.Request(stun.NewTxID()), stun.Request(stun.NewTxID()), []byte("media"), []byte("media")} {
+		host.WriteTo(b, flow)
+	}
+	b := make([]byte, 1500)
+	browser.SetReadDeadline(time.Now().Add(150 * time.Millisecond))
+	var got int
+	for ; ; got++ {
+		if _, err := browser.Read(b); err != nil {
+			break
+		}
+	}
+	if got != 3 {
+		t.Error("the browser got", got, "packets")
 	}
 }
 

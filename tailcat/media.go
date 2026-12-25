@@ -26,12 +26,14 @@ type forwarder struct {
 	pub    []*net.UDPConn
 	local  netip.Addr          // of this computer, not loopback: Firefox ignores checks seen from there
 	mapped chan netip.AddrPort // one for each STUN request, invalid without an answer
+	works  chan string         // the first media section whose socket answered a check, empty if none did in time
 
 	mu    sync.Mutex
 	asked map[stun.TxID]bool // whether the request still waits for an answer
 	host  netip.AddrPort     // TailRTC, once it has answered
 	flows map[netip.AddrPort]*net.UDPConn
-	idle  *time.Timer // runs once the host has answered
+	mids  map[netip.AddrPort]string // the media section of each public address of the browser
+	idle  *time.Timer               // runs once the host has answered
 }
 
 // stunServers returns Cloudflare's two, of which the browser asks one, and the relays'.
@@ -53,7 +55,7 @@ const maxFlows = 32 // twice TailRTC's candidate limit
 const idle = 40 * time.Second
 
 func newForwarder(servers []string) (*forwarder, error) {
-	f := &forwarder{mapped: make(chan netip.AddrPort, 2*len(servers)), asked: map[stun.TxID]bool{}, flows: map[netip.AddrPort]*net.UDPConn{}}
+	f := &forwarder{mapped: make(chan netip.AddrPort, 2*len(servers)), works: make(chan string, 1), asked: map[stun.TxID]bool{}, flows: map[netip.AddrPort]*net.UDPConn{}, mids: map[netip.AddrPort]string{}}
 	f.local = netip.AddrFrom4([4]byte{127, 0, 0, 1})
 	if c, err := net.Dial("udp4", "192.0.2.1:9"); err == nil { // sends nothing
 		f.local = c.LocalAddr().(*net.UDPAddr).AddrPort().Addr()
@@ -114,6 +116,14 @@ func (f *forwarder) answered(tx stun.TxID, a netip.AddrPort) bool {
 	return ours
 }
 
+// keep sets which socket of the browser stays, unless that is decided.
+func (f *forwarder) keep(mid string) {
+	select {
+	case f.works <- mid:
+	default:
+	}
+}
+
 func (f *forwarder) close() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -144,7 +154,11 @@ func (f *forwarder) receive(c *net.UDPConn) {
 		f.mu.Lock()
 		host := f.host
 		flow := f.flows[from]
+		mid := f.mids[from]
 		f.mu.Unlock()
+		if mid != "" {
+			f.keep(mid)
+		}
 		// The first packet of a new path is always an ICE check.
 		if flow == nil && stun.Is(b[:n]) {
 			flow = f.flow(from)
@@ -179,6 +193,7 @@ func (f *forwarder) flow(remote netip.AddrPort) *net.UDPConn {
 	f.flows[remote] = c
 	go func() {
 		b := make([]byte, 2048)
+		var checked time.Time
 		for {
 			n, from, err := c.ReadFromUDPAddrPort(b)
 			if err != nil {
@@ -190,6 +205,13 @@ func (f *forwarder) flow(remote netip.AddrPort) *net.UDPConn {
 				f.idle.Reset(idle)
 			}
 			f.mu.Unlock()
+			// TailRTC checks 20 times a second. Chromium answers each with a check
+			// of its own on the same path, and has no time left for the others.
+			if ok && stun.Is(b[:n]) && b[0] == 0 {
+				if ok = time.Since(checked) >= 200*time.Millisecond; ok {
+					checked = time.Now()
+				}
+			}
 			if ok {
 				out.WriteToUDPAddrPort(b[:n], remote)
 			}
@@ -200,26 +222,43 @@ func (f *forwarder) flow(remote netip.AddrPort) *net.UDPConn {
 
 var candidate = regexp.MustCompile(`(?mi)^(a=candidate:\S+ 1 udp \d+ )(\S+) (\d+)( typ (?:host|srflx).*)$`)
 
+var midLine = regexp.MustCompile(`(?m)^a=mid:(\S+)`)
+
 // rewriteOffer points TailRTC's checks for the browser's public addresses at
 // the forwarder, which opens this side's NAT towards them. Private addresses
 // stay, so a viewer on the same network connects directly.
 func (f *forwarder) rewriteOffer(sdp string) string {
-	return candidate.ReplaceAllStringFunc(sdp, func(line string) string {
-		m := candidate.FindStringSubmatch(line)
-		ip, err := netip.ParseAddr(m[2])
-		port, _ := strconv.ParseUint(m[3], 10, 16)
-		if err != nil || port == 0 || !ip.IsGlobalUnicast() || ip.IsPrivate() {
-			return line
-		}
-		flow := f.flow(netip.AddrPortFrom(ip.Unmap(), uint16(port)))
-		if flow == nil {
-			return line
-		}
-		return m[1] + f.local.String() + " " + strconv.Itoa(flow.LocalAddr().(*net.UDPAddr).Port) + m[4]
-	})
+	sections := strings.SplitAfter(sdp, "\nm=")
+	for i, section := range sections {
+		mid := midLine.FindStringSubmatch(section)
+		sections[i] = candidate.ReplaceAllStringFunc(section, func(line string) string {
+			m := candidate.FindStringSubmatch(line)
+			ip, err := netip.ParseAddr(m[2])
+			port, _ := strconv.ParseUint(m[3], 10, 16)
+			if err != nil || port == 0 || !ip.IsGlobalUnicast() || ip.IsPrivate() {
+				return line
+			}
+			remote := netip.AddrPortFrom(ip.Unmap(), uint16(port))
+			flow := f.flow(remote)
+			if flow == nil {
+				return line
+			}
+			if mid != nil {
+				f.mu.Lock()
+				f.mids[remote] = mid[1]
+				f.mu.Unlock()
+			}
+			return m[1] + f.local.String() + " " + strconv.Itoa(flow.LocalAddr().(*net.UDPAddr).Port) + m[4]
+		})
+	}
+	return strings.Join(sections, "")
 }
 
-// rewriteAnswer learns TailRTC's port and adds the public addresses.
+// rewriteAnswer learns TailRTC's port, adds the public addresses and chooses
+// the browser's socket. Chromium opens one for each media section and keeps
+// that of the first in the answer's group. Some mobile networks send a socket's
+// packets to this computer from another address than those to the STUN server,
+// and then this side's router drops them. A socket that answered a check works.
 func (f *forwarder) rewriteAnswer(sdp string) string {
 	m := candidate.FindStringSubmatch(sdp)
 	if m == nil {
@@ -229,7 +268,12 @@ func (f *forwarder) rewriteAnswer(sdp string) string {
 	f.mu.Lock()
 	f.host = netip.AddrPortFrom(f.local, uint16(port))
 	f.idle = time.AfterFunc(idle, f.close)
+	sections := map[string]bool{}
+	for _, mid := range f.mids {
+		sections[mid] = true
+	}
 	f.mu.Unlock()
+	time.AfterFunc(250*time.Millisecond, func() { f.keep("") })
 	var lines strings.Builder
 	have := map[netip.Addr]bool{}
 	wait := time.After(1500 * time.Millisecond)
@@ -251,7 +295,13 @@ collect:
 		}
 	}
 	i := strings.Index(sdp, m[0])
-	return sdp[:i] + lines.String() + sdp[i:]
+	sdp = sdp[:i] + lines.String() + sdp[i:]
+	if len(sections) > 1 {
+		if mid := <-f.works; mid != "" {
+			sdp = regexp.MustCompile(`(a=group:BUNDLE)(.*?)( `+regexp.QuoteMeta(mid)+`)([ \r])`).ReplaceAllString(sdp, "$1$3$2$4")
+		}
+	}
+	return sdp
 }
 
 func offer(w http.ResponseWriter, r *http.Request, host httputil.ReverseProxy, stunServers []string) {
