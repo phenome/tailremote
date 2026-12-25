@@ -1,41 +1,8 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
-const {chromium} = require('playwright-core')
-
-async function viewer(t, options = {}) {
-  const browser = await chromium.launch({executablePath:'/usr/bin/chromium'})
-  t.after(() => browser.close())
-  const page = await browser.newPage({permissions:['clipboard-read','clipboard-write']})
-  const requests = []
-  page.setDefaultTimeout(3000)
-  const template = fs.readFileSync('../web/index.html','utf8').match(/<body[^>]*>([\s\S]*)<\/body>/)[1]
-  await page.route('**/*', route => {
-    const path = new URL(route.request().url()).pathname
-    if (path === '/') return route.fulfill({contentType:'text/html',body:'<template>'+template+'</template>'})
-    if (/^\/web\/[\w.-]+\.js$/.test(path)) return route.fulfill({path:'..'+path})
-    requests.push(path)
-    return route.abort()
-  })
-  await page.goto('https://viewer.invalid/')
-  await page.evaluate(async options => {
-    const {privateClip} = await import('./web/private-clip.js')
-    const root = document.querySelector('template').content.querySelector('#viewer').cloneNode(true)
-    root.querySelectorAll('img,script').forEach(e => e.remove())
-    document.body.append(root)
-    window.epoch = 7
-    window.sent = []
-    let seq = 0
-    window.clip = privateClip({root, toolbar:root.querySelector('#toolbar'), stage:root.querySelector('#stage'),
-      epoch:()=>epoch, nextID:()=>++seq, supported:true, granted:true, clipboard:true, control:false,
-      send(lane,epoch,id,op,body) { sent.push({lane,epoch,id,op,body}); return true },
-      input() { throw Error('unexpected input') }, ...options})
-    if (options.granted !== false) clip.presented(epoch)
-    window.reply = (op,body,id=seq) => clip.receive({epoch,lane:'clip',id,op,body})
-  }, options)
-  t.after(() => assert.deepEqual(requests, []))
-  return page
-}
+const {trackViewer} = require('./private-viewer.cjs')
+const viewer = (t,options) => trackViewer(t,'clip',options)
 
 test('Copy retrieves a snapshot and needs a fresh local gesture. Paste sends independent Unicode without control', async t => {
   const page = await viewer(t)

@@ -51,21 +51,13 @@ test('one module per admission, fresh presentation after route and selection los
   assert.equal(closed, 1)
 })
 
-test('private viewer initializes input once after inventory recovers, including legacy status', async () => {
+test('private viewer initializes input once after inventory recovers, including legacy status', async t => {
   const {chromium} = require('playwright-core')
-  const fs = require('node:fs')
+  const {viewerPage} = require('./private-viewer.cjs')
   const browser = await chromium.launch({executablePath:'/usr/bin/chromium'})
   try {
-    const template = fs.readFileSync('../web/index.html','utf8').match(/<body[^>]*>([\s\S]*)<\/body>/)[1]
     for (const legacy of [true, false]) {
-      const page = await browser.newPage({hasTouch:legacy})
-      await page.route('**/*', route => {
-        const path = new URL(route.request().url()).pathname
-        if (path === '/') return route.fulfill({contentType:'text/html',body:'<template id="tailcatViewer">'+template+'</template>'})
-        if (/^\/web\/[\w.-]+\.(js|css)$/.test(path)) return route.fulfill({path:'..'+path})
-        return route.abort()
-      })
-      await page.goto('https://viewer.invalid/')
+      const page = await viewerPage(t,browser,{hasTouch:legacy,styles:true})
       await page.clock.install()
       await page.evaluate(async legacy => {
         const {openPrivateViewer} = await import('./web/app.js')
@@ -152,7 +144,7 @@ for (const route of ['Relay','Direct']) test(route + ' authenticated expiry ends
   t.after(() => browser.close())
   const template = fs.readFileSync('../web/index.html','utf8').match(/<body[^>]*>([\s\S]*)<\/body>/)[1]
   const html = fs.readFileSync('../viewer/index.html','utf8').replace('</body>','<template id="tailcatViewer">'+template+'</template></body>')
-  for (const phase of ['early','chooser','playback','Copy locally','Save']) {
+  for (const phase of ['early','late EOF','chooser','playback','Copy locally','Save']) {
     const page = await browser.newPage()
     page.setDefaultTimeout(3000)
     await page.clock.install({time:new Date('2026-01-01T00:00:00Z')})
@@ -176,9 +168,10 @@ for (const route of ['Relay','Direct']) test(route + ' authenticated expiry ends
       HTMLAnchorElement.prototype.click = () => writes++
       window.openRemote = (_,code,record,close,onRoute) => {
         window.lose = () => close('lost')
+        window.switchRoute = () => onRoute(route)
         const receive = msg => record(JSON.stringify(msg))
         queueMicrotask(() => {
-          onRoute(route)
+          onRoute('Relay')
           receive({t:'paired',ends:1767225610})
           receive({t:'bridge',v:2,control:false,pinned:true})
         })
@@ -186,7 +179,8 @@ for (const route of ['Relay','Direct']) test(route + ' authenticated expiry ends
         return {
           close:lose, upgrade(){},
           send(raw) {
-            const {t,id,op} = JSON.parse(raw)
+            const {t,id,op,nonce} = JSON.parse(raw)
+            if (t === 'sync') queueMicrotask(()=>receive({t:'sync',nonce,epoch:0,displayID:''}))
             if (t === 'rpc') queueMicrotask(() => {
               const body = op === 'select' ? {sessionID:'s',epoch:1} :
                 {platform:'linux',displays:[display],aux:{v:1,clipboard:true,files:true,audio:false}}
@@ -215,8 +209,13 @@ for (const route of ['Relay','Direct']) test(route + ' authenticated expiry ends
     await page.fill('#code','fixture')
     await page.click('#connect')
     await page.waitForSelector('.displayRowMain')
-    if (phase === 'early') await page.evaluate(()=>lose())
-    if (!['early','chooser'].includes(phase)) {
+    if (route === 'Direct') {
+      await page.evaluate(()=>switchRoute())
+      await page.waitForSelector('.displayRowMain:enabled')
+    }
+    if (phase === 'late EOF') await page.clock.setFixedTime(new Date('2026-01-01T00:00:11Z'))
+    if (phase === 'early' || phase === 'late EOF') await page.evaluate(()=>lose())
+    if (!['early','late EOF','chooser'].includes(phase)) {
       await page.locator('.displayRowMain').click()
       await page.waitForSelector('[title="Get host text"]:enabled',{state:'attached'})
       const click = name => page.getByRole('button',{name,exact:true}).evaluate(el=>el.click())
