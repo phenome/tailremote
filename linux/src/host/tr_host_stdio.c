@@ -341,6 +341,8 @@ static const char *output_failure(struct bridge *b, uint32_t id, enum output_res
     switch (rc) {
     case OUTPUT_LOCKED: return "session_locked";
     case OUTPUT_SESSION_FAILED: return "session_failed";
+    case OUTPUT_LIMIT:
+        status = 503; code = "display_limit"; message = "Too many displays to create a virtual display"; break;
     case OUTPUT_READ_FAILED:
         status = 503; code = "output_read_failed"; message = "Could not read displays"; break;
     case OUTPUT_ABSENT:
@@ -549,6 +551,11 @@ static const char *command(struct bridge *b, json_t *obj, uint32_t *last) {
             return error;
         }
         b->managed = info;
+    }
+    if (n == TR_DISPLAY_OVERFLOW) {
+        result(b, id, 503, json_pack("{s:s,s:s}", "code", "display_limit", "error",
+               name ? "Could not switch display. Too many displays connected" : "Too many displays connected"));
+        return NULL;
     }
     if (name && n < 0) {
         result(b, id, 503, json_pack("{s:s,s:s}", "code", "displays_failed",

@@ -123,6 +123,7 @@ typedef struct {
     struct zxdg_output_manager_v1 *xdg_mgr;
     wl_disp_entry_t                entries[TR_MAX_OUTPUTS];
     int                            count;
+    bool                           overflow;
 } wl_disp_probe_t;
 
 static void disp_wl_geometry(void *data, struct wl_output *o, int32_t x, int32_t y,
@@ -239,7 +240,9 @@ static void disp_registry_global(void *data, struct wl_registry *reg,
                                  uint32_t name, const char *iface, uint32_t version) {
     wl_disp_probe_t *probe = (wl_disp_probe_t *)data;
     if (strcmp(iface, wl_output_interface.name) == 0) {
-        if (probe->count < TR_MAX_OUTPUTS) {
+        if (probe->count >= TR_MAX_OUTPUTS) {
+            probe->overflow = true;
+        } else {
             uint32_t bind_ver = version < 4u ? version : 4u;
             wl_disp_entry_t *e = &probe->entries[probe->count++];
             memset(e, 0, sizeof(*e));
@@ -303,6 +306,10 @@ static int list_displays_wayland(struct wl_display *dpy, tr_display_t *out, int 
         goto cleanup;
     }
 
+    if (strict && (probe.overflow || probe.count > max_out)) {
+        count = TR_DISPLAY_OVERFLOW;
+        goto cleanup;
+    }
     count = 0;
     for (int i = 0; i < probe.count && count < max_out; ++i) {
         const wl_disp_entry_t *e = &probe.entries[i];

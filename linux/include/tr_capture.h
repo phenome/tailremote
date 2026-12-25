@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define TR_MAX_OUTPUTS 16
+
 #ifdef __cplusplus
 extern "C" {
 #endif

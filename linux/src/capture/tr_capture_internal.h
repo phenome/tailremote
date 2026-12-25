@@ -9,7 +9,7 @@
 #include <string.h>
 #include <sys/types.h>
 
-#define TR_MAX_OUTPUTS 16
+#define TR_DISPLAY_OVERFLOW (-2)
 #define TR_BUF_SLOTS 3
 
 struct gbm_device;

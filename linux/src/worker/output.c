@@ -1,4 +1,5 @@
 #include "output.h"
+#include "tr_capture.h"
 #include "util/tr_hypr.h"
 
 #include <errno.h>
@@ -20,6 +21,7 @@ struct output_lease {
     struct wl_output *output;
     char name[48];
     uint32_t global;
+    unsigned initial_outputs;
     json_int_t monitor;
     bool watching, named, removed, uncertain, configured;
 };
@@ -91,7 +93,11 @@ static int output_event(const void *data, void *proxy, uint32_t opcode,
 static void added(void *data, struct wl_registry *registry, uint32_t id,
                   const char *interface, uint32_t version) {
     struct output_lease *l = data;
-    if (!l->watching || strcmp(interface, "wl_output")) return;
+    if (strcmp(interface, "wl_output")) return;
+    if (!l->watching) {
+        if (!l->global) l->initial_outputs++;
+        return;
+    }
     /* During creation accept exactly one new output. After binding, retain
      * that global for the entire lease, even across unrelated hotplug. */
     if (l->global || version < 4) {
@@ -292,6 +298,11 @@ enum output_result output_create(struct output_lease **slot, struct session *s,
         snprintf(l->name + 11 + 2*i, 3, "%02x", bytes[i]);
     rc = OUTPUT_SESSION_FAILED;
     if (!watch(l)) goto fail;
+    // Capture and input must both be able to bind the new global.
+    if (l->initial_outputs >= TR_MAX_OUTPUTS) {
+        rc = OUTPUT_LIMIT;
+        goto fail;
+    }
     rc = allowed(s);
     if (rc != OUTPUT_OK) goto fail;
     rc = inventory(l, &info, now_ms() + 500);

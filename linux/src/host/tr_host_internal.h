@@ -21,7 +21,7 @@
 #include <stdatomic.h>
 
 #define TR_MAX_SESSIONS              8
-#define TR_MAX_DISPLAYS              16
+#define TR_MAX_DISPLAYS              TR_MAX_OUTPUTS
 #define TR_MAX_AUTH_TRACK            64
 
 typedef struct {

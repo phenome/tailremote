@@ -46,3 +46,28 @@ if sys.argv[2] == 'sticky':
         result = rpc(host, 1, 'select', displayID='HEADLESS-1')
         assert result == locked, result
     print('PASS transient guard and capture locks revoke sharing')
+
+
+if sys.argv[2] == 'capacity':
+    def outputs():
+        return json.loads(subprocess.check_output(['swaymsg', '-t', 'get_outputs', '-r']))
+
+    while len(outputs()) < 16:
+        subprocess.run(['swaymsg', '-q', 'create_output'], check=True)
+    with start() as host:
+        assert read(host)['t'] == 'bridge'
+        status = rpc(host, 1, 'status')
+        assert len(status['body']['displays']) == 16, status
+        created = rpc(host, 2, 'create', width=800, height=600, hiDPI=False)
+        assert created['body']['code'] == 'display_limit', created
+        assert len(outputs()) == 16
+    subprocess.run(['swaymsg', '-q', 'create_output'], check=True)
+    pin = outputs()[-1]['name']
+    for args in [[], ['--display', pin]]:
+        with start(*args) as host:
+            assert read(host)['t'] == 'bridge'
+            status = rpc(host, 1, 'status')
+            assert status['status'] == 503 and status['body']['code'] == 'display_limit', status
+            selected = rpc(host, 2, 'select', displayID=pin)
+            assert selected['body']['error'].startswith('Could not switch display. Too many displays')
+    print('PASS display limit, creation refusal and pinned overflow')

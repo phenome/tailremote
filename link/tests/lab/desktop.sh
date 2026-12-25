@@ -138,3 +138,6 @@ if [[ $1 == tests/chooser.cjs && ! -d /release ]]; then
     "$LAB_EVIDENCE/fixture-events.log" --remove
   echo 'PASS text and keys suppressed after bound output removal'
 fi
+if [[ $1 == tests/chooser.cjs ]]; then
+  timeout 30 python /lab/bridge.py "$bin/tailremote-host" capacity
+fi
