@@ -26,11 +26,14 @@ order, owners and mtime are fixed. Rolling Arch packages can change bytes.
 package and staged Pages root. Keep the ordinary source test suites too.
 
 1. Check the checksum, archive inventory, no-argument launcher on PATH,
-   native CLI, source links, notices and viewer assets. Only production
+   native CLI, grant flags in help and both startup guides, source links,
+   notices and viewer assets including all five private scripts. Only production
    executables belong in the archive. Keep fixture keys, probes, private
    relay and simulated login in the lab. Both checks compare the complete
-   Opus notice with THIRD_PARTY_LICENSES.md. Validation also removes the
-   copyright from both copies and requires rejection after repacking.
+   Opus notice with THIRD_PARTY_LICENSES.md and the protocol copyrights
+   with linux/protocols. Validation removes the Opus and wlr-data-control
+   copyrights in separate trials from both copies and requires rejection
+   after repacking.
 2. Validation extracts the candidate and copies its viewer beside the
    binaries. It sets `LAB_RELEASE` and `LAB_GUARD=1` for separate isolated
    default, direct, relay and chooser runs. The first three exercise the
@@ -51,15 +54,26 @@ package and staged Pages root. Keep the ordinary source test suites too.
    lock, expiry and shutdown. Preserve unrelated and replacement displays.
    Check cleanup errors locally. Verify capture, control and lock on a
    disposable Omarchy session before claiming support.
-5. Exercise ordinary LAN and Tailscale sessions and pair the **published
-   previous preview** with the staged viewer. The rebuilt compatibility
-   pair alone cannot establish compatibility with those released bytes.
+5. On both routes check defaults, control only, each individual grant,
+   clipboard with control and pinned full access. Attempt denied operations.
+   Under load verify moving video and input, silent monitor capture and
+   browser playback counters, exact independent clipboard contents and
+   file hashes both ways. Exercise manual paste, offer expiry, progress,
+   cancellation, lost replies, mute and newer edits across route changes.
+   Check lock during direct loss, disconnect, expiry and process exits for
+   revocation, cleanup of unfinished work and fresh pairing.
+6. Exercise ordinary LAN and Tailscale sessions. Pair the published
+   [first](https://github.com/phenome/tailremote/releases/tag/v0.1.0-tailcat.1)
+   and [second](https://github.com/phenome/tailremote/releases/tag/v0.1.0-tailcat.2)
+   launchers with the staged viewer and the new package with an older
+   viewer. Check supported actions and missing capabilities. The rebuilt
+   compatibility pair alone cannot establish compatibility with released bytes.
 
 ## Publish together after approval
 
 Make the corresponding source revision public first. Use the new tag in
 [version.sh](version.sh) and generated RELEASE.md as the prerelease body.
-Leave the previous release and tag intact. Upload only the tested tar.gz
+Leave both previous releases and tags intact. Upload only the tested tar.gz
 and SHA256SUMS. Publish only the contents of viewer/ including .nojekyll
 at the root of the orphan gh-pages branch. Keep the runtime JS, WASM and
 web/ assets together at https://phenome.github.io/tailremote/.

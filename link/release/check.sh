@@ -29,6 +29,10 @@ grep -Fq "# TailRemote $version ·" README.md
 readme=${2:-/out/src/README.md}
 grep -Fq "[Download $version](https://github.com/phenome/tailremote/releases/tag/$version)" "$readme"
 for doc in README.md "$readme"; do
+  for flag in --display --control --audio --clipboard --files --full-access --offer; do
+    grep -Fq -- "$flag" /tmp/launcher-help
+    grep -Fq -- "$flag" "$doc" || { echo "Missing $flag in $doc" >&2; exit 1; }
+  done
   grep -Fxq "  ./tailremote" "$doc" || { echo "Missing ./tailremote quick start in $doc" >&2; exit 1; }
   grep -Fxq "  tar xzf $name.tar.gz &&" "$doc"
   grep -Fxq "  cd $name &&" "$doc"
@@ -38,7 +42,7 @@ cmp LICENSE /out/viewer/LICENSE.txt
 cmp NOTICES.txt /out/viewer/NOTICES.txt
 grep -F 'github.com/tailscale/tailcat v0.8.0' NOTICES.txt
 # Compare both distributions to the source, even when their notices agree.
-python - "${4:-/out/src/THIRD_PARTY_LICENSES.md}" NOTICES.txt /out/viewer/NOTICES.txt <<'PYTHON'
+python - "${4:-/out/src/THIRD_PARTY_LICENSES.md}" "${5:-/out/src/linux/protocols}" NOTICES.txt /out/viewer/NOTICES.txt <<'PYTHON'
 from pathlib import Path
 import sys
 
@@ -47,12 +51,26 @@ heading = b'### Opus / RFC 6716 BSD-3-Clause License Notice\n'
 start = source.index(heading)
 end = source.index(b'\n```\n', start) + len(b'\n```\n')
 notice = source[start:end]
-for path in sys.argv[2:]:
-    if notice not in Path(path).read_bytes():
-        sys.exit('Missing or altered Opus notice in ' + path)
+notices = {'Opus': notice}
+protocols = Path(sys.argv[2])
+if not (protocols / 'wlr-data-control-unstable-v1.xml').is_file():
+    sys.exit('Missing clipboard protocol source')
+for path in sorted(protocols.glob('*.xml')):
+    data = path.read_bytes()
+    if b'<copyright>' in data:
+        start = data.index(b'<copyright>')
+        end = data.index(b'</copyright>', start) + len(b'</copyright>')
+        notices[path.name] = data[start:end]
+for path in sys.argv[3:]:
+    delivered = Path(path).read_bytes()
+    for name, expected in notices.items():
+        if expected not in delivered:
+            sys.exit(f'Missing or altered {name} notice in {path}')
 PYTHON
 cd /out/viewer
-test -s web/app.js && test -s web/panels.js && test -s web/style.css || exit 1
+for asset in web/{app.js,panels.js,style.css,private-{aux,audio,bytes,clip,file}.js}; do
+  test -s "$asset" || { echo "Missing viewer asset $asset" >&2; exit 1; }
+done
 # Compare the staged viewer with the same revision used for packaging.
 web=${3:-/out/src/web}
 for asset in "$web"/*.js "$web/style.css" "$web/icon.svg"; do

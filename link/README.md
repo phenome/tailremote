@@ -23,8 +23,13 @@ outputs. A vanished output clears the picture and returns you to the chooser.
 Use Stream for Standard (60 fps, 12 Mbps target) or Data Saver (30 fps,
 3 Mbps target), desktop fit or actual pixels, and a playback statistics
 overlay. Actual frame rate depends on content, hardware and transport.
-Touch viewers retain local pinch zoom. Clipboard, audio, host
-administration and file transfer are unavailable in this build.
+Touch viewers retain local pinch zoom. Add `--audio` for login-wide
+PipeWire output, `--clipboard` for the login clipboard, or `--files` for
+uploads to `~/Downloads/TailRemote` and explicit downloads selected with
+repeatable `--offer FILE`. Use `--full-access` for all three plus control.
+A display pin keeps its video and temporary display restrictions with
+every combination. See [startup and limits](../README.md#choose-what-to-share)
+before granting access. Host administration remains unavailable.
 
 On Hyprland, **Add virtual display** creates and opens a temporary output.
 Use Displays to match the viewer size, change scaling or remove the output.
@@ -62,7 +67,7 @@ Only the trusted launcher can reset the route. The native host retains
 the last response for reconciliation during a route change.
 
 V2 video records prepend a big-endian uint32 epoch to the preview header.
-The viewer drops stale epochs and waits for a new keyframe. With a control
+The viewer drops stale epochs and waits for a new keyframe. With control or any new
 grant it reports `presented` after the video element presents that frame.
 Input carries the epoch
 and canonical base64 of a bounded upstream input packet. The launcher
@@ -70,7 +75,13 @@ decodes up to 200 bytes and sends the native endpoint a byte array.
 The native host checks the grant, active output binding, epoch, input
 format and lock state before dispatching through TailRemote's input handler.
 
-## Previous preview
+The optional capabilities in `status` enable audio, clipboard and file
+operations on the same authenticated route. Older chooser hosts omit
+them. A new presentation after a route or display change invalidates
+old media, selections in flight and download tokens. The viewer can
+query recent completion results before asking for a manual retry.
+
+## Original single-display preview
 
 A Linux x86-64 host shares one Wayland output through an authenticated
 Tailcat relay and attempts a [direct WebRTC connection](DIRECT.md) once

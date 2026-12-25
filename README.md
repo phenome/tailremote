@@ -1,6 +1,6 @@
 # TailRemote over Tailcat · Omarchy preview
 
-[Download v0.1.0-tailcat.2](https://github.com/phenome/tailremote/releases/tag/v0.1.0-tailcat.2) · [Browser viewer](https://phenome.github.io/tailremote/) · [Rebuild and verify](link/release/README.md)
+[Download v0.1.0-tailcat.3](https://github.com/phenome/tailremote/releases/tag/v0.1.0-tailcat.3) · [Browser viewer](https://phenome.github.io/tailremote/) · [Rebuild and verify](link/release/README.md)
 
 Share your Linux desktop with one browser. Choose a monitor after pairing,
 without running a monitor command on the host. The bundled README and Pages
@@ -16,8 +16,8 @@ Hyprland session and run as the signed-in desktop user, without sudo.
 
 ```sh
 sha256sum -c SHA256SUMS &&
-  tar xzf tailremote-v0.1.0-tailcat.2-arch-x86_64.tar.gz &&
-  cd tailremote-v0.1.0-tailcat.2-arch-x86_64 &&
+  tar xzf tailremote-v0.1.0-tailcat.3-arch-x86_64.tar.gz &&
+  cd tailremote-v0.1.0-tailcat.3-arch-x86_64 &&
   ./tailremote
 ```
 
@@ -57,9 +57,97 @@ Add the export to your shell profile if needed for future terminals.
 - Keyboard and pointer input are off by default. `./tailremote --control`
   grants control of **the entire login session**, even when combined with
   `--display`. A display restriction does not confine input to one window.
-- Tailcat sharing excludes audio, clipboard, file transfer, administration,
-  unattended access and unlocking. No viewer install, account or tailnet
-  is needed.
+- Add only the grants you need. Run `./tailremote --help` for options and
+  check the on/off summary before sending the link. **A pin limits video
+  and disables temporary displays.** Control, sound and clipboard still
+  cover the whole login. Files use the same destinations on every display.
+
+| Example launch | Extra access |
+| --- | --- |
+| `./tailremote --audio` | Hear the default output, including other apps |
+| `./tailremote --clipboard` | Read and replace clipboard contents, potentially including secrets |
+| `./tailremote --files` | Upload persistent files, with no host files offered |
+| `./tailremote --files --offer ./notes.txt --offer ./photo.jpg` | Upload and download these two host selections |
+| `./tailremote --control --clipboard` | Use keyboard and pointer and exchange clipboard data |
+| `./tailremote --display DP-1 --full-access` | Grant control, audio, clipboard and files together, with video pinned |
+
+Each row starts a separate session. Neither the default nor `--control`
+alone enables any of the three new features. Add `--offer FILE` to
+`--full-access` to make a host file available. Control itself lets a
+viewer act as you in desktop apps, including opening other files.
+There is no private-link administration, unattended access or unlock
+command. The viewer needs no installation, account or tailnet.
+
+### Sound
+
+Use a running PipeWire session with a default audio sink and an accessible
+monitor. In a secure browser with WebCodecs Opus decoding and Web Audio,
+click **Sound** after the picture appears. Click again to mute. This
+shares output only. Silence is normal when nothing is playing. If capture
+fails, restore the default output and click **Sound** again. Mute survives
+display and route changes. Playback may pause as old audio is discarded.
+
+### Clipboard
+
+The host needs Wayland wlr-data-control. Focus the secure viewer and allow
+browser clipboard access if prompted. Use harmless sample text first.
+
+- **Copy** fetches host text for inspection. Choose **Copy locally** or
+  select and copy the displayed text manually.
+- **Paste** replaces the host clipboard. If the browser blocks reading,
+  type sample text into **Paste here manually** and click **Send clipboard**.
+  **Pasting into that field sends immediately.** Check your local clipboard
+  first. Manual entry still requires the host grant.
+- These buttons work without control. With control, Ctrl+V on the desktop
+  can also paste into the focused app. After a remote copy or cut it can
+  reuse the host selection. Use **Paste** explicitly to replace it.
+
+Use UTF-8 plain text without NULs, up to 16 MiB. Browser-to-host paste
+also accepts HTML containing media or HTML without plain text. Any supplied
+plain alternative counts toward the same limit. HTML alone has no generated
+text fallback. Use Files for images and files. If the selection changes or
+a request expires, check the contents before trying again. The host serves
+a received selection until replacement or worker exit. Clipboard managers
+can retain copies. Submitted writes cannot be recalled.
+
+### Files
+
+Try a small disposable file first. **Files → Upload** or drop individual
+files on the desktop. With both files and clipboard enabled, **Paste files**
+also accepts browser file objects and images. All uploads go to
+`~/Downloads/TailRemote` on the host. Treat received files as untrusted.
+Check **Saved as** for the final name. Collisions add a suffix such as
+`notes.txt (1)` and preserve the original.
+
+The host needs an absolute home path. The home, Downloads and TailRemote
+directories must belong to the user, be real directories and deny group
+and other writes. Missing upload directories are created. The filesystem
+must support anonymous temporary files (`O_TMPFILE`) and linking them via
+`/proc/self/fd`. Check permissions, storage support and space on save errors.
+
+For the reverse direction, offer up to eight readable regular files at
+launch. Avoid symlinks anywhere in the path. Changing a selection during
+pairing can prevent startup. Changing or removing it later can withdraw
+the offer. The viewer cannot browse directories. Choose **Files → Download**
+for an offer, then **Save**. Check your browser's download manager and
+destination. **Download started** only confirms handoff to the browser.
+
+- Start downloads within 60 seconds of the first listing. **Refresh** can
+  renew a used download token within that window, including for repeat
+  downloads. After expiry, launch again with a fresh invitation and offers.
+- Use simple UTF-8 filenames up to 180 bytes without slashes, backslashes,
+  colons or control characters. Allow 64 MiB per file and 512 MiB across
+  both directions per session, up to 256 accepted attempts. Canceled and
+  failed attempts can consume budget. One transfer runs at a time with up
+  to 16 waiting or unsaved items. Save earlier downloads to free the
+  viewer's 64 MiB download buffer.
+- Watch progress and click **Cancel** while queued or transferring. Once
+  final saving starts cancellation may be disabled. A canceled upload
+  leaves no visible partial file. Completed files persist.
+- A route or display change can interrupt transfers and discard unsaved
+  downloads. A stalled transfer can time out after 10 seconds of inactivity.
+  Check the destination before retrying, especially if the save status is
+  unknown. Refresh offers and retry explicitly. No automatic resume.
 
 ### Before you share
 
@@ -72,22 +160,31 @@ reveal addresses to the peer.
 
 Use an active local logind session with Hyprland lock IPC and wlroots
 screencopy. The native host needs compatible Arch libraries including
-glibc, wayland, jansson, systemd-libs, openssl, libpipewire and libei.
+glibc, wayland, jansson, systemd-libs, openssl (libssl.so.4 and
+libcrypto.so.4), libpipewire even when muted, and libei.
 Use x264 or openh264 for software encoding. Control requires libxkbcommon
 and virtual keyboard and pointer support.
 
 **Stop sharing before locking or leaving.** Lock or loss of session
-verification should end sharing. Polling can miss brief transitions and
-sent frames cannot be recalled. Cleanup targets only the temporary output
+verification ends sharing, as do heartbeat timeout and session expiry.
+Use a fresh invitation after unlocking or losing the connection. Revocation
+cannot recall sent data. Slow disk operations can delay cleanup. Cleanup targets only the temporary output
 whose identity this session can verify. A crash, lost compositor connection
 or uncertain creation can leave it behind. If you see “Could not remove
 virtual display”, inspect the desktop locally before removing anything.
 A name alone cannot establish ownership. Concurrent replacement by another
 process running as you can race a compositor operation.
 
-### Previous preview
+### Earlier previews
 
-For the previous single-display workflow, keep `host` beside
+[v0.1.0-tailcat.2](https://github.com/phenome/tailremote/releases/tag/v0.1.0-tailcat.2)
+introduced the chooser.
+[v0.1.0-tailcat.1](https://github.com/phenome/tailremote/releases/tag/v0.1.0-tailcat.1)
+requires a display name. Use matching current binaries and reload the
+current viewer for sound, clipboard and files. Older peers may hide these
+controls or report them unavailable. Keep each release's binaries together.
+
+For the original single-display workflow, keep `host` beside
 `tailremote-capture` and run `./host --display DP-1` (optionally with
 `--control`). The same viewer supports this earlier protocol.
 
