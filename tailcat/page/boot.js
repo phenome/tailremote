@@ -150,7 +150,9 @@ async function boot() {
   document.open(); // drops the window's listeners
   window.addEventListener('hashchange', () => location.reload());
   window.addEventListener('popstate', () => display(history.state));
-  window.addEventListener('click', (event) => {
+  // Middle click is an auxclick.
+  for (const type of ['click', 'auxclick']) window.addEventListener(type, (event) => {
+    if (event.button > 1) return;
     const a = event.target.closest?.('a[href^="/display/"]');
     if (!a) return;
     event.preventDefault();
