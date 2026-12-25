@@ -5,6 +5,7 @@ function openRemote(address, code, onRecord, onClose, onRoute) {
   let peer, dc, deadline, watchdog, frame, offset
   const pending = []
   let pump, stalled
+  let bridge = false
   let paired = false
   let active = false
   let closed = false
@@ -81,6 +82,7 @@ function openRemote(address, code, onRecord, onClose, onRoute) {
       // Queue only commands the browser did not accept. Replaying any
       // previously sent message could duplicate clicks or key presses.
       fallback()
+      if (bridge && body !== '{"t":"bye"}') return !closed
       return !closed && enqueue(body)
     }
   }
@@ -89,7 +91,11 @@ function openRemote(address, code, onRecord, onClose, onRoute) {
     if (closed) return
     if (typeof body === 'string') {
       const msg = JSON.parse(body)
+      if (msg.t === 'bridge') bridge = true
       if (msg.t === 'standby') return
+      // An authenticated terminal error revokes both routes, including
+      // during direct blackout before ICE has detected the outage.
+      if (msg.t === 'error') return onRecord(body)
       if (msg.t === 'answer') {
         peer?.setRemoteDescription({type:'answer', sdp:msg.sdp}).catch(fallback)
         return

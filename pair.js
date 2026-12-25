@@ -25,6 +25,7 @@
     session_locked: 'Host session locked. Sharing stopped.',
     session_failed: 'Cannot verify host session. Sharing stopped.',
     control_denied: 'Control denied by host.',
+    unsupported: 'Unsupported desktop action. Sharing stopped.',
     protocol_failed: 'Invalid desktop command. Sharing stopped.',
     read_failed: 'Desktop read failed. Sharing stopped.',
     write_failed: 'Desktop write failed. Sharing stopped.',
@@ -53,9 +54,13 @@
     if (expired()) return status.textContent = errors.expired
     status.textContent = prompt
     section.hidden = false
-    let channel, desktop, failure
+    let channel, desktop, failure, bridge, loading
     let leaving = false
     function stop() {
+      loading = false
+      document.querySelector('.shell').hidden = false
+      bridge?.close()
+      bridge = null
       desktop?.close()
       desktop = null
       disconnect.hidden = true
@@ -73,6 +78,7 @@
     function onRecord(body) {
       if (leaving || failure) return
       if (body instanceof Uint8Array) {
+        if (bridge) return bridge.video(body)
         if (!desktop) return fail('read_failed')
         return desktop.video(body)
       }
@@ -80,7 +86,19 @@
       if (msg.t === 'paired') {
         status.textContent = 'Paired. Starting desktop…'
         disconnect.hidden = false
-      } else if (msg.t === 'ready' && typeof msg.control === 'boolean' && !desktop) {
+      } else if (msg.t === 'bridge' && msg.v === 2 && typeof msg.control === 'boolean' &&
+                 typeof msg.pinned === 'boolean' && !desktop && !bridge && !loading) {
+        loading = true
+        status.textContent = 'Paired. Reading displays…'
+        import('./web/app.js').then(({openPrivateViewer}) => {
+          if (!loading) return
+          loading = false
+          document.querySelector('.shell').hidden = true
+          bridge = openPrivateViewer(send, fail, () => disconnect.click(), msg, () => channel.upgrade())
+        }).catch(() => fail('load'))
+      } else if (['result', 'sync', 'display_lost'].includes(msg.t) && bridge) {
+        bridge.receive(msg)
+      } else if (msg.t === 'ready' && typeof msg.control === 'boolean' && !desktop && !loading && !bridge) {
         status.textContent = 'Paired. Waiting for video…'
         desktop = openDesktop(msg.control, send, fail)
         channel.upgrade()
@@ -92,6 +110,7 @@
     }
     function onClose(reason) {
       channel = null
+      if (reason === 'lost' && (bridge || loading)) reason = 'read_failed'
       stop()
       status.textContent = leaving ? 'Disconnected.' : errors[failure || reason] || errors.lost
       if (!leaving && !failure && ['denied', 'unreachable', 'pair_write_failed', 'pair_read_failed', 'pair_invalid'].includes(reason)) {
@@ -114,6 +133,7 @@
       status.textContent = 'Pairing…'
       channel = openRemote(address, field.value, onRecord, onClose, route => {
         document.querySelector('#route').textContent = route
+        if (route) bridge?.route(route)
       })
       field.value = ''
     }
