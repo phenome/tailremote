@@ -15,8 +15,9 @@ import (
 )
 
 type write struct {
-	data []byte
-	done chan error
+	terminal bool
+	data     []byte
+	done     chan error
 }
 
 type Link struct {
@@ -46,11 +47,21 @@ func (l *Link) Read() ([]byte, error) {
 	}
 }
 
-func (l *Link) Send(m wire.Record) error { return m.Write(l) }
+func (l *Link) Send(m wire.Record) error { return m.Write(recordWriter{l, false}) }
+
+// SendTerminal sends the final error on every usable authenticated path.
+// The caller stops submitting normal records before calling it.
+func (l *Link) SendTerminal(m wire.Record) error { return m.Write(recordWriter{l, true}) }
+
+type recordWriter struct {
+	link     *Link
+	terminal bool
+}
 
 // Write accepts one complete framed record per call, as emitted by wire.
-func (l *Link) Write(b []byte) (int, error) {
-	w := write{b, make(chan error, 1)}
+func (out recordWriter) Write(b []byte) (int, error) {
+	l := out.link
+	w := write{out.terminal, b, make(chan error, 1)}
 	select {
 	case <-l.ctx.Done():
 		return 0, io.ErrClosedPipe
@@ -65,7 +76,7 @@ func (l *Link) Write(b []byte) (int, error) {
 func (l *Link) run(relay net.Conn, control, bridge bool) {
 	defer l.cancel()
 	relayed := make(chan []byte)
-	go func() {
+	go func(relayed chan<- []byte) {
 		defer close(relayed)
 		for {
 			b, err := wire.ReadControl(relay, wire.MaxJSON)
@@ -78,7 +89,7 @@ func (l *Link) run(relay net.Conn, control, bridge bool) {
 				return
 			}
 		}
-	}()
+	}(relayed)
 	deliver := func(b []byte) {
 		select {
 		case l.incoming <- b:
@@ -109,6 +120,14 @@ func (l *Link) run(relay net.Conn, control, bridge bool) {
 			deliver([]byte(`{"t":"release"}`))
 		}
 		deliver([]byte(`{"t":"idr"}`))
+	}
+	writeRelay := func(data []byte, timeout time.Duration) error {
+		relay.SetWriteDeadline(time.Now().Add(timeout))
+		n, err := relay.Write(data)
+		if n != len(data) && err == nil {
+			return io.ErrShortWrite
+		}
+		return err
 	}
 	var standby chan error
 	signal := func(b []byte) error {
@@ -144,6 +163,19 @@ func (l *Link) run(relay net.Conn, control, bridge bool) {
 		}
 	}
 	defer stop()
+	// The standby writer owns the relay until its bounded write finishes.
+	// Never append a record to a failed (possibly partial) write.
+	awaitStandby := func() bool {
+		if standby != nil {
+			err := <-standby
+			standby = nil
+			if err != nil {
+				relay.Close()
+				relayed = nil
+			}
+		}
+		return relayed != nil
+	}
 	fallback := func() {
 		stop()
 		if !active {
@@ -152,15 +184,7 @@ func (l *Link) run(relay net.Conn, control, bridge bool) {
 		active = false
 		resuming = true
 		reset()
-		// The standby writer owns the stream until its bounded write completes.
-		if standby != nil {
-			if <-standby != nil {
-				l.cancel()
-				return
-			}
-			standby = nil
-		}
-		if relayed == nil || signal([]byte(`{"t":"relay"}`)) != nil {
+		if !awaitStandby() || signal([]byte(`{"t":"relay"}`)) != nil {
 			l.cancel()
 		}
 	}
@@ -244,17 +268,28 @@ func (l *Link) run(relay net.Conn, control, bridge bool) {
 				deliver(b)
 			}
 		case w := <-l.writes:
+			if active && w.terminal {
+				// A successful SCTP enqueue can still disappear in a UDP
+				// blackout. Only terminal notices go to both paths.
+				err := send(dc, w.data)
+				if awaitStandby() {
+					if writeRelay(w.data, time.Second) == nil {
+						err = nil
+					} else {
+						relay.Close()
+						relayed = nil
+					}
+				}
+				w.done <- err
+				continue
+			}
 			if active {
 				if send(dc, w.data) != nil {
 					fallback()
 				}
 				w.done <- nil
 			} else {
-				relay.SetWriteDeadline(time.Now().Add(5 * time.Second))
-				n, err := relay.Write(w.data)
-				if n != len(w.data) && err == nil {
-					err = io.ErrShortWrite
-				}
+				err := writeRelay(w.data, 5*time.Second)
 				w.done <- err
 				if err != nil {
 					return

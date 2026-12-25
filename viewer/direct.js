@@ -93,6 +93,9 @@ function openRemote(address, code, onRecord, onClose, onRoute) {
       const msg = JSON.parse(body)
       if (msg.t === 'bridge') bridge = true
       if (msg.t === 'standby') return
+      // An authenticated terminal error revokes both routes, including
+      // during direct blackout before ICE has detected the outage.
+      if (msg.t === 'error') return onRecord(body)
       if (msg.t === 'answer') {
         peer?.setRemoteDescription({type:'answer', sdp:msg.sdp}).catch(fallback)
         return

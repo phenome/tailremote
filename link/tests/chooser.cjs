@@ -67,6 +67,7 @@ async function trial(browser, flags, check, env = {}) {
         createDataChannel(...args) {
           const channel = window.directChannel = super.createDataChannel(...args)
           channel.addEventListener('message', event => {
+            if (window.dropDirect) return event.stopImmediatePropagation()
             if (!window.loseSelection || typeof event.data === 'string') return
             const bytes = new Uint8Array(event.data)
             if (bytes[4] !== 1) return
@@ -179,6 +180,19 @@ async function main() {
     args: ['--ignore-certificate-errors-spki-list=' + process.env.PIN]
   })
   try {
+    await trial(browser, '--control', async (page, rows) => {
+      await rows.first().locator('button').click()
+      await page.locator('#toolbar').getByText('Direct', {exact:true}).waitFor({timeout:15000})
+      await moving(page)
+      // Suppress all subsequent SCTP delivery without signaling a route change.
+      await page.evaluate(() => { window.dropDirect = true })
+      fs.writeFileSync(lock, 'locked')
+      await page.waitForFunction(() => records.some(r => r.t === 'error' && r.code === 'session_locked'), null, {timeout:3000})
+      await page.getByText('Host session locked. Sharing stopped.', {exact:true}).waitFor({timeout:3000})
+      assert.equal(await page.locator('video#screen').count(), 0)
+      assert.equal(await page.evaluate(() => directChannel.readyState === 'open'), false)
+      console.log('PASS authenticated standby revocation during direct blackout')
+    }, {DIRECT:'1'})
     await trial(browser, '--control', async (page, rows) => {
       await rows.first().locator('button').click()
       await moving(page)

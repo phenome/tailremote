@@ -18,6 +18,7 @@ import (
 type stream interface {
 	Read() ([]byte, error)
 	Send(wire.Record) error
+	SendTerminal(wire.Record) error
 	Close() error
 }
 
@@ -53,7 +54,18 @@ func desktop(parent context.Context, path stream, display string, control bool) 
 	}()
 	report := func(code string) error {
 		body, _ := json.Marshal(map[string]string{"t": "error", "code": code})
-		if path.Send(wire.Control(string(body))) != nil {
+		// Input has already been revoked. Bound notification even if the
+		// transport is blocked, then let Close interrupt the writer.
+		result := make(chan error, 1)
+		go func() { result <- path.SendTerminal(wire.Control(string(body))) }()
+		select {
+		case err := <-result:
+			if err != nil {
+				return fmt.Errorf("Desktop error (%s). Error response write failed.", code)
+			}
+		case <-ctx.Done():
+			return fmt.Errorf("Desktop error (%s).", code)
+		case <-time.After(1500 * time.Millisecond):
 			return fmt.Errorf("Desktop error (%s). Error response write failed.", code)
 		}
 		// Give the browser time to receive the terminal error and close.
@@ -90,13 +102,24 @@ func desktop(parent context.Context, path stream, display string, control bool) 
 		go func() {
 			if ctx.Err() == nil && !w.revoked.Load() {
 				sent <- path.Send(r)
+			} else {
+				sent <- nil
 			}
 		}()
 	}
 	fail := func(code string) error {
 		w.input.Close()
 		if busy {
-			// Never drain pending video or append a control record to a partial frame.
+			// Only the current record may finish. Never drain queued video
+			// or append a control record after a failed or partial write.
+			select {
+			case err := <-sent:
+				if err == nil {
+					return report(code)
+				}
+			case <-ctx.Done():
+			case <-time.After(200 * time.Millisecond):
+			}
 			return fmt.Errorf("Desktop error (%s).", code)
 		}
 		return report(code)

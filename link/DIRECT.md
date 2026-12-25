@@ -30,6 +30,10 @@ WebRTC, the session stays on Tailcat.
 The host switches on a direct ready message and confirms over the same channel.
 Only the active path can deliver desktop commands. A standby Tailcat record
 keeps the WASM read deadline alive. Its loss does not end a direct session.
+After revoking input, the host uses SendTerminal for the final error.
+While direct is active it sends the same notice on both authenticated paths.
+The viewer accepts that notice even during fallback and closes both routes.
+A transport failure alone conveys no lock state.
 On fallback the host sends a relay marker and ignores stale commands until
 the browser replies with resume on the same ordered stream. Each transition
 requests an IDR and releases held input for control sessions. Neither side

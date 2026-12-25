@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -18,6 +19,7 @@ type slowRelay struct {
 	closed   chan struct{}
 	resume   chan struct{}
 	commands chan []byte
+	terminal chan struct{}
 }
 
 func (s *slowRelay) Read() ([]byte, error) {
@@ -29,6 +31,15 @@ func (s *slowRelay) Read() ([]byte, error) {
 	}
 }
 func (s *slowRelay) Close() error { close(s.closed); return nil }
+func (s *slowRelay) SendTerminal(r wire.Record) error {
+	if r.Kind == wire.JSON {
+		var m struct{ T, Code string }
+		if json.Unmarshal(r.Body, &m) == nil && m.T == "error" && m.Code == "session_locked" {
+			s.terminal <- struct{}{}
+		}
+	}
+	return nil
+}
 func (s *slowRelay) Send(r wire.Record) error {
 	if r.Kind == wire.Video {
 		select {
@@ -71,7 +82,7 @@ func TestMain(m *testing.M) {
 	for seq := uint32(2); seq <= 5; seq++ {
 		frame(seq, 0)
 	}
-	if os.Args[2] == "revoke" {
+	if os.Args[2] != "resume" {
 		wire.Control(`{"t":"error","code":"session_locked"}`).Write(os.Stdout)
 		os.Exit(1)
 	}
@@ -94,11 +105,15 @@ func TestSlowRelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.Remove(path)
-	for _, mode := range []string{"resume", "revoke"} {
+	for _, mode := range []string{"resume", "revoke", "draining"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 			defer cancel()
-			relay := &slowRelay{make(chan wire.Record), make(chan struct{}), make(chan struct{}), make(chan []byte, 1)}
+			relay := &slowRelay{
+				frames: make(chan wire.Record), closed: make(chan struct{}),
+				resume: make(chan struct{}), commands: make(chan []byte, 1),
+				terminal: make(chan struct{}, 1),
+			}
 			done := make(chan error, 1)
 			go func() { done <- desktop(ctx, relay, mode, false) }()
 			frame := func(seq uint32) {
@@ -116,6 +131,20 @@ func TestSlowRelay(t *testing.T) {
 			}
 			frame(1)
 			relay.commands <- []byte(`{"t":"quality","fps":8,"bps":500000}`)
+			if mode == "draining" {
+				// Finish the in-flight record just after the worker revokes.
+				time.AfterFunc(50*time.Millisecond, func() { close(relay.resume) })
+				select {
+				case <-relay.terminal:
+					cancel()
+					<-done
+				case err := <-done:
+					t.Fatalf("no terminal record after video drained: %v", err)
+				case <-ctx.Done():
+					t.Fatal("missing terminal record")
+				}
+				return
+			}
 			if mode == "revoke" {
 				select {
 				case err := <-done:
