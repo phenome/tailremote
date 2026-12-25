@@ -13,6 +13,7 @@
     pair_write_failed: 'Could not send the pairing code.',
     pair_read_failed: 'Could not read the pairing response.',
     pair_invalid: 'Invalid pairing response.',
+    session_expired: 'Session expired. Create a new link.',
     expired: 'Link expired. Create a new link.',
     unreachable: 'Cannot reach host or relay.',
     lost: 'Connection lost. Sharing stopped.',
@@ -57,7 +58,28 @@
     section.hidden = false
     let channel, desktop, failure, bridge, loading
     let leaving = false
+    let ends, timer
+    const overdue = () => ends !== undefined && Date.now() >= ends
+    function active() {
+      if (channel && overdue()) fail('session_expired')
+      return !leaving && !failure && !!channel
+    }
+    function arm() {
+      if (active()) timer = setTimeout(arm, Math.min(ends - Date.now(), 2147483647))
+    }
+    // A suspended page can resume with a selection still in the copy field
+    // and a user gesture queued ahead of the deadline timer.
+    function checkGesture(event) {
+      if (!channel || !overdue()) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      fail('session_expired')
+    }
+    const gestures = ['copy', 'cut', 'paste', 'click', 'keydown', 'drop']
     function stop() {
+      for (const type of gestures) window.removeEventListener(type, checkGesture, true)
+      document.removeEventListener('visibilitychange', active)
+      clearTimeout(timer)
       loading = false
       document.querySelector('.shell').hidden = false
       bridge?.close()
@@ -68,16 +90,16 @@
     }
     function fail(reason) {
       if (failure || leaving) return
-      failure = reason
+      failure = overdue() ? 'session_expired' : reason
       stop()
-      status.textContent = errors[reason] || errors.lost
+      status.textContent = errors[failure] || errors.lost
       channel?.close()
     }
     function send(message) {
-      if (!channel?.send(message)) fail('write_failed')
+      if (active() && !channel.send(message)) fail('write_failed')
     }
     function onRecord(body) {
-      if (leaving || failure) return
+      if (!active()) return
       if (body instanceof Uint8Array) {
         if (bridge) return bridge.video(body)
         if (!desktop) return fail('read_failed')
@@ -85,6 +107,12 @@
       }
       const msg = JSON.parse(body)
       if (msg.t === 'paired') {
+        if (ends !== undefined || !Number.isSafeInteger(msg.ends) || msg.ends <= 0) return fail('pair_invalid')
+        ends = msg.ends * 1000
+        if (!active()) return
+        arm()
+        for (const type of gestures) window.addEventListener(type, checkGesture, true)
+        document.addEventListener('visibilitychange', active)
         status.textContent = 'Paired. Starting desktop…'
         disconnect.hidden = false
       } else if (msg.t === 'bridge' && msg.v === 2 && typeof msg.control === 'boolean' &&
@@ -92,11 +120,11 @@
         loading = true
         status.textContent = 'Paired. Reading displays…'
         import('./web/app.js').then(({openPrivateViewer}) => {
-          if (!loading) return
+          if (!loading || !active()) return
           loading = false
           document.querySelector('.shell').hidden = true
-          bridge = openPrivateViewer(send, fail, () => disconnect.click(), msg, () => channel.upgrade(),
-            raw => channel?.trySendBulk(raw) ?? false)
+          bridge = openPrivateViewer(send, fail, () => disconnect.click(), msg, () => active() && channel.upgrade(),
+            raw => active() && channel.trySendBulk(raw), active)
         }).catch(() => fail('load'))
       } else if (['result', 'sync', 'display_lost', 'aux'].includes(msg.t) && bridge) {
         bridge.receive(msg)
@@ -112,6 +140,7 @@
     }
     function onClose(reason) {
       channel = null
+      if (overdue()) reason = 'session_expired'
       if (reason === 'lost' && (bridge || loading)) reason = 'read_failed'
       stop()
       status.textContent = leaving ? 'Disconnected.' : errors[failure || reason] || errors.lost
@@ -121,7 +150,7 @@
       }
     }
     connect.onclick = () => {
-      if (channel) return
+      if (channel || ends !== undefined) return
       if (expired()) {
         field.value = ''
         section.hidden = true
@@ -135,12 +164,13 @@
       status.textContent = 'Pairing…'
       channel = openRemote(address, field.value, onRecord, onClose, route => {
         document.querySelector('#route').textContent = route
-        if (route) bridge?.route(route)
+        if (route && active()) bridge?.route(route)
       })
       field.value = ''
     }
     field.onkeydown = event => { if (event.key === 'Enter') connect.click() }
     disconnect.onclick = () => {
+      if (!active()) return
       leaving = true
       stop()
       status.textContent = 'Disconnecting…'

@@ -144,3 +144,94 @@ test('bulk pressure reserves direct capacity without falling back or replaying',
   assert.deepEqual(routes,['Relay','Direct'])
   channel.close()
 })
+
+for (const route of ['Relay','Direct']) test(route + ' authenticated expiry ends the chooser, playback and staged local actions', async t => {
+  const {chromium} = require('playwright-core')
+  const fs = require('node:fs')
+  const browser = await chromium.launch({executablePath:'/usr/bin/chromium'})
+  t.after(() => browser.close())
+  const template = fs.readFileSync('../web/index.html','utf8').match(/<body[^>]*>([\s\S]*)<\/body>/)[1]
+  const html = fs.readFileSync('../viewer/index.html','utf8').replace('</body>','<template id="tailcatViewer">'+template+'</template></body>')
+  for (const phase of ['early','chooser','playback','Copy locally','Save']) {
+    const page = await browser.newPage()
+    page.setDefaultTimeout(3000)
+    await page.clock.install({time:new Date('2026-01-01T00:00:00Z')})
+    await page.route('**/*', r => {
+      const path = new URL(r.request().url()).pathname.slice('/tailremote/'.length)
+      if (!path) return r.fulfill({contentType:'text/html',body:html})
+      if (path === 'pair.js') return r.fulfill({path:'../viewer/pair.js'})
+      if (/^web\/[\w.-]+\.(js|css)$/.test(path)) return r.fulfill({path:'../'+path})
+      return r.fulfill({contentType:'application/javascript',body:''})
+    })
+    await page.addInitScript(route => {
+      window.validTailcat = () => true
+      window.openDesktop = () => {}
+      window.Go = class { run() { tailcatLoaded(); return new Promise(()=>{}) } }
+      WebAssembly.instantiateStreaming = async () => ({instance:{}})
+      window.openDecoder = output => ({close(){},video(){
+        output(new VideoFrame(document.createElement('canvas'),{timestamp:0}))
+      }})
+      window.writes = 0
+      Object.defineProperty(navigator,'clipboard',{value:{writeText(){writes++}}})
+      HTMLAnchorElement.prototype.click = () => writes++
+      window.openRemote = (_,code,record,close,onRoute) => {
+        window.lose = () => close('lost')
+        const receive = msg => record(JSON.stringify(msg))
+        queueMicrotask(() => {
+          onRoute(route)
+          receive({t:'paired',ends:1767225610})
+          receive({t:'bridge',v:2,control:false,pinned:true})
+        })
+        const display = {id:'d',name:'Desktop',width:800,height:600,pixelWidth:800}
+        return {
+          close:lose, upgrade(){},
+          send(raw) {
+            const {t,id,op} = JSON.parse(raw)
+            if (t === 'rpc') queueMicrotask(() => {
+              const body = op === 'select' ? {sessionID:'s',epoch:1} :
+                {platform:'linux',displays:[display],aux:{v:1,clipboard:true,files:true,audio:false}}
+              receive({t:'result',id,status:200,body})
+              if (op === 'select') queueMicrotask(() => {
+                const frame = new Uint8Array(18)
+                frame[3] = 1
+                record(frame)
+              })
+            })
+            return true
+          },
+          trySendBulk(raw) {
+            const {lane,id,op} = JSON.parse(raw)
+            const reply = (op,body) => queueMicrotask(()=>receive({t:'aux',epoch:1,lane,id,op,body}))
+            if (op === 'offers') reply('done',{ok:true,value:{offers:[{name:'a',size:1,token:'a'.repeat(32)}]}})
+            if (op === 'get') { reply('ready',{size:1}); reply('chunk',{offset:0,data:'YQ=='}) }
+            if (op === 'ack') reply('end',{})
+            if (op === 'finish') reply('done',{ok:true,value:{name:'a'}})
+            return true
+          },
+        }
+      }
+    },route)
+    await page.goto('https://phenome.github.io/tailremote/#v=1&a=tcabc&e=2000000000')
+    await page.fill('#code','fixture')
+    await page.click('#connect')
+    await page.waitForSelector('.displayRowMain')
+    if (phase === 'early') await page.evaluate(()=>lose())
+    if (!['early','chooser'].includes(phase)) {
+      await page.locator('.displayRowMain').click()
+      await page.waitForSelector('[title="Get host text"]:enabled',{state:'attached'})
+      const click = name => page.getByRole('button',{name,exact:true}).evaluate(el=>el.click())
+      if (phase === 'Save') { await click('Files'); await click('Download') }
+      if (phase === 'Copy locally') await click('Copy')
+      if (phase !== 'playback') {
+        await page.clock.setFixedTime(new Date('2026-01-01T00:00:11Z'))
+        await click(phase)
+        assert.equal(await page.evaluate(()=>writes),0)
+      }
+    }
+    await page.clock.fastForward(11000)
+    assert.equal(await page.locator('.shell [role=status]').textContent(),
+      phase === 'early' ? 'Desktop read failed. Sharing stopped.' : 'Session expired. Create a new link.')
+    assert.equal(await page.locator('#viewer').count(),0)
+    await page.close()
+  }
+})

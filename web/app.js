@@ -66,7 +66,7 @@ function viewerSwitcher(options) {
 const privateTemplate = $('tailcatViewer');
 if (!privateTemplate) startViewer();
 
-export function openPrivateViewer(send, fail, disconnect, grant, upgrade, trySend) {
+export function openPrivateViewer(send, fail, disconnect, grant, upgrade, trySend, active = () => true) {
   const transport = privateTransport(send, fail, () => {
     title.textContent = 'Display result unknown. Checking host…';
     if (!panel.open) panel.show();
@@ -113,9 +113,9 @@ export function openPrivateViewer(send, fail, disconnect, grant, upgrade, trySen
   let input, host, mobile;
   const toolbar = $('toolbar');
   const aux = privateAux({
-    root, toolbar, stage, control: grant.control,
+    root, toolbar, stage, active, control: grant.control,
   }, trySend, fail);
-  const media = privateVideo(video, send, fail, grant.control, () => input?.releaseAll(false), aux);
+  const media = privateVideo(video, send, fail, grant.control, () => input?.releaseAll(false), aux, active);
   function initializeInput() {
     if (input) return;
     zoom = touchViewer ? createZoom(stage, video) : createDesktopView(stage, video, $('desktopExtent'), () => 1);

@@ -53,7 +53,7 @@ export function privateAux(view, trySend, fail, factories = tracks) {
         modules.set(name, create({
           ...view, supported: !!caps, granted: !!caps?.[features[name]],
           clipboard: !!caps?.clipboard, files: !!caps?.files,
-          epoch: () => epoch,
+          epoch: () => view.active && !view.active() ? 0 : epoch,
           nextID(lane) {
             const id = (ids.get(lane) || 0) + 1;
             if (owner(lane) !== name || !uint32(id)) throw Error('Invalid transaction');
