@@ -67,6 +67,7 @@ int main(void) {
     private_reset(&aux, true);
     assert(private_init(&aux, &revoked, PRIVATE_FILE));
     private_present(&aux, epoch);
+    assert(!send_cmd(1, "commit", json_object()));
     upload(1, "猫", 3);
     json_decref(expect(1, "ready"));
     assert(send_cmd(1, "chunk", json_pack("{s:i,s:s}", "offset", 0, "data", "YWJj")));

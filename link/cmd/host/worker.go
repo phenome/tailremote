@@ -67,11 +67,7 @@ func launch(ctx context.Context, display string, g grants) (*worker, error) {
 		for {
 			r, err := wire.ReadDesktop(out)
 			if err != nil {
-				if !ready && g&^controlGrant != 0 {
-					w.revoke("version_mismatch")
-				} else {
-					w.revoke("read_failed")
-				}
+				w.revoke("read_failed")
 				return
 			}
 			if ctx.Err() != nil {

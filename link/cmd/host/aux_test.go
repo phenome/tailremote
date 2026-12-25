@@ -41,6 +41,7 @@ func TestAuxBoundary(t *testing.T) {
 	}
 	for _, s := range []string{
 		start[:len(start)-1] + `,"id":2}`,
+		`{"t":"aux","epoch":7,"lane":"file","id":1,"op":"commit","body":{}}`,
 		`{"t":"aux","epoch":7,"lane":"audio","id":1,"op":"packet","body":{}}`,
 		`{"t":"aux","epoch":7,"lane":"clip","id":0,"op":"get","body":{}}`,
 		`{"t":"aux","epoch":7,"lane":"clip","id":1,"op":"chunk","body":{"offset":0,"data":"AB=="}}`,
@@ -184,6 +185,49 @@ func TestAuxBounds(t *testing.T) {
 		}
 		if *got != mask {
 			t.Fatal("independent grants changed")
+		}
+	}
+}
+
+func TestWorkerStartupFailure(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := filepath.Join(filepath.Dir(exe), "tailremote-host")
+	if err := os.WriteFile(host, []byte("#!/bin/sh\ncat \"$GREETING\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(host)
+	path := filepath.Join(t.TempDir(), "greeting")
+	t.Setenv("GREETING", path)
+	for _, tc := range []struct{ body, want string }{
+		{"", "read_failed"},
+		{"truncated", "read_failed"},
+		{`{"t":"bridge","v":1}`, "version_mismatch"},
+		{`{"t":"error","code":"session_failed"}`, "session_failed"},
+	} {
+		var buf strings.Builder
+		if tc.body == "truncated" {
+			buf.WriteString("\x00\x00\x00\x20\x01{")
+		} else if tc.body != "" {
+			if err := wire.Control(tc.body).Write(&buf); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(path, []byte(buf.String()), 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, g := range []grants{0, controlGrant, audioGrant, clipGrant, fileGrant, fullAccess} {
+			w, err := launch(t.Context(), "", g)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := <-w.failed
+			w.stop()
+			if got != tc.want {
+				t.Errorf("grant %d, startup %q: got %s, want %s", g, tc.body, got, tc.want)
+			}
 		}
 	}
 }

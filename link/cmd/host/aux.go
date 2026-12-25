@@ -9,6 +9,11 @@ import (
 	"github.com/phenome/tailremote/link/internal/wire"
 )
 
+const (
+	maxAuxRecord  = 12288
+	maxAuxControl = 4096
+)
+
 type auxRecord struct {
 	T     string                    `json:"t"`
 	Epoch uint32                    `json:"epoch"`
@@ -41,9 +46,9 @@ func (a auxRecord) denial() wire.Record {
 // byte bounds and only the host can produce sound, readiness or a receipt.
 func parseAux(raw []byte, host bool) (auxRecord, bool) {
 	var a auxRecord
-	if len(raw) > 12288 || json.Unmarshal(raw, &a, json.RejectUnknownMembers(true)) != nil ||
+	if len(raw) > maxAuxRecord || json.Unmarshal(raw, &a, json.RejectUnknownMembers(true)) != nil ||
 		a.T != "aux" || a.Epoch == 0 || a.ID == 0 || a.Body == nil || !a.allowed(fullAccess) ||
-		len(raw) > 4096 && a.Op != "chunk" {
+		len(raw) > maxAuxControl && a.Op != "chunk" {
 		return a, false
 	}
 	data := a.Lane == "clip" || a.Lane == "file"
@@ -54,7 +59,7 @@ func parseAux(raw []byte, host bool) (auxRecord, bool) {
 		return a, !host && a.Lane != "probe" && len(a.Body) == 0
 	case "get", "put":
 		return a, !host && data
-	case "offers", "commit":
+	case "offers":
 		return a, !host && a.Lane == "file"
 	case "target":
 		return a, !host && a.Lane == "probe"

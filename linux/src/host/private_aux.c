@@ -46,7 +46,11 @@ static bool permitted(const char *lane, const char *op, bool reply) {
     if (reply) return !strcmp(op, "ready") || !strcmp(op, "working");
     return !strcmp(op, "get") || !strcmp(op, "put") || !strcmp(op, "check") ||
            !strcmp(op, "finish") ||
-           (!strcmp(lane, "file") && (!strcmp(op, "offers") || !strcmp(op, "commit")));
+           (!strcmp(lane, "file") && !strcmp(op, "offers"));
+}
+
+static size_t operation_limit(const char *op) {
+    return !strcmp(op, "chunk") ? 12288u : 4096u;
 }
 
 bool private_receive(struct private_aux *a, json_t *msg, size_t size) {
@@ -56,7 +60,7 @@ bool private_receive(struct private_aux *a, json_t *msg, size_t size) {
     if (json_unpack(msg, "{s:s,s:I,s:s,s:I,s:s,s:o!}", "t", &type, "epoch", &epoch,
                     "lane", &lane, "id", &id, "op", &op, "body", &body) ||
         strcmp(type, "aux") || !json_is_object(body) || epoch <= 0 || epoch > UINT32_MAX ||
-        id <= 0 || id > UINT32_MAX || size > (!strcmp(op, "chunk") ? 12288u : 4096u))
+        id <= 0 || id > UINT32_MAX || size > operation_limit(op))
         return false;
     const struct private_track *t = track(a, lane);
     if (!t || !permitted(lane, op, false) || !private_live(a, epoch)) return false;
@@ -77,7 +81,7 @@ bool private_send(struct private_aux *a, const char *lane, uint32_t epoch, uint3
     if (!msg) return false;
     bool packet = !strcmp(op, "packet"), chunk = !strcmp(op, "chunk");
     size_t n = json_dumpb(msg, NULL, 0, JSON_COMPACT);
-    char *bytes = n && n <= (chunk ? 12288u : 4096u) ? malloc(n + 6) : NULL;
+    char *bytes = n && n <= operation_limit(op) ? malloc(n + 6) : NULL;
     bool ok = bytes && json_dumpb(msg, bytes + 5, n, JSON_COMPACT) == n;
     json_decref(msg);
     if (!ok) {

@@ -336,7 +336,7 @@ func desktop(parent context.Context, path stream, display string, g grants) erro
 						Op    string `json:"op"`
 						Epoch uint32 `json:"epoch"`
 					}
-					if len(msg) > 12288 || strict.Unmarshal([]byte(msg), &head) != nil {
+					if len(msg) > maxAuxRecord || strict.Unmarshal([]byte(msg), &head) != nil {
 						return fail("protocol_failed")
 					}
 					if head.T == "aux" {
