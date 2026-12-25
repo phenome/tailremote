@@ -9,8 +9,8 @@ import SystemConfiguration
 @MainActor
 enum PrivilegedDaemonService {
     static let plistName = "com.phenome.tailremote.daemon.plist"
-    nonisolated static let socketDirectory = "/var/run/tailremote"
-    nonisolated static let socketPath = "/var/run/tailremote/input.sock"
+    nonisolated static let socketDirectory = "/var/run/tailremote-tailcat"
+    nonisolated static let socketPath = "/var/run/tailremote-tailcat/input.sock"
 
     static var service: SMAppService {
         SMAppService.daemon(plistName: plistName)
