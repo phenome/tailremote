@@ -253,12 +253,18 @@ export function privateClip(api) {
   }
   const inputHooks = allowed && api.control ? {
     snapshotPaste,
+    onInputRejected(message) {
+      if (live(serial)) show(message);
+    },
     async onBeforePaste(ready, options) {
       const before = epoch, token = serial;
       const payload = await ready;
       if (!before || epoch !== before || !live(token) || options.signal.aborted || payload?.cancelled) return false;
-      if (remote && focused() && !['protected','unreadable'].includes(payload?.kind)) return true;
-      return paste(payload, options);
+      const useRemote = remote && focused() && !['protected','unreadable'].includes(payload?.kind);
+      const result = useRemote || paste(payload, options);
+      const revision = serial;
+      if (!await result || (options.waitForInput && !await options.waitForInput())) return false;
+      return live(revision) && focused() && !options.signal.aborted;
     },
     onRemoteClipboardAction() {
       if (!live(serial)) return;

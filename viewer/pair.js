@@ -124,7 +124,7 @@
           loading = false
           document.querySelector('.shell').hidden = true
           bridge = openPrivateViewer(send, fail, () => disconnect.click(), msg, () => active() && channel.upgrade(),
-            raw => active() && channel.trySendBulk(raw), active)
+            raw => active() && channel.trySendBulk(raw), active, () => active() && channel.inputReady())
         }).catch(() => fail('load'))
       } else if (['result', 'sync', 'display_lost', 'aux'].includes(msg.t) && bridge) {
         bridge.receive(msg)

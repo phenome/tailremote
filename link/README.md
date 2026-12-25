@@ -81,6 +81,13 @@ them. A new presentation after a route or display change invalidates
 old media, selections in flight and download tokens. The viewer can
 query recent completion results before asking for a manual retry.
 
+With clipboard and control enabled, wait for a keyboard paste and the
+following keystrokes to finish before pasting again. A second shortcut
+shows “Paste busy” without taking another snapshot. The viewer queues up
+to 768 input actions behind a paste and reserves matching releases for
+held keys and buttons. “Input queue full” means additional input was
+skipped. Check the desktop before retyping it.
+
 ## Original single-display preview
 
 A Linux x86-64 host shares one Wayland output through an authenticated

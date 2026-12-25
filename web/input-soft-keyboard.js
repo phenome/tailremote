@@ -86,8 +86,8 @@ export function installSoftKeyboard({
               if (consumed.length) releaseLatchedCodes?.(consumed, emit);
             },
             undefined,
-            () => {
-              if (consumed.length) releaseLatchedCodes?.(consumed, emit);
+            (release = emit) => {
+              if (consumed.length) releaseLatchedCodes?.(consumed, release);
             },
           );
         } else {

@@ -66,7 +66,7 @@ function viewerSwitcher(options) {
 const privateTemplate = $('tailcatViewer');
 if (!privateTemplate) startViewer();
 
-export function openPrivateViewer(send, fail, disconnect, grant, upgrade, trySend, active = () => true) {
+export function openPrivateViewer(send, fail, disconnect, grant, upgrade, trySend, active = () => true, inputReady) {
   const transport = privateTransport(send, fail, () => {
     title.textContent = 'Display result unknown. Checking host…';
     if (!panel.open) panel.show();
@@ -120,7 +120,7 @@ export function openPrivateViewer(send, fail, disconnect, grant, upgrade, trySen
     if (input) return;
     zoom = touchViewer ? createZoom(stage, video) : createDesktopView(stage, video, $('desktopExtent'), () => 1);
     input = viewerInput({
-      ...aux.inputHooks(),
+      ...aux.inputHooks(), inputReady,
       stage, zoom, touchViewer,
       getHost: () => host, mode: () => prefs.touch, getSwapCtrlCmd: () => false,
       // Linux repeats held keys. Ignore repeats before tracking a down, even after a route reset.

@@ -65,15 +65,18 @@ func open(_ js.Value, args []js.Value) any {
 			return false
 		}
 	})
+	// Reserve room for a whole shortcut, pending pointer flushes and control.
+	inputReady := js.FuncOf(func(js.Value, []js.Value) any { return len(queue) < 16 })
 	closeFn := js.FuncOf(func(_ js.Value, _ []js.Value) any { cancel(); return nil })
 	go func() {
+		defer inputReady.Release()
 		defer send.Release()
 		defer closeFn.Release()
 		defer cancel()
 		reason := connect(ctx, addr, code, queue, record)
 		closed.Invoke(reason)
 	}()
-	return map[string]any{"send": send, "close": closeFn}
+	return map[string]any{"send": send, "inputReady": inputReady, "close": closeFn}
 }
 
 func dial(ctx context.Context, cl *tailcat.Client) (net.Conn, error) {

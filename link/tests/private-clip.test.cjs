@@ -245,6 +245,7 @@ for (const keyboard of [false,true]) test((keyboard ? 'keyboard' : 'toolbar') +
   assert.equal(await page.locator('#transferToastText').textContent(),'Copied to host clipboard')
   if (keyboard) {
     await page.keyboard.press('z')
+    await page.clock.runFor(50) // paced KeyV and Control releases precede Z
     assert.deepEqual(await page.evaluate(() => keys),['ControlLeft','KeyZ'])
   }
 })
@@ -349,4 +350,95 @@ for (const manual of [true, false]) test((manual ? 'manual' : 'keyboard') + ' pa
     assert.equal(await page.locator('#transferToastText').textContent(), message)
   }
   assert.deepEqual(await page.evaluate(() => sent),[])
+})
+
+for (const direct of [false,true]) test((direct ? 'Direct' : 'Relay') + ' bounds paste snapshots and drains accepted keys in order under pressure', async t => {
+  const page = await viewer(t,{control:true})
+  await page.addScriptTag({content:fs.readFileSync('../viewer/direct.js','utf8')})
+  await page.clock.install()
+  await page.evaluate(async direct => {
+    const {installInput} = await import('./web/input.js')
+    let receive, dc
+    window.blocked = false
+    window.keys = []
+    window.record = raw => {
+      const event = JSON.parse(raw)
+      if (event.type === 'key') keys.push([event.code,event.action,event.modifiers,Date.now()])
+      return true
+    }
+    window.openTailcat = (_,code,callback) => {
+      receive = callback
+      return {send:record,inputReady:()=>!blocked,close(){}}
+    }
+    window.RTCPeerConnection = class {
+      createDataChannel() {
+        return dc = {readyState:'open',get bufferedAmount(){return blocked ? 60000 : 0},send:record}
+      }
+      async createOffer(){return {}}
+      async setLocalDescription(){
+        this.localDescription = {sdp:''}
+        this.iceGatheringState = 'complete'
+        this.onicegatheringstatechange()
+      }
+      close(){}
+    }
+    const channel = openRemote('', '', ()=>{}, ()=>{window.disconnected=true}, ()=>{})
+    receive('{"t":"paired"}')
+    if (direct) {
+      await channel.upgrade()
+      dc.onmessage({data:'{"t":"direct"}'})
+      const ping = new TextEncoder().encode('{"t":"ping"}')
+      setInterval(()=>dc.onmessage({data:Uint8Array.of(0,0,0,ping.length+1,1,...ping)}),3000)
+    }
+    const stage = document.querySelector('#stage')
+    window.input = installInput({stage,zoom:{},touchViewer:false,softKeyboard:document.querySelector('#softKeyboard'),
+      touchCursor:document.querySelector('#touchCursor'), mode:()=> 'mouse', getHost:()=>({platform:'linux'}),
+      send:e=>channel.send(JSON.stringify(e)), inputReady:()=>channel.inputReady(), ...clip.inputHooks})
+    window.typeKeys = count => {
+      for (let i=0; i<count; i++) for (const type of ['keydown','keyup'])
+        stage.dispatchEvent(new KeyboardEvent(type,{code:i%2 ? 'KeyB':'KeyA',key:i%2 ? 'b':'a',bubbles:true}))
+    }
+    await navigator.clipboard.writeText('x')
+    stage.focus()
+  },direct)
+  for (const outcome of ['complete','timeout','reset','overflow','superseded']) {
+    await page.evaluate(()=>{keys.length=0; sent.length=0})
+    await page.keyboard.press('Control+v')
+    await page.waitForFunction(()=>sent.at(-1)?.op==='put')
+    for (let i=0;i<3;i++) await page.keyboard.press('Control+v')
+    assert.match(await page.locator('#transferToastText').textContent(),/Paste busy/)
+    await page.keyboard.down('Shift')
+    await page.evaluate(n=>typeKeys(n),outcome==='overflow'?900:300)
+    await page.keyboard.up('Shift')
+    if (outcome==='overflow') assert.match(await page.locator('#transferToastText').textContent(),/Input queue full/)
+    await page.evaluate(async outcome=>{
+      window.blocked=true
+      if (outcome==='reset') {
+        clip.reset('route')
+        input.releaseAll(false)
+        clip.presented(++epoch)
+      } else if (outcome!=='timeout') {
+        await reply('ready',{size:1})
+        await reply('ack',{next:1})
+        await reply('done',{ok:true,value:{}})
+      }
+    },outcome)
+    await page.clock.runFor(outcome==='timeout'?10050:50)
+    assert.equal(await page.evaluate(()=>keys.length),1)
+    if (outcome==='superseded') await page.evaluate(()=>clip.inputHooks.onRemoteClipboardAction())
+    await page.evaluate(()=>{window.blocked=false})
+    await page.clock.runFor(9000)
+    const events = await page.evaluate(()=>keys)
+    assert.equal(await page.evaluate(()=>sent.filter(m=>m.op==='put').length),1)
+    if (outcome==='reset') { assert.equal(events.length,1); continue }
+    assert.equal(events.filter(e=>e[0]==='KeyV').length,['timeout','superseded'].includes(outcome)?0:2)
+    const letters = events.filter(e=>/^Key[AB]$/.test(e[0]))
+    if (outcome==='overflow') assert.ok(letters.length>=600 && letters.length<1800)
+    else assert.equal(letters.length,600)
+    assert.deepEqual(letters.map(e=>e.slice(0,3)),Array.from({length:letters.length},(_,i)=>
+      [i%4<2?'KeyA':'KeyB',i%2?'up':'down',1]))
+    assert.deepEqual(events.at(-1).slice(0,3),['ShiftLeft','up',0])
+    assert.ok(letters.at(-1)[3]-letters[0][3]>2000)
+    assert.equal(await page.evaluate(()=>!!window.disconnected),false)
+  }
 })
