@@ -37,6 +37,7 @@ struct bridge {
     bool rollback;
     struct session login;
     struct hyprland_lock_notification_v1 *notification;
+    uint32_t notifier_global;
     const char *pin;
     int replies;
     bool locked, failed, partial, control, presented, key_sent, resuming;
@@ -62,6 +63,7 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
     (void)version;
     struct bridge *b = data;
     if (strcmp(interface, hyprland_lock_notifier_v1_interface.name) || b->notification) return;
+    b->notifier_global = name;
     struct hyprland_lock_notifier_v1 *manager =
         wl_registry_bind(registry, name, &hyprland_lock_notifier_v1_interface, 1);
     if (manager) {
@@ -74,7 +76,9 @@ static void global(void *data, struct wl_registry *registry, uint32_t name,
 }
 
 static void removed(void *data, struct wl_registry *registry, uint32_t name) {
-    (void)data; (void)registry; (void)name;
+    (void)registry;
+    struct bridge *b = data;
+    if (name == b->notifier_global) b->failed = true;
 }
 
 static const struct wl_registry_listener registry_events = {global, removed};
@@ -189,6 +193,7 @@ static bool stop_stream(struct bridge *b) {
 
 static const char *stream_error(struct bridge *b) {
     struct video *v = &b->video;
+    if (atomic_load(&v->cap->lock_seen)) return "session_locked";
     if (atomic_load(&v->cap->display_failed)) return "display_failed";
     if (!atomic_load(&v->cap->active)) return "capture_failed";
     if (atomic_load(&v->failed)) return "encoder_failed";
@@ -225,6 +230,7 @@ static const char *start_stream(struct bridge *b, const char *name) {
         wl_display_disconnect(dpy);
         return "capture_failed";
     }
+    atomic_init(&s->cap->lock_seen, false);
     s->cap->pinned = true;
     s->cap->dpy = dpy;
     if (tr_capture_start(s->cap)) {
@@ -560,7 +566,7 @@ static const char *command(struct bridge *b, json_t *obj, uint32_t *last) {
     }
     if (error) {
         bool released = stop_stream(b);
-        if (!strcmp(error, "session_failed")) return error;
+        if (!strcmp(error, "session_failed") || !strcmp(error, "session_locked")) return error;
         if (!released) return "input_failed";
         result(b, id, !strcmp(error, "display_failed") ? 404 : 503, json_pack("{s:s,s:s}", "code", error, "error", "Could not switch display"));
     } else {
@@ -669,6 +675,7 @@ static const char *guard(struct bridge *b, struct wl_display *dpy, bool control)
     struct wl_registry *reg = wl_display_get_registry(dpy);
     if (!reg || wl_registry_add_listener(reg, &registry_events, b) ||
         wl_display_roundtrip(dpy) < 0 || wl_display_roundtrip(dpy) < 0) return "session_failed";
+    if (!b->notification || b->failed) return "session_failed";
     int pair[2];
     if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair)) return "read_failed";
     b->replies = pair[1];

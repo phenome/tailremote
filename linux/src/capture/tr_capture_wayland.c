@@ -263,7 +263,7 @@ static const struct zwp_linux_dmabuf_feedback_v1_listener k_dmabuf_feedback_list
 };
 #endif
 
-#ifdef TR_CAPTURE_WORKER
+#if defined(TR_CAPTURE_WORKER) || defined(TR_TAILCAT_STDIO)
 #include "hyprland-lock-notify-v1-client-protocol.h"
 
 /* A completed transition between IPC samples still ends the grant. */
@@ -283,8 +283,8 @@ static const struct hyprland_lock_notification_v1_listener lock_listener = {
 static void registry_handle_global(void *data, struct wl_registry *reg,
                                    uint32_t name, const char *iface, uint32_t version) {
     tr_capture_t *cap = (tr_capture_t *)data;
-#ifdef TR_CAPTURE_WORKER
-    if (!strcmp(iface, hyprland_lock_notifier_v1_interface.name) && !cap->lock_notification) {
+#if defined(TR_CAPTURE_WORKER) || defined(TR_TAILCAT_STDIO)
+    if (cap->pinned && !strcmp(iface, hyprland_lock_notifier_v1_interface.name) && !cap->lock_notification) {
         struct hyprland_lock_notifier_v1 *manager =
             wl_registry_bind(reg, name, &hyprland_lock_notifier_v1_interface, 1);
         if (manager) {
@@ -627,7 +627,7 @@ static void try_rebind_target_output(tr_capture_t *cap) {
 
 void tr_capture_close_wayland(tr_capture_t *cap) {
     cap->wayland_initialized = false;
-#ifdef TR_CAPTURE_WORKER
+#if defined(TR_CAPTURE_WORKER) || defined(TR_TAILCAT_STDIO)
     if (cap->lock_notification) {
         hyprland_lock_notification_v1_destroy(cap->lock_notification);
         cap->lock_notification = NULL;
@@ -727,6 +727,12 @@ bool tr_capture_open_wayland(tr_capture_t *cap) {
     cap->registry = wl_display_get_registry(cap->dpy);
     wl_registry_add_listener(cap->registry, &k_registry_listener, cap);
     wl_display_roundtrip(cap->dpy); /* globals */
+#ifdef TR_TAILCAT_STDIO
+    if (cap->pinned && !cap->lock_notification) {
+        atomic_store(&cap->display_failed, true);
+        return false;
+    }
+#endif
     if (cap->xdg_output_mgr) {
         for (int i = 0; i < TR_MAX_OUTPUTS; i++) {
             wl_output_entry_t *e = &cap->outputs[i];

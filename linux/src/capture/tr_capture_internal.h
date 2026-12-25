@@ -91,7 +91,7 @@ struct tr_capture {
     pthread_t    thread;
     bool         started;
     bool         pinned; /* Only capture the named wl_output for its original lifetime. */
-#ifdef TR_CAPTURE_WORKER
+#if defined(TR_CAPTURE_WORKER) || defined(TR_TAILCAT_STDIO)
     struct hyprland_lock_notification_v1 *lock_notification;
     atomic_bool lock_seen;
 #endif

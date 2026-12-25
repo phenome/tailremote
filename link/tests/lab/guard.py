@@ -17,6 +17,7 @@ with socket.socket(socket.AF_UNIX) as ipc:
     # As in linux/tests/guard_lab.py, listen in Sway's process before exec
     # so the kernel reports the same peer credentials on both sockets.
     sway = subprocess.Popen(["/work/sway", "-c", "/work/sway.conf"],
+                            env={**os.environ, "LD_PRELOAD": "/work/notifier.so"},
                             pass_fds=(ipc.fileno(),), preexec_fn=ipc.listen)
     ipc.settimeout(.5)
     while sway.poll() is None:

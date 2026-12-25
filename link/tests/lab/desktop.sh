@@ -49,6 +49,10 @@ if [[ ${LAB_GUARD:-0} == 1 ]]; then
   echo "LAB_GUARD: production worker with simulated login and Hyprland IPC on headless Sway"
   gcc -shared -fPIC -o /work/login.so /fake_login.c -lsystemd
   export LAB_LOCK_FILE=/work/runtime/locked
+  xml=/src/linux/protocols/hyprland-lock-notify-v1.xml
+  wayland-scanner server-header "$xml" /work/notifier.h
+  wayland-scanner private-code "$xml" /work/notifier.c
+  gcc -shared -fPIC -I/work -o /work/notifier.so /lab/notifier.c /work/notifier.c -lwayland-server -ldl
   python /lab/guard.py >/work/sway.log 2>&1 &
 else
   /work/sway -c /work/sway.conf >/work/sway.log 2>&1 &
@@ -71,6 +75,15 @@ if [[ ${LAB_GUARD:-0} == 1 ]]; then
   # No preload or compositor signature for the ordinary fail-closed check.
   python /lab/check-session.py "$bin/tailremote-capture" --missing-login
   export HYPRLAND_INSTANCE_SIGNATURE=fixture
+  if [[ $1 == tests/chooser.cjs ]]; then
+    LD_PRELOAD=/work/login.so timeout 8 python /lab/bridge.py "$bin/tailremote-host" missing
+  fi
+  touch /work/enable-notifier
+  for i in {1..100}; do [[ -e /work/enable-notifier ]] || break; sleep .02; done
+  test ! -e /work/enable-notifier
+  if [[ $1 == tests/chooser.cjs ]]; then
+    LD_PRELOAD=/work/login.so timeout 12 python /lab/bridge.py "$bin/tailremote-host" sticky
+  fi
   # With the IPC socket available, the real missing login must still veto capture.
   python /lab/check-session.py "$bin/tailremote-capture" --missing-login
   if [[ -z $1 ]]; then
