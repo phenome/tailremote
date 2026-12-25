@@ -72,7 +72,7 @@ Or, if you prefer the traditional way:
 | **Windows** | Windows 10 / 11 (x64) | [TailRemote-windows-x64-setup.exe](https://github.com/LewisOrton/tailremote/releases/latest/download/TailRemote-windows-x64-setup.exe) (0.53 MB) · [Portable .zip](https://github.com/LewisOrton/tailremote/releases/latest/download/TailRemote-windows-x64.zip) · [R2 Mirror](https://dl.tailremote.com/releases/latest/TailRemote-windows-x64-setup.exe) |
 | **Linux** | Wayland · Arch (x86_64) · Ubuntu / Debian (amd64 / arm64) | [Arch `.pkg.tar.zst` & Ubuntu/Debian `.deb`](https://github.com/LewisOrton/tailremote/releases/latest) (~0.30 MB) · [Support Matrix](linux/README.md) |
 
-1. **Install the host** on the machine you want to control - on macOS, drag **TailRemote.app** to `/Applications` and grant **Screen Recording** & **Accessibility**; on Windows, run the single-file installer (see [windows/README.md](windows/README.md)); on Linux (Wayland), install the `.pkg.tar.zst` or `.deb` package and enable `tailremote-host.service` (see [linux/README.md](linux/README.md) for the full support matrix).
+1. **Install the host** on the machine you want to control - on macOS, drag **TailRemote.app** to `/Applications` and grant **Screen Recording** & **Accessibility**; on Windows, run the single-file installer (see [windows/README.md](windows/README.md)); on Linux (Wayland), install the `.pkg.tar.zst` or `.deb` package and run `tailremote` (see [linux/README.md](linux/README.md) for the full support matrix).
 2. **Enable HTTPS Certificates** in your [Tailscale Admin Console](https://login.tailscale.com/admin/dns) - or switch TailRemote to **LAN / VPN** mode for local networks, Headscale, NetBird, ZeroTier, or custom WireGuard.
 3. **Connect** by opening `https://<your-machine>.ts.net:7443` in any browser or scanning the QR code in TailRemote - no TailRemote viewer app needed (in Tailscale mode, your viewing device needs tailnet access; in LAN / VPN mode, open directly).
 
@@ -80,7 +80,7 @@ Or, if you prefer the traditional way:
 
 ### Tailcat (this fork)
 
-This fork adds one thing to TailRemote on Linux: a link which opens your desktop from any network, without Tailscale on the viewing device. It uses [Tailcat](https://github.com/tailscale/tailcat). Install the Arch package from [this fork's releases](https://github.com/phenome/tailremote/releases), then open the **Tailcat** tab of the Hub, or run `tailremote status`.
+This fork adds one thing to TailRemote on Linux: a link which opens your desktop from any network, without Tailscale on the viewing device. It uses [Tailcat](https://github.com/tailscale/tailcat). Install the Arch package from [this fork's releases](https://github.com/phenome/tailremote/releases), then run `tailremote` and open the **Tailcat** tab. Without a desktop window, `tailremote start` prints the link and `tailremote stop` ends it. Closing the window leaves the host running. To start it with your session, switch on **Launch at Login** in the window.
 
 - **Size and relay:** the sizes and "no relay" elsewhere on this page are upstream's. This build's `tailremote` is 16 MB, and the package is a 5 MB download, because Tailcat is inside it. A viewer downloads 6 MB on its first visit. The page and the app's requests, such as file transfers, go through Tailcat's relay. Video, sound and input go directly between the two computers.
 - **The link is the only key.** Anyone who has it controls this computer. It is new each time the host starts and never stored on it. The rotate button replaces it at once, together with the LAN link. The browser that opens a link keeps it in its history, where it works until the host restarts or you rotate it.
@@ -88,13 +88,7 @@ This fork adds one thing to TailRemote on Linux: a link which opens your desktop
 - **Others involved:** the relay and Cloudflare's STUN server see both IP addresses, but no content. The page at `phenome.github.io/tailremote` holds the link while its tab is open, so whoever controls that site controls its viewers.
 - **Only open links from people you trust.** A link runs the web app of the computer it leads to, on `phenome.github.io`. That code can see other links you open later in the same tab.
 
-To keep one link across restarts, run `tailremote up --stable-link`. For the systemd service, run `systemctl --user edit tailremote-host`, add the lines below, and restart the service. **A leaked stable link, also one in a browser's history, works until you rotate it.** It is stored in `~/.config/tailremote/tailcat.key`.
-
-```ini
-[Service]
-ExecStart=
-ExecStart=/usr/bin/tailremote up --stable-link
-```
+To keep one link across restarts, run `tailremote start --stable-link`. This also holds when the window or your session starts the host. A plain `tailremote start` goes back to a new link each time, and deletes the stored one. **A leaked stable link, also one in a browser's history, works until you rotate it.** It is stored in `~/.config/tailremote/tailcat.key`.
 
 <br />
 
@@ -231,11 +225,11 @@ All three hosts replace third-party HTTP libraries (`FlyingFox 0.27.1` on macOS,
 macOS, Windows, and Linux ship a clean `tailremote` CLI with plain-text output for humans and AI agents (see [SKILL.md](SKILL.md)):
 
 ```sh
-tailremote start                                           # Start host silently & print URL (Linux: tailremote up)
+tailremote start                                           # Start host silently & print URL
 tailremote status                                          # URL, displays, permissions, active sessions & peers
 tailremote wake <peer|mac>                                 # Wake a sleeping peer over LAN or Tailnet relay (macOS / Windows)
 tailremote display add --width 1920 --height 1080 --hidpi  # Create a 2x HiDPI virtual display (macOS)
-tailremote stop                                            # Stop host (Linux: systemctl --user stop tailremote-host.service)
+tailremote stop                                            # Stop host
 ```
 
 <details>

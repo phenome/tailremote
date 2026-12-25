@@ -7,15 +7,15 @@ Native C11 Wayland host with PipeWire audio, Wayland/portal capture and input, h
 - **Arch Linux / Omarchy (x86_64):**
   ```sh
   sudo pacman -U tailremote-*.pkg.tar.zst
-  systemctl --user enable --now tailremote-host.service
+  tailremote
   ```
 - **Ubuntu 24.04+ / Debian (amd64 / arm64):**
   ```sh
   sudo apt install ./tailremote*amd64.deb   # or tailremote*arm64.deb
-  systemctl --user enable --now tailremote-host.service
+  tailremote
   ```
 
-Enable HTTPS Certificates in your [Tailscale Admin Console](https://login.tailscale.com/admin/dns) (or switch TailRemote to **LAN / VPN** mode), then run `tailremote status` or open the Hub UI (`tailremote`) to connect.
+Enable HTTPS Certificates in your [Tailscale Admin Console](https://login.tailscale.com/admin/dns) (or switch TailRemote to **LAN / VPN** mode), then run `tailremote status` or open the Hub UI (`tailremote`) to connect. Opening the Hub starts the host in the background, and `tailremote start` and `tailremote stop` do it without the Hub. To start it with your session, switch on **Launch at Login** in the Hub.
 
 ## Support Matrix
 
