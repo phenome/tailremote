@@ -74,7 +74,15 @@ struct UpdateManifest: Sendable {
         }
         var parsedPlatforms: [String: PlatformAsset] = [:]
         for (k, v) in rawPlatforms {
-            if let obj = v as? [String: Any], let asset = PlatformAsset(dictionary: obj) { parsedPlatforms[k] = asset }
+            let asset = (v as? [String: Any]).flatMap { PlatformAsset(dictionary: $0) }
+            // An entry for this system which cannot be used is no "up to date".
+            guard !k.hasPrefix("macos") || (asset?.preferredDownload(supportsArm64Xz: true) != nil
+                && (asset?.version ?? topVersion).flatMap(SemVer.parseStrict) != nil) else {
+                throw NSError(domain: "TailRemoteUpdater", code: 1, userInfo: [
+                    NSLocalizedDescriptionKey: "Invalid update manifest."
+                ])
+            }
+            parsedPlatforms[k] = asset
         }
         guard topVersion != nil || parsedPlatforms.values.contains(where: { $0.version != nil }) else {
             throw NSError(domain: "TailRemoteUpdater", code: 1, userInfo: [

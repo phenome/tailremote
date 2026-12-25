@@ -70,13 +70,19 @@ extension UpdaterMenuTests {
         let app = try createAppBundle(at: fixtureRoot.appendingPathComponent("Feed/TailRemote.app"))
         let updater = makeTestUpdater(executableURL: app.appendingPathComponent("Contents/MacOS/TailRemote"))
         let linuxOnly = #"{"version":"9.0.0","platforms":{"linux-x86_64":{"url":"https://example.com/a","sha256":"00"}}}"#
-        for (status, body, failed) in [(404, "Not Found", false), (200, linuxOnly, false), (500, "", true), (200, "<html>", true)] {
+        for (status, body, failed) in [
+            (200, linuxOnly, false), (404, "Not Found", true), (500, "", true), (200, "<html>", true),
+            (200, #"{"version":"9.0.0","platforms":{"macos-arm64":{"url":"https://example.com/a"}}}"#, true),
+            (200, #"{"version":"nine","platforms":{"macos-arm64":{"url":"https://example.com/a","sha256":"00"}}}"#, true)
+        ] {
             StubUpdaterURLProtocol.installHandler { _, proto in proto.respond(status: status, data: Data(body.utf8)) }
             let error: String? = await withCheckedContinuation { done in
                 updater.checkForUpdates(manual: true, showAlerts: false) { done.resume(returning: $0) }
             }
+            if status != 200 { XCTAssertEqual(error, "Update server answered HTTP \(status).") }
             XCTAssertEqual(error != nil, failed, "\(status) \(body): \(error ?? "-")")
             XCTAssertNil(updater.availableRelease)
+            XCTAssertEqual(updater.state, .idle)
         }
     }
 

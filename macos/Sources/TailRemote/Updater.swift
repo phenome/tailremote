@@ -122,7 +122,10 @@ final class AppUpdater {
         completion: (@MainActor (String?) -> Void)? = nil
     ) {
         switch state {
-        case .checking, .downloading, .verifying, .installing:
+        case .checking:
+            completion?("An update check is already running.")
+            return
+        case .downloading, .verifying, .installing:
             completion?(nil)
             return
         default:
