@@ -201,14 +201,15 @@ static enum result inspect(struct offer *item) {
 static void list_offers(struct request *r) {
     if (json_object_size(r->body)) { done(r, INVALID, NULL); return; }
     json_t *items = json_array();
+    if (!items) goto failed;
     for (size_t i = 0; i < count; ++i) {
         struct offer *item = &offers[i];
         if (tx.source == item) continue;
         enum result status = inspect(item);
         if (status == OK && item->expires && millis() >= item->expires) status = EXPIRED;
         if (status != OK) {
-            json_array_append_new(items, json_pack("{s:s,s:s}", "name", item->name,
-                                                   "error", errors[status].text));
+            json_t *row = json_pack("{s:s,s:s}", "name", item->name, "error", errors[status].text);
+            if (!row || json_array_append_new(items, row)) goto failed;
             continue;
         }
         if (item->epoch != r->epoch || item->claimed) {
@@ -224,10 +225,18 @@ static void list_offers(struct request *r) {
             item->claimed = false;
             if (!item->expires) item->expires = millis() + PRIVATE_OFFER_MS;
         }
-        json_array_append_new(items, json_pack("{s:s,s:s,s:I}", "name", item->name,
-            "token", item->token, "size", (json_int_t)item->original.st_size));
+        json_t *row = json_pack("{s:s,s:s,s:I}", "name", item->name,
+            "token", item->token, "size", (json_int_t)item->original.st_size);
+        if (!row || json_array_append_new(items, row)) goto failed;
     }
-    send_reply(r, "done", json_pack("{s:b,s:{s:o}}", "ok", 1, "value", "offers", items));
+    json_t *body = json_pack("{s:b,s:{s:O}}", "ok", 1, "value", "offers", items);
+    if (!body) goto failed;
+    json_decref(items);
+    send_reply(r, "done", body);
+    return;
+failed:
+    json_decref(items);
+    done(r, READ, NULL);
 }
 
 static enum result claim(json_t *body) {

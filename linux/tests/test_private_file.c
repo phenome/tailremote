@@ -140,6 +140,18 @@ static void budget(void) {
     assert(!unlink("large") && !unlink("chosen") && !unlink("Downloads/TailRemote/small"));
 }
 
+#ifdef TEST_LIST_FAILURE
+static unsigned fail_row;
+int __real_json_array_append_new(json_t *, json_t *);
+int __wrap_json_array_append_new(json_t *items, json_t *item) {
+    if (json_array_size(items) + 1 == fail_row) {
+        json_decref(item);
+        return -1;
+    }
+    return __real_json_array_append_new(items, item);
+}
+#endif
+
 int main(int argc, char **argv) {
     char home[] = "/tmp/tr-files-XXXXXX";
     assert(mkdtemp(home) && !setenv("HOME", home, 1) && !chdir(home));
@@ -149,6 +161,22 @@ int main(int argc, char **argv) {
     source = open("chosen", O_RDONLY);
     struct stat st;
     select_file(source, "chosen", false);
+#ifdef TEST_LIST_FAILURE
+    if (argc == 2 && (!strcmp(argv[1], "single") || !strcmp(argv[1], "partial"))) {
+        fail_row = !strcmp(argv[1], "single") ? 1 : 2;
+        if (fail_row == 2) {
+            char *args[] = {"--offer-error", "read_failed", "private"};
+            assert(private_offers(-1, 3, args));
+        }
+        assert(private_init(&aux, &revoked, PRIVATE_FILE));
+        private_present(&aux, epoch);
+        assert(send_cmd(1, "offers", json_object()));
+        outcome(1, "Could not read file");
+        private_reset(&aux, true);
+        assert(!unlink("chosen") && !chdir("/") && !rmdir(home));
+        return 0;
+    }
+#endif
     int changed = open("changed", O_CREAT | O_RDONLY, 0600);
     assert(changed >= 0);
     select_file(changed, "changed", true);
