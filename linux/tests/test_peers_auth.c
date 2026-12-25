@@ -33,6 +33,11 @@ int tr_host_generate_direct_token(char *out, size_t cap) {
     snprintf(out, cap, "A3K9M7");
     return 0;
 }
+bool tr_host_generate_random_hex(char *out, size_t nbytes) {
+    static unsigned calls;
+    snprintf(out, nbytes * 2 + 1, "%0*x", (int)(nbytes * 2), ++calls);
+    return true;
+}
 bool tr_host_direct_token_matches(const char *candidate, const char *expected) {
     return candidate && expected && strcmp(candidate, expected) == 0;
 }
@@ -169,7 +174,7 @@ static void wait_tailcat(tr_host_t *host, const char *want, bool prefix_only, ch
 
 static void write_text(const char *path, const char *text) {
     FILE *f = fopen(path, "w");
-    assert(f != NULL && fputs(text, f) >= 0 && fclose(f) == 0);
+    assert(f != NULL && fputs(text, f) >= 0 && fclose(f) == 0 && chmod(path, 0600) == 0);
 }
 
 static bool has_text(const char *path, const char *text) {
@@ -179,6 +184,13 @@ static bool has_text(const char *path, const char *text) {
     size_t n = fread(buf, 1, sizeof(buf) - 1, f);
     fclose(f);
     return n == strlen(text) && strcmp(buf, text) == 0;
+}
+
+static int get_with(uint16_t port, const char *path, const char *header, const char *value) {
+    char req[512];
+    snprintf(req, sizeof(req), "GET %s HTTP/1.1\r\nHost: 127.0.0.1:%u\r\n%s: %s\r\nConnection: close\r\n\r\n",
+             path, (unsigned)port, header, value);
+    return send_http(port, req).status;
 }
 
 static int rotate_link(tr_host_t *host, uint16_t port) {
@@ -203,23 +215,19 @@ static void restart_tailcat(tr_host_t *host) {
 }
 
 static void test_tailcat(tr_host_t *host, const char *dir, uint16_t main_port) {
-    char helper[512], pid[512], link[512], next[512], req[512];
+    char helper[512], pid[512], link[512], next[512];
     snprintf(helper, sizeof(helper), "%s/tailremote-tailcat", dir);
     snprintf(pid, sizeof(pid), "%s/pid", dir);
     assert(setenv("PATH", dir, 1) == 0);
-    assert(setenv("XDG_CONFIG_HOME", dir, 1) == 0);
 
     tr_tailcat_start(host);
     wait_tailcat(host, "Could not open a local port for Tailcat", false, link, sizeof(link));
 
-    /* Same rights as a LAN viewer, but only reachable from this computer */
-    host->tailcat_http = tr_host_start_direct_listener(host, "127.0.0.1", 0);
+    /* Only reachable from this computer */
+    host->tailcat_http = tr_host_start_tailcat_listener(host);
     assert(host->tailcat_http != NULL);
     uint16_t port = tailhttp_port(host->tailcat_http);
-    snprintf(req, sizeof(req),
-             "GET /api/peers HTTP/1.1\r\nHost: 127.0.0.1:%u\r\nCookie: tr_auth=%s\r\nConnection: close\r\n\r\n",
-             (unsigned)port, host->direct_token);
-    assert(send_http(port, req).status == 403);
+    assert(get_with(port, "/api/status", "X-TailRemote-Tailcat", "") == 403);
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     struct sockaddr_in other = { .sin_family = AF_INET, .sin_port = htons(port) };
     assert(inet_pton(AF_INET, "127.0.0.2", &other.sin_addr) == 1);
@@ -229,15 +237,35 @@ static void test_tailcat(tr_host_t *host, const char *dir, uint16_t main_port) {
     tr_tailcat_start(host);
     wait_tailcat(host, "Tailcat is not installed", false, link, sizeof(link));
 
+    write_text(helper, "#!/missing\n");
+    assert(chmod(helper, 0700) == 0);
+    tr_tailcat_start(host);
+    wait_tailcat(host, "Could not start Tailcat: No such file or directory", false, link, sizeof(link));
+    tr_tailcat_stop(host);
+
     write_text(helper, "#!/bin/sh\n"
                        "echo $$ >${0%/*}/pid\n"
-                       "read port token key\n"
+                       "read port secret key\n"
                        "echo '!not yet'\n"
-                       "echo link:$port:$token:${key%:7} ${key%:7}:7\n"
+                       "echo link:$port:${key%:7} ${key%:7}:7\n"
                        "read wait\n");
     assert(chmod(helper, 0700) == 0);
     tr_tailcat_start(host);
     wait_tailcat(host, "link:", true, link, sizeof(link));
+
+    /* Only the helper gets in, with the rights of a LAN viewer. Guesses do not lock it out. */
+    char secret[65];
+    memcpy(secret, host->tailcat_secret, sizeof(secret));
+    assert(get_with(port, "/api/status", "Cookie", "tr_auth=A3K9M7") == 403);
+    assert(get_with(port, "/t/A3K9M7", "Cookie", "tr_auth=A3K9M7") == 403);
+    for (int i = 0; i < 6; ++i) assert(get_with(port, "/?token=guess", "X-TailRemote-Tailcat", "guess") == 403);
+    assert(host->auth_fails[0].fails == 0);
+    uint16_t lan = tailhttp_port(host->direct_http);
+    for (int i = 0; i < 6; ++i) (void)get_with(lan, "/api/status", "Cookie", "tr_auth=guess");
+    assert(get_with(lan, "/api/status", "Cookie", "tr_auth=A3K9M7") == 429);
+    assert(get_with(port, "/api/status", "X-TailRemote-Tailcat", secret) == 200);
+    assert(get_with(port, "/api/peers", "X-TailRemote-Tailcat", secret) == 403);
+    memset(host->auth_fails, 0, sizeof(host->auth_fails));
 
     /* The link outlives a helper which dies, but not a rotation or a new host */
     FILE *f = fopen(pid, "r");
@@ -250,6 +278,7 @@ static void test_tailcat(tr_host_t *host, const char *dir, uint16_t main_port) {
     assert(rotate_link(host, main_port) == 200);
     wait_tailcat(host, "link:", true, next, sizeof(next));
     assert(strcmp(link, next) != 0);
+    assert(get_with(port, "/api/status", "X-TailRemote-Tailcat", secret) == 403);
     restart_tailcat(host);
     wait_tailcat(host, "link:", true, link, sizeof(link));
     assert(strcmp(link, next) != 0);
@@ -257,12 +286,11 @@ static void test_tailcat(tr_host_t *host, const char *dir, uint16_t main_port) {
 }
 
 static void test_stable_link(tr_host_t *host, const char *dir, uint16_t main_port) {
-    char config[512], path[600], link[512], next[512], stored[TR_TAILCAT_KEY_CAP];
-    snprintf(config, sizeof(config), "%s/tailremote", dir);
-    snprintf(path, sizeof(path), "%s/tailcat.key", config);
+    char path[600], settings[512], link[512], next[512], stored[TR_TAILCAT_KEY_CAP], old[TR_TAILCAT_KEY_CAP];
+    snprintf(path, sizeof(path), "%s/tailcat.key", dir);
+    snprintf(settings, sizeof(settings), "%s", getenv("TAILREMOTE_SETTINGS_PATH"));
     assert(setenv("PATH", dir, 1) == 0);
     assert(access(path, F_OK) != 0);
-    (void)mkdir(config, 0700);
 
     /* Without the option the file does not matter */
     write_text(path, "junk");
@@ -276,12 +304,25 @@ static void test_stable_link(tr_host_t *host, const char *dir, uint16_t main_por
     restart_tailcat(host);
     wait_tailcat(host, "Could not read tailcat.key: it is damaged", false, link, sizeof(link));
     assert(has_text(path, "junk"));
+    assert(chmod(path, 0644) == 0);
+    restart_tailcat(host);
+    wait_tailcat(host, "Could not read tailcat.key: it must be a file only you can read", false, link, sizeof(link));
+    assert(unlink(path) == 0 && symlink("elsewhere", path) == 0);
+    restart_tailcat(host);
+    wait_tailcat(host, "Could not read tailcat.key: Too many levels of symbolic links", false, link, sizeof(link));
     assert(unlink(path) == 0 && mkdir(path, 0700) == 0);
     restart_tailcat(host);
-    wait_tailcat(host, "Could not read tailcat.key: Is a directory", false, link, sizeof(link));
+    wait_tailcat(host, "Could not read tailcat.key: it must be a file only you can read", false, link, sizeof(link));
     uint64_t gen = host->direct_auth_gen;
     assert(rotate_link(host, main_port) == 500 && host->direct_auth_gen == gen);
     assert(rmdir(path) == 0);
+
+    unsetenv("TAILREMOTE_SETTINGS_PATH");
+    unsetenv("XDG_CONFIG_HOME");
+    unsetenv("HOME");
+    restart_tailcat(host);
+    wait_tailcat(host, "Could not find the folder for tailcat.key", false, link, sizeof(link));
+    assert(setenv("TAILREMOTE_SETTINGS_PATH", settings, 1) == 0);
 
     struct rlimit old_limit, no_files;
     assert(getrlimit(RLIMIT_FSIZE, &old_limit) == 0);
@@ -289,7 +330,7 @@ static void test_stable_link(tr_host_t *host, const char *dir, uint16_t main_por
     signal(SIGXFSZ, SIG_IGN);
     assert(setrlimit(RLIMIT_FSIZE, &no_files) == 0);
     restart_tailcat(host);
-    wait_tailcat(host, "Could not write tailcat.key", false, link, sizeof(link));
+    wait_tailcat(host, "Could not write tailcat.key: File too large", false, link, sizeof(link));
     assert(setrlimit(RLIMIT_FSIZE, &old_limit) == 0);
 
     /* A missing file is created. Restarting and rotating keep it current. */
@@ -314,22 +355,31 @@ static void test_stable_link(tr_host_t *host, const char *dir, uint16_t main_por
     assert(setrlimit(RLIMIT_FSIZE, &old_limit) == 0);
     wait_tailcat(host, link, false, next, sizeof(next));
     assert(has_text(path, stored) && host->direct_auth_gen == gen);
-    char settings[512];
-    snprintf(settings, sizeof(settings), "%s", getenv("TAILREMOTE_SETTINGS_PATH"));
-    assert(setenv("TAILREMOTE_SETTINGS_PATH", config, 1) == 0);
+    snprintf(next, sizeof(next), "%s/folder", dir);
+    assert(mkdir(next, 0700) == 0 && setenv("TAILREMOTE_SETTINGS_PATH", next, 1) == 0);
     assert(rotate_link(host, main_port) == 500);
     assert(setenv("TAILREMOTE_SETTINGS_PATH", settings, 1) == 0);
     wait_tailcat(host, link, false, next, sizeof(next));
     assert(has_text(path, stored) && host->direct_auth_gen == gen);
 
+    /* If the old key cannot be stored again, its link works but the error stays until it can */
+    assert(tr_tailcat_rotate(host, old, next, sizeof(next)));
+    assert(setrlimit(RLIMIT_FSIZE, &no_files) == 0);
+    tr_tailcat_undo_rotate(host, old);
+    assert(host->tailcat_started);
+    usleep(300000);
+    wait_tailcat(host, "Could not write tailcat.key: File too large", false, next, sizeof(next));
+    assert(setrlimit(RLIMIT_FSIZE, &old_limit) == 0);
+    tr_tailcat_stop(host);
+    tr_tailcat_start(host);
+    wait_tailcat(host, link, false, next, sizeof(next));
+    assert(has_text(path, stored));
+
     tr_tailcat_stop(host);
     tailhttp_stop(host->tailcat_http);
     tailhttp_destroy(host->tailcat_http);
-    snprintf(next, sizeof(next), "/bin/rm -rf '%s'", config);
+    snprintf(next, sizeof(next), "cd '%s' && /bin/rm -rf folder folder.lock pid tailremote-tailcat tailcat.key", dir);
     (void)!system(next);
-    snprintf(next, sizeof(next), "/bin/rm -f '%s/pid' '%s/tailremote-tailcat' '%s.lock'", dir, dir, config);
-    (void)!system(next);
-    unsetenv("XDG_CONFIG_HOME");
 }
 
 int main(void) {
@@ -373,7 +423,7 @@ int main(void) {
     uint16_t main_port = tailhttp_port(host->http);
     assert(main_port > 0);
 
-    host->direct_http = tr_host_start_direct_listener(host, "0.0.0.0", 0);
+    host->direct_http = tr_host_start_direct_listener(host, 0);
     assert(host->direct_http != NULL);
     uint16_t direct_port = tailhttp_port(host->direct_http);
     assert(direct_port > 0);

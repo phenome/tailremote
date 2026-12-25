@@ -32,9 +32,9 @@ static bool verify_or_repair_parent_dir(const char *path, bool create_missing) {
     }
 
     struct stat st;
-    if (lstat(dir, &st) != 0 || !S_ISDIR(st.st_mode)) {
-        return false;
-    }
+    if (lstat(dir, &st) != 0) return false;
+    errno = S_ISDIR(st.st_mode) ? EACCES : ENOTDIR; /* the reason if a check below fails */
+    if (!S_ISDIR(st.st_mode)) return false;
     uid_t uid = geteuid();
     if (st.st_uid == uid) {
         if ((st.st_mode & 0777) != 0700) {
@@ -282,11 +282,12 @@ static void parse_direct_from_doc(const tr_jv_t *root, tr_direct_settings_t *out
 static const char *const k_share_tabs[] = { "tailscale", "direct", "tailcat" };
 
 static tr_share_tab_t parse_share_tab_from_doc(const tr_jv_t *root) {
-    const char *tab = tr_jv_str(tr_jv_get(root, "shareTab"), "");
-    for (int i = 0; i < 3; ++i) {
+    const char *tab = tr_jv_str(tr_jv_get(root, "shareTab"), NULL);
+    if (!tab) return TR_TAB_UNSET;
+    for (size_t i = 0; i < sizeof(k_share_tabs) / sizeof(k_share_tabs[0]); ++i) {
         if (strcmp(tab, k_share_tabs[i]) == 0) return (tr_share_tab_t)i;
     }
-    return TR_TAB_UNSET;
+    return TR_TAB_TAILSCALE;
 }
 
 static bool write_settings_state_locked(const char *path,
@@ -334,38 +335,44 @@ bool tr_settings_save_direct(const tr_direct_settings_t *cfg) {
     if (!tr_settings_path(path, sizeof(path))) return false;
     int lock_fd = tr_settings_lock_acquire(path);
     if (lock_fd < 0) return false;
-    tr_jv_t *root = read_settings_doc();
-    tr_share_tab_t share_tab = parse_share_tab_from_doc(root);
-    tr_json_free(root);
-    bool ok = write_settings_state_locked(path, cfg, true, share_tab);
+    bool ok = write_settings_state_locked(path, cfg, true, tr_settings_load_share_tab());
     tr_settings_lock_release(lock_fd);
     return ok;
 }
 
 tr_share_tab_t tr_settings_load_share_tab(void) {
+    char path[PATH_MAX];
     tr_jv_t *root = read_settings_doc();
     tr_share_tab_t tab = parse_share_tab_from_doc(root);
+    /* A file that cannot be read is not the same as none. */
+    if (!root && (!tr_settings_path(path, sizeof(path)) || access(path, F_OK) == 0 || errno != ENOENT)) {
+        tab = TR_TAB_TAILSCALE;
+    }
     tr_json_free(root);
     return tab;
 }
 
-bool tr_settings_local_key_path(char *out, size_t cap) {
+bool tr_settings_key_path(const char *name, char *out, size_t cap) {
     if (!out || cap == 0) return false;
     const char *override = getenv("TAILREMOTE_SETTINGS_PATH");
     if (override && override[0]) {
         const char *slash = strrchr(override, '/');
         if (slash && slash != override) {
             size_t dir_len = (size_t)(slash - override);
-            int n = snprintf(out, cap, "%.*s/local.key", (int)dir_len, override);
+            int n = snprintf(out, cap, "%.*s/%s", (int)dir_len, override, name);
             return n > 0 && (size_t)n < cap;
         }
-        int n = snprintf(out, cap, "local.key");
+        int n = snprintf(out, cap, "%s", name);
         return n > 0 && (size_t)n < cap;
     }
     char dir[PATH_MAX];
     if (!tr_settings_config_dir(dir, sizeof(dir))) return false;
-    int n = snprintf(out, cap, "%s/local.key", dir);
+    int n = snprintf(out, cap, "%s/%s", dir, name);
     return n > 0 && (size_t)n < cap;
+}
+
+bool tr_settings_local_key_path(char *out, size_t cap) {
+    return tr_settings_key_path("local.key", out, cap);
 }
 
 bool tr_settings_is_valid_local_key(const char *key) {
@@ -394,27 +401,25 @@ bool tr_settings_write_local_key(const char *key) {
     return ok;
 }
 
-bool tr_settings_read_local_key(char *out, size_t cap) {
-    if (!out || cap < TR_LOCAL_KEY_HEX_LEN + 1) return false;
-    out[0] = '\0';
-    char path[PATH_MAX];
-    if (!tr_settings_local_key_path(path, sizeof(path))) return false;
+bool tr_settings_read_key_file(const char *path, char *buf, size_t cap) {
     if (!verify_or_repair_parent_dir(path, false)) return false;
     int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) return false;
     struct stat st;
     if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != geteuid() ||
-        (st.st_mode & 0077) != 0 || st.st_size <= 0 || st.st_size > 256) {
+        (st.st_mode & 0077) != 0) {
         close(fd);
+        errno = EPERM;
         return false;
     }
-    char buf[257];
     size_t n = 0;
-    while (n < sizeof(buf) - 1) {
-        ssize_t r = read(fd, buf + n, sizeof(buf) - 1 - n);
+    while (n < cap - 1) {
+        ssize_t r = read(fd, buf + n, cap - 1 - n);
         if (r < 0) {
             if (errno == EINTR) continue;
+            int err = errno;
             close(fd);
+            errno = err;
             return false;
         }
         if (r == 0) break;
@@ -426,7 +431,17 @@ bool tr_settings_read_local_key(char *out, size_t cap) {
         --n;
     }
     buf[n] = '\0';
-    if (!tr_settings_is_valid_local_key(buf)) return false;
+    return true;
+}
+
+bool tr_settings_read_local_key(char *out, size_t cap) {
+    if (!out || cap < TR_LOCAL_KEY_HEX_LEN + 1) return false;
+    out[0] = '\0';
+    char path[PATH_MAX], buf[257];
+    if (!tr_settings_local_key_path(path, sizeof(path)) ||
+        !tr_settings_read_key_file(path, buf, sizeof(buf)) || !tr_settings_is_valid_local_key(buf)) {
+        return false;
+    }
     memcpy(out, buf, TR_LOCAL_KEY_HEX_LEN + 1);
     return true;
 }

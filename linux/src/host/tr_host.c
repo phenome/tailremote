@@ -597,7 +597,7 @@ int tr_host_start(tr_host_t *host) {
 
     if (!host->cfg.direct_mode && host->direct_want_enabled) {
         uint16_t dp = host->direct_port ? host->direct_port : TR_DIRECT_DEFAULT_PORT;
-        tailhttp_server_t *srv = tr_host_start_direct_listener(host, "0.0.0.0", dp);
+        tailhttp_server_t *srv = tr_host_start_direct_listener(host, dp);
         pthread_mutex_lock(&host->mu);
         if (srv) {
             host->direct_http = srv;
@@ -610,8 +610,10 @@ int tr_host_start(tr_host_t *host) {
         pthread_mutex_unlock(&host->mu);
     }
 
-    host->tailcat_http = tr_host_start_direct_listener(host, "127.0.0.1", 0);
+    pthread_mutex_lock(&host->direct_ctrl_mu); /* the Hub can already rotate */
+    host->tailcat_http = tr_host_start_tailcat_listener(host);
     tr_tailcat_start(host);
+    pthread_mutex_unlock(&host->direct_ctrl_mu);
 
     tr_host_sync_direct_mdns(host);
 

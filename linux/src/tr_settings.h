@@ -31,9 +31,12 @@ typedef struct {
 
 bool tr_settings_config_dir(char *out, size_t cap);
 bool tr_settings_path(char *out, size_t cap);
+bool tr_settings_key_path(const char *name, char *out, size_t cap);
 bool tr_settings_local_key_path(char *out, size_t cap);
 bool tr_settings_is_valid_local_key(const char *key);
 bool tr_settings_write_local_key(const char *key);
+/* Only a private file is read. On failure errno has the reason, EPERM for one that is not. */
+bool tr_settings_read_key_file(const char *path, char *buf, size_t cap);
 bool tr_settings_read_local_key(char *out, size_t cap);
 void tr_settings_remove_local_key(const char *expected_key);
 int tr_settings_lock_acquire(const char *path);

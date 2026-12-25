@@ -173,6 +173,7 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
 
     char owner[64];
     tr_host_get_caller_ip(host, req, is_direct_req, owner, sizeof(owner));
+    bool tailcat = tr_host_is_tailcat_request(host, req, NULL);
 
     /* Check capacity and reserve pending offer before reverse-control probe and display enumeration */
     tr_host_reap_stale_sessions(host);
@@ -184,7 +185,9 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     pthread_mutex_lock(&host->vdisp_mu);
     pthread_mutex_lock(&host->mu);
     is_stopping = host->stopping;
-    if (is_direct_req && host->direct_auth_gen != offer_direct_gen) {
+    if (is_direct_req &&
+        ((!host->cfg.direct_mode && !host->direct_http && !tailcat) ||
+         host->direct_auth_gen != offer_direct_gen)) {
         direct_revoked = true;
     }
     if (!is_stopping && !direct_revoked) {
@@ -420,7 +423,9 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     pthread_mutex_lock(&host->mu);
     stopping_now = host->stopping;
     release_pending_offer_locked(host, offer_id, &offer_invalidated, &offer_replaced);
-    if (is_direct_req && host->direct_auth_gen != offer_direct_gen) {
+    if (is_direct_req &&
+        ((!host->cfg.direct_mode && !host->direct_http && !tailcat) ||
+         host->direct_auth_gen != offer_direct_gen)) {
         direct_revoked = true;
     }
     if (!stopping_now && !direct_revoked && !offer_invalidated && !offer_replaced) {

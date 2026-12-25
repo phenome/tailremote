@@ -155,13 +155,15 @@ static bool host_is_streaming(const tailhttp_req_t *req, void *userdata) {
 }
 
 static void host_on_direct_request(tailhttp_conn_t *conn, const tailhttp_req_t *req, void *userdata);
+static void host_on_tailcat_request(tailhttp_conn_t *conn, const tailhttp_req_t *req, void *userdata);
 
-tailhttp_server_t *tr_host_start_direct_listener(tr_host_t *host, const char *bind_addr, uint16_t port) {
+static tailhttp_server_t *start_listener(tr_host_t *host, const char *bind_addr, uint16_t port,
+                                         tailhttp_handler_cb on_request) {
     tailhttp_config_t dcfg;
     memset(&dcfg, 0, sizeof(dcfg));
     dcfg.bind_addr = bind_addr;
     dcfg.port = port;
-    dcfg.on_request = host_on_direct_request;
+    dcfg.on_request = on_request;
     dcfg.is_streaming = host_is_streaming;
     dcfg.userdata = host;
     tailhttp_server_t *srv = tailhttp_create(&dcfg);
@@ -170,6 +172,23 @@ tailhttp_server_t *tr_host_start_direct_listener(tr_host_t *host, const char *bi
     }
     if (srv) tailhttp_destroy(srv);
     return NULL;
+}
+
+tailhttp_server_t *tr_host_start_direct_listener(tr_host_t *host, uint16_t port) {
+    return start_listener(host, "0.0.0.0", port, host_on_direct_request);
+}
+
+tailhttp_server_t *tr_host_start_tailcat_listener(tr_host_t *host) {
+    return start_listener(host, "127.0.0.1", 0, host_on_tailcat_request);
+}
+
+bool tr_host_is_tailcat_request(tr_host_t *host, const tailhttp_req_t *req, uint64_t *gen) {
+    const char *secret = tailhttp_header(req, "X-TailRemote-Tailcat");
+    pthread_mutex_lock(&host->mu);
+    bool ok = tailhttp_const_time_eq(secret, host->tailcat_secret);
+    if (gen) *gen = host->direct_auth_gen;
+    pthread_mutex_unlock(&host->mu);
+    return ok;
 }
 
 static void handle_direct_control(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req) {
@@ -218,7 +237,7 @@ static void handle_direct_control(tr_host_t *host, tailhttp_conn_t *conn, const 
 
     tailhttp_server_t *new_srv = NULL;
     if (need_start) {
-        new_srv = tr_host_start_direct_listener(host, "0.0.0.0", target_port);
+        new_srv = tr_host_start_direct_listener(host, target_port);
         if (!new_srv) {
             pthread_mutex_lock(&host->mu);
             snprintf(host->direct_error, sizeof(host->direct_error),
@@ -233,14 +252,14 @@ static void handle_direct_control(tr_host_t *host, tailhttp_conn_t *conn, const 
         target_port = tailhttp_port(new_srv);
     }
 
-    char old_key[TR_TAILCAT_KEY_CAP];
-    if (want_rotate && !tr_tailcat_rotate(host, old_key)) {
+    char old_key[TR_TAILCAT_KEY_CAP], tailcat_err[128];
+    if (want_rotate && !tr_tailcat_rotate(host, old_key, tailcat_err, sizeof(tailcat_err))) {
         if (new_srv) {
             tailhttp_stop(new_srv);
             tailhttp_destroy(new_srv);
         }
         pthread_mutex_unlock(&host->direct_ctrl_mu);
-        tailhttp_send_error(conn, 500, "Failed to store a new Tailcat link.", NULL, false);
+        tailhttp_send_error(conn, 500, tailcat_err, NULL, false);
         return;
     }
 
@@ -395,7 +414,9 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
     uint64_t direct_auth_gen = 0;
     bool direct_cookie_auth = false;
     bool clear_stale_cookie = false;
-    if (is_direct_req) {
+    if (is_direct_req && tr_host_is_tailcat_request(host, req, &direct_auth_gen)) {
+        direct_cookie_auth = true;
+    } else if (is_direct_req) {
         if (strcmp(req->method, "GET") == 0 &&
             (strncmp(req->path, "/T/", 3) == 0 || strncmp(req->path, "/t/", 3) == 0)) {
             const char *ptok = req->path + 3;
@@ -628,6 +649,15 @@ static void host_on_request(tailhttp_conn_t *conn, const tailhttp_req_t *req, vo
 static void host_on_direct_request(tailhttp_conn_t *conn, const tailhttp_req_t *req, void *userdata) {
     tr_host_t *host = (tr_host_t *)userdata;
     host_handle_request(host, conn, req, true);
+}
+
+/* The LAN token is too short for a port that is always open to other local users. */
+static void host_on_tailcat_request(tailhttp_conn_t *conn, const tailhttp_req_t *req, void *userdata) {
+    if (!tr_host_is_tailcat_request((tr_host_t *)userdata, req, NULL)) {
+        tailhttp_send_error(conn, 403, "Private connection required.", NULL, false);
+        return;
+    }
+    host_on_direct_request(conn, req, userdata);
 }
 
 int tr_host_start_http(tr_host_t *host) {

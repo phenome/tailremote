@@ -344,7 +344,7 @@ static int cmd_status(int argc, char **argv) {
             printf("Status:     Unresponsive (timed out querying 127.0.0.1:%u/api/status)\n", (unsigned)port);
         } else if (qerr == STATUS_Q_DIRECT_MODE) {
             printf("Status:     Running with --direct, which hides its details here\n");
-            printf("Tailcat:    See the output of 'tailremote up'\n");
+            printf("Tailcat:    Run 'tailremote up' in a terminal to see the link\n");
         } else {
             printf("Status:     Error (invalid response from 127.0.0.1:%u/api/status)\n", (unsigned)port);
         }
@@ -591,6 +591,11 @@ static int cmd_up(int argc, char **argv) {
     char tailcat[512], shown[512] = {0};
     while (!g_stop) {
         tr_host_tailcat_status(host, tailcat, sizeof(tailcat));
+        /* The link must not end up in the journal. */
+        if (strncmp(tailcat, "https://", 8) == 0 && !isatty(STDOUT_FILENO)) {
+            snprintf(tailcat, sizeof(tailcat), "Ready. Run 'tailremote %s to see the link",
+                     cfg.direct_mode ? "up' in a terminal" : "status'");
+        }
         if (strcmp(tailcat, shown) != 0) {
             printf("  Tailcat:    %s\n", tailcat);
             fflush(stdout);

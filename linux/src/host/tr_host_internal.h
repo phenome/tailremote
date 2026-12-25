@@ -112,6 +112,8 @@ struct tr_host {
     char tailcat_url[512];
     char tailcat_error[512];
     char tailcat_key[TR_TAILCAT_KEY_CAP];
+    char tailcat_secret[65]; /* proves that a request comes from the helper */
+    bool tailcat_unsaved;
     pthread_t tailcat_thread;
     bool tailcat_started;
     int tailcat_stop[2];
@@ -165,14 +167,16 @@ void tr_host_reap_stale_sessions(tr_host_t *host);
 void tr_host_get_caller_ip(const tr_host_t *host, const tailhttp_req_t *req, bool is_direct_req,
                            char *out, size_t cap);
 bool tr_host_is_local_request(const tr_host_t *host, const tailhttp_req_t *req, bool is_direct_req);
-tailhttp_server_t *tr_host_start_direct_listener(tr_host_t *host, const char *bind_addr, uint16_t port);
+bool tr_host_is_tailcat_request(tr_host_t *host, const tailhttp_req_t *req, uint64_t *gen);
+tailhttp_server_t *tr_host_start_direct_listener(tr_host_t *host, uint16_t port);
+tailhttp_server_t *tr_host_start_tailcat_listener(tr_host_t *host);
 void tr_host_sync_direct_mdns(tr_host_t *host);
 int tr_host_start_http(tr_host_t *host);
 
 /* tr_tailcat.c */
 void tr_tailcat_start(tr_host_t *host);
 void tr_tailcat_stop(tr_host_t *host);
-bool tr_tailcat_rotate(tr_host_t *host, char old_key[TR_TAILCAT_KEY_CAP]);
+bool tr_tailcat_rotate(tr_host_t *host, char old_key[TR_TAILCAT_KEY_CAP], char *err, size_t cap);
 void tr_tailcat_undo_rotate(tr_host_t *host, const char old_key[TR_TAILCAT_KEY_CAP]);
 
 /* tr_host_status.c */

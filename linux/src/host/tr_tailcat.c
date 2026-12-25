@@ -6,9 +6,9 @@
 #include <errno.h>
 #include <poll.h>
 #include <signal.h>
+#include <spawn.h>
 #include <stdio.h>
 #include <string.h>
-#include <sys/random.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -23,32 +23,40 @@ static void set_state(tr_host_t *host, const char *url, const char *error) {
     pthread_mutex_unlock(&host->mu);
 }
 
-static bool key_path(char *out, size_t cap) {
-    char dir[PATH_MAX];
-    if (!tr_settings_config_dir(dir, sizeof(dir))) return false;
-    int n = snprintf(out, cap, "%s/tailcat.key", dir);
-    return n > 0 && (size_t)n < cap;
+static void set_secret(tr_host_t *host, const char *secret) {
+    pthread_mutex_lock(&host->mu);
+    snprintf(host->tailcat_secret, sizeof(host->tailcat_secret), "%s", secret);
+    pthread_mutex_unlock(&host->mu);
+}
+
+static void set_failure(tr_host_t *host, const char *what, const char *reason) {
+    char err[256];
+    snprintf(err, sizeof(err), "%s: %s", what, reason);
+    set_state(host, "", err);
+}
+
+static bool key_path(tr_host_t *host, char *out, size_t cap) {
+    if (tr_settings_key_path("tailcat.key", out, cap)) return true;
+    set_state(host, "", "Could not find the folder for tailcat.key");
+    return false;
 }
 
 /* The key only touches the disk with --stable-link. */
 static bool save_key(tr_host_t *host, const char *key) {
     char path[PATH_MAX];
-    if (!host->cfg.stable_link ||
-        (key_path(path, sizeof(path)) && tr_settings_write_atomic_0600(path, key, strlen(key)))) {
-        return true;
-    }
-    set_state(host, "", "Could not write tailcat.key");
+    if (!host->cfg.stable_link) return true;
+    if (!key_path(host, path, sizeof(path))) return false;
+    if (tr_settings_write_atomic_0600(path, key, strlen(key))) return true;
+    set_failure(host, "Could not write tailcat.key", strerror(errno));
     return false;
 }
 
 static bool new_key(tr_host_t *host) {
-    uint8_t seed[32];
     char key[65];
-    if (getrandom(seed, sizeof(seed), 0) != (ssize_t)sizeof(seed)) {
-        set_state(host, "", "Could not start Tailcat");
+    if (!tr_host_generate_random_hex(key, 32)) {
+        set_failure(host, "Could not start Tailcat", "no random data");
         return false;
     }
-    for (size_t i = 0; i < sizeof(seed); ++i) snprintf(key + 2 * i, 3, "%02x", seed[i]);
     if (!save_key(host, key)) return false;
     memcpy(host->tailcat_key, key, sizeof(key));
     return true;
@@ -64,47 +72,53 @@ static bool key_valid(const char *key) {
 /* Only a missing file is created: a new key would silently change the link. */
 static bool load_key(tr_host_t *host) {
     if (!host->cfg.stable_link) return new_key(host);
-    char path[PATH_MAX], key[sizeof(host->tailcat_key)] = {0}, err[128];
-    FILE *f = key_path(path, sizeof(path)) ? fopen(path, "re") : NULL;
-    if (!f && errno == ENOENT) return new_key(host);
-    if (!f || (fread(key, 1, sizeof(key) - 1, f) == 0 && ferror(f))) {
-        snprintf(err, sizeof(err), "Could not read tailcat.key: %s", strerror(errno));
-    } else if (!key_valid(key)) {
-        snprintf(err, sizeof(err), "Could not read tailcat.key: it is damaged");
-    } else {
-        memcpy(host->tailcat_key, key, sizeof(key));
-        err[0] = '\0';
+    char path[PATH_MAX], key[sizeof(host->tailcat_key)];
+    if (!key_path(host, path, sizeof(path))) return false;
+    if (!tr_settings_read_key_file(path, key, sizeof(key))) {
+        if (errno == ENOENT) return new_key(host);
+        set_failure(host, "Could not read tailcat.key",
+                    errno == EPERM ? "it must be a file only you can read" : strerror(errno));
+        return false;
     }
-    if (f) fclose(f);
-    set_state(host, "", err);
-    return !err[0];
+    if (!key_valid(key)) {
+        set_failure(host, "Could not read tailcat.key", "it is damaged");
+        return false;
+    }
+    snprintf(host->tailcat_key, sizeof(host->tailcat_key), "%s", key);
+    return true;
 }
 
 /* Follow the helper until it exits (true) or tr_tailcat_stop is called (false). */
 static bool run_helper(tr_host_t *host) {
     int in[2], out[2];
-    if (tr_proc_open_cloexec_pipe(in) != 0) return true;
-    if (tr_proc_open_cloexec_pipe(out) != 0) {
-        close(in[0]);
-        close(in[1]);
+    bool have_in = tr_proc_open_cloexec_pipe(in) == 0;
+    if (!have_in || tr_proc_open_cloexec_pipe(out) != 0) {
+        set_failure(host, "Could not start Tailcat", strerror(errno));
+        if (have_in) {
+            close(in[0]);
+            close(in[1]);
+        }
         return true;
     }
-    pid_t pid = fork();
-    if (pid == 0) {
-        dup2(in[0], STDIN_FILENO);
-        dup2(out[1], STDOUT_FILENO);
-        tr_proc_close_fds_from(3);
-        execlp(TR_TAILCAT_HELPER, TR_TAILCAT_HELPER, (char *)NULL);
-        _exit(127);
-    }
+    pid_t pid = 0;
+    char *argv[] = { TR_TAILCAT_HELPER, NULL };
+    posix_spawn_file_actions_t files;
+    posix_spawn_file_actions_init(&files);
+    posix_spawn_file_actions_adddup2(&files, in[0], STDIN_FILENO);
+    posix_spawn_file_actions_adddup2(&files, out[1], STDOUT_FILENO);
+    posix_spawn_file_actions_addclosefrom_np(&files, 3);
+    int err = posix_spawnp(&pid, TR_TAILCAT_HELPER, &files, NULL, argv, environ);
+    posix_spawn_file_actions_destroy(&files);
     close(in[0]);
     close(out[1]);
 
     bool stopped = false;
-    if (pid > 0) {
+    if (err != 0) {
+        set_failure(host, "Could not start Tailcat", strerror(err));
+    } else {
         /* The helper exits when this pipe closes, even if the host is killed. */
         dprintf(in[1], "%u %s %s\n", (unsigned)tailhttp_port(host->tailcat_http),
-                host->direct_token, host->tailcat_key);
+                host->tailcat_secret, host->tailcat_key);
 
         char line[sizeof(host->tailcat_url) + sizeof(host->tailcat_key)];
         size_t len = 0;
@@ -133,7 +147,8 @@ static bool run_helper(tr_host_t *host) {
                     set_state(host, "", line + 1);
                 } else if (key) {
                     *key++ = '\0';
-                    if (strcmp(key, host->tailcat_key) == 0 || save_key(host, key)) {
+                    if ((strcmp(key, host->tailcat_key) == 0 && !host->tailcat_unsaved) || save_key(host, key)) {
+                        host->tailcat_unsaved = false;
                         snprintf(host->tailcat_key, sizeof(host->tailcat_key), "%s", key);
                         set_state(host, line, "");
                     }
@@ -144,6 +159,7 @@ static bool run_helper(tr_host_t *host) {
         }
         (void)kill(pid, SIGKILL);
         while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
+        if (!stopped) set_state(host, "", "Tailcat stopped unexpectedly, retrying");
     }
     close(in[1]);
     close(out[0]);
@@ -154,27 +170,31 @@ static void *tailcat_thread_main(void *arg) {
     tr_host_t *host = (tr_host_t *)arg;
     struct pollfd stop = { .fd = host->tailcat_stop[0], .events = POLLIN };
     while (run_helper(host)) {
-        set_state(host, "", "Tailcat stopped unexpectedly, retrying");
         if (poll(&stop, 1, TR_TAILCAT_RESTART_MS) > 0) break;
     }
     return NULL;
 }
 
 void tr_tailcat_start(tr_host_t *host) {
+    char secret[65];
     if (!host->tailcat_http) {
         set_state(host, "", "Could not open a local port for Tailcat");
     } else if (!tr_proc_find_in_path(TR_TAILCAT_HELPER)) {
         set_state(host, "", "Tailcat is not installed");
     } else if (!host->tailcat_key[0] && !load_key(host)) {
         return;
+    } else if (!tr_host_generate_random_hex(secret, 32)) {
+        set_failure(host, "Could not start Tailcat", "no random data");
     } else if (tr_proc_open_cloexec_pipe(host->tailcat_stop) != 0) {
-        set_state(host, "", "Could not start Tailcat");
-    } else if (pthread_create(&host->tailcat_thread, NULL, tailcat_thread_main, host) != 0) {
+        set_failure(host, "Could not start Tailcat", strerror(errno));
+    } else {
+        set_secret(host, secret);
+        int err = pthread_create(&host->tailcat_thread, NULL, tailcat_thread_main, host);
+        host->tailcat_started = err == 0;
+        if (err == 0) return;
         close(host->tailcat_stop[0]);
         close(host->tailcat_stop[1]);
-        set_state(host, "", "Could not start Tailcat");
-    } else {
-        host->tailcat_started = true;
+        set_failure(host, "Could not start Tailcat", strerror(err));
     }
 }
 
@@ -186,21 +206,25 @@ void tr_tailcat_stop(tr_host_t *host) {
         close(host->tailcat_stop[0]);
         host->tailcat_started = false;
     }
+    set_secret(host, "");
     set_state(host, "", "");
 }
 
 /* Until tr_tailcat_start, the link can still be put back. */
-bool tr_tailcat_rotate(tr_host_t *host, char old_key[TR_TAILCAT_KEY_CAP]) {
+bool tr_tailcat_rotate(tr_host_t *host, char old_key[TR_TAILCAT_KEY_CAP], char *err, size_t cap) {
     tr_tailcat_stop(host);
     memcpy(old_key, host->tailcat_key, TR_TAILCAT_KEY_CAP);
     if (new_key(host)) return true;
+    snprintf(err, cap, "%s", host->tailcat_error);
     tr_tailcat_start(host);
     return false;
 }
 
 void tr_tailcat_undo_rotate(tr_host_t *host, const char old_key[TR_TAILCAT_KEY_CAP]) {
     memcpy(host->tailcat_key, old_key, TR_TAILCAT_KEY_CAP);
-    if (!old_key[0] || save_key(host, old_key)) tr_tailcat_start(host);
+    /* If this fails too, the link works but the error is shown until it is stored. */
+    host->tailcat_unsaved = old_key[0] && !save_key(host, old_key);
+    tr_tailcat_start(host);
 }
 
 void tr_host_tailcat_status(tr_host_t *host, char *out, size_t cap) {

@@ -1,6 +1,7 @@
 // tailremote-tailcat makes the TailRemote host reachable over Tailcat.
-// The host starts it, writes "PORT TOKEN KEY\n" to stdin and keeps stdin open.
-// PORT is a loopback listener with the rights of a LAN link viewer.
+// The host starts it, writes "PORT SECRET KEY\n" to stdin and keeps stdin open.
+// PORT is a loopback listener with the rights of a LAN link viewer. It only
+// accepts requests with SECRET, so other local users cannot use it.
 // KEY is a random 256-bit seed in hex, then ":" and the relay region once known.
 // Every line on stdout is the current link and its KEY, or "!" and an error.
 package main
@@ -11,6 +12,7 @@ import (
 	"crypto/hkdf"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -26,26 +28,28 @@ import (
 )
 
 // page is where the static viewer is published.
-var page = "https://phenome.github.io/tailremote/"
+const page = "https://phenome.github.io/tailremote/"
 
 func main() {
 	in := bufio.NewReader(os.Stdin)
 	line, _ := in.ReadString('\n')
-	port, token, seed, k, err := parse(line)
+	port, secret, seed, k, err := parse(line)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "tailremote-tailcat is started by tailremote")
-		os.Exit(2)
+		fmt.Printf("!Tailcat got invalid input from tailremote: %v\n", err)
+		io.Copy(io.Discard, in)
+		return
 	}
 	go func() { io.Copy(io.Discard, in); os.Exit(0) }()
 	for {
-		fmt.Printf("!%v\n", serve(k, seed, port, token))
+		err := serve(k, seed, newProxy(port, secret))
+		fmt.Printf("!%.400s\n", strings.ReplaceAll(err.Error(), "\n", " "))
 		time.Sleep(5 * time.Second)
 	}
 }
 
-func parse(line string) (port uint16, token, seed string, k *tailcat.PrivateKey, err error) {
+func parse(line string) (port uint16, secret, seed string, k *tailcat.PrivateKey, err error) {
 	var saved string
-	if _, err = fmt.Sscan(line, &port, &token, &saved); err != nil {
+	if _, err = fmt.Sscan(line, &port, &secret, &saved); err != nil {
 		return
 	}
 	seed, region, known := strings.Cut(saved, ":")
@@ -80,51 +84,57 @@ func parse(line string) (port uint16, token, seed string, k *tailcat.PrivateKey,
 	return
 }
 
-func serve(k *tailcat.PrivateKey, seed string, port uint16, token string) error {
-	info, unreachable := k.Public, errors.New("Tailcat relay unreachable")
-	if err := info.Expand(context.Background(), tailcat.ExpandForServer); err != nil || len(info.Region) == 0 {
-		return unreachable
+func serve(k *tailcat.PrivateKey, seed string, host http.Handler) error {
+	info := k.Public
+	if err := info.Expand(context.Background(), tailcat.ExpandForServer); err != nil {
+		if strings.Contains(err.Error(), "no such region exists") {
+			return errors.New("The relay of this link no longer exists. Replace the link.")
+		}
+		return fmt.Errorf("No Tailcat relay found: %w", err)
 	}
 	region := info.Region[0]
 	res, err := (&http.Client{Timeout: 10 * time.Second}).Get("https://" + region.Nodes[0].HostName + "/derp/probe")
 	if err != nil {
-		return unreachable
+		return fmt.Errorf("Tailcat relay unreachable: %w", errors.Unwrap(err))
 	}
 	res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return unreachable
+		return fmt.Errorf("Tailcat relay unreachable: it answered %s", res.Status)
 	}
 	k.Public.RegionID = region.RegionID
 	s := &tailcat.Server{Key: k.Private, PresharedKey: k.Public.PresharedKey, Region: region, Logf: logger.Discard}
 	defer s.Close()
 	ln, err := s.Listen(context.Background(), "tcp", ":80")
 	if err != nil {
-		return unreachable
+		return fmt.Errorf("Tailcat could not listen: %w", err)
 	}
 	fmt.Printf("%s#%s %s:%d\n", page, k.Public.Addr(), seed, region.RegionID)
-	return (&http.Server{Handler: newProxy(port, token), ReadHeaderTimeout: 20 * time.Second}).Serve(ln)
+	return (&http.Server{Handler: host, ReadHeaderTimeout: 20 * time.Second}).Serve(ln)
 }
 
 // newProxy forwards to one fixed loopback listener. The tunnel's key is the
-// credential, so the host token stays on this machine.
-func newProxy(port uint16, token string) http.Handler {
+// viewer's credential.
+func newProxy(port uint16, secret string) http.Handler {
 	target := &url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", port)}
 	p := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(target)
 			r.Out.Host = target.Host
 			r.Out.Header.Set("Origin", target.String())
-			r.Out.Header.Set("Cookie", "tr_auth="+token)
+			r.Out.Header.Set("X-TailRemote-Tailcat", secret)
 		},
-		ModifyResponse: func(r *http.Response) error { r.Header.Del("Set-Cookie"); return nil },
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusBadGateway)
-			io.WriteString(w, `{"error":"TailRemote is not responding on this computer."}`)
+			sendError(w, http.StatusBadGateway, "TailRemote is not responding on this computer.")
 		},
 	}
 	m := http.NewServeMux()
 	m.Handle("/", p)
-	m.HandleFunc("POST /api/offer", func(w http.ResponseWriter, r *http.Request) { offer(w, r, p) })
+	m.HandleFunc("POST /api/offer", func(w http.ResponseWriter, r *http.Request) { offer(w, r, *p) })
 	return m
+}
+
+func sendError(w http.ResponseWriter, code int, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(map[string]string{"error": message})
 }

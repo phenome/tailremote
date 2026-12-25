@@ -56,6 +56,7 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     if (disp_count < 0) disp_count = 0;
 
     bool local = tr_host_is_local_request(host, req, is_direct_req);
+    bool tailcat = tr_host_is_tailcat_request(host, req, NULL);
     bool hevc = tr_encoder_supports_hevc();
     bool cap_vdisp = tr_capture_supports_virtual_display();
     bool cap_modes = cap_vdisp;
@@ -74,7 +75,7 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     tr_jb_kv_str(&jb, "platform", "linux");
     tr_jb_kv_str(&jb, "deviceType", host->device_type ? host->device_type : "desktop");
     tr_jb_kv_str(&jb, "language", "en");
-    tr_jb_kv_str(&jb, "url", host->url);
+    tr_jb_kv_str(&jb, "url", tailcat ? "" : host->url); /* has the LAN token with --direct */
     tr_jb_kv_bool(&jb, "screenRecording", disp_count > 0);
     tr_jb_kv_bool(&jb, "accessibility", true);
 

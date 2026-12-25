@@ -5,6 +5,7 @@ cd "$(dirname "$0")"
 mkdir -p "$1/viewer"
 go mod download github.com/tailscale/tailcat
 tags=$(cat "$(go list -m -f '{{.Dir}}' github.com/tailscale/tailcat)/build-tags.txt"),ts_omit_ssh
+go test -tags "$tags" .
 go build -trimpath -tags "$tags" -ldflags="-s -w" -o "$1/tailremote-tailcat" .
 GOOS=js GOARCH=wasm go build -trimpath -tags "$tags" -ldflags="-s -w" -o "$1/viewer/tailcat.wasm" ./wasm
 cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" page/* ../web/icon.svg ../web/icon-180.png ../LICENSE "$1/viewer/"

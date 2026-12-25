@@ -6,7 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
+	"net/http/httputil"
 	"net/netip"
 	"regexp"
 	"strconv"
@@ -18,17 +18,18 @@ import (
 )
 
 // TailRTC only advertises its LAN addresses. Give each session a public UDP
-// address and pass its datagrams through unchanged. TailRTC sees one loopback
-// address per remote address, so its ICE, DTLS and pacing work as usual.
+// address and pass its datagrams through unchanged. TailRTC sees one local
+// socket per remote address, so its ICE, DTLS and pacing work as usual.
 type forwarder struct {
 	pub    []*net.UDPConn
+	local  netip.Addr // of this computer, not loopback: Firefox ignores checks seen from there
 	tx     stun.TxID
 	mapped chan netip.AddrPort
 
 	mu    sync.Mutex
 	host  netip.AddrPort // TailRTC, once it has answered
 	flows map[netip.AddrPort]*net.UDPConn
-	seen  time.Time
+	idle  *time.Timer
 }
 
 // The relays' own STUN servers only answer Tailscale, not browsers.
@@ -38,10 +39,18 @@ const maxFlows = 32 // twice TailRTC's candidate limit
 const idle = 40 * time.Second
 
 func newForwarder() (*forwarder, error) {
-	f := &forwarder{tx: stun.NewTxID(), mapped: make(chan netip.AddrPort, 16), flows: map[netip.AddrPort]*net.UDPConn{}, seen: time.Now()}
+	f := &forwarder{tx: stun.NewTxID(), mapped: make(chan netip.AddrPort, 16), flows: map[netip.AddrPort]*net.UDPConn{}}
+	f.idle = time.AfterFunc(idle, f.close)
+	f.local = netip.AddrFrom4([4]byte{127, 0, 0, 1})
+	if c, err := net.Dial("udp4", "192.0.2.1:9"); err == nil { // sends nothing
+		f.local = c.LocalAddr().(*net.UDPAddr).AddrPort().Addr()
+		c.Close()
+	}
+	var failure error
 	for _, network := range []string{"udp4", "udp6"} {
 		c, err := net.ListenUDP(network, nil)
 		if err != nil {
+			failure = err
 			continue // no IPv6 on this computer
 		}
 		c.SetReadBuffer(4 << 20)
@@ -58,19 +67,8 @@ func newForwarder() (*forwarder, error) {
 		}()
 	}
 	if len(f.pub) == 0 {
-		return nil, net.ErrClosed
+		return nil, failure
 	}
-	go func() {
-		for range time.Tick(5 * time.Second) {
-			f.mu.Lock()
-			stale := time.Since(f.seen) > idle
-			f.mu.Unlock()
-			if stale {
-				f.close()
-				return
-			}
-		}
-	}()
 	return f, nil
 }
 
@@ -83,6 +81,7 @@ func (f *forwarder) close() {
 	for _, c := range f.flows {
 		c.Close()
 	}
+	f.pub = nil // no new flows
 }
 
 // receive handles datagrams from the Internet.
@@ -117,7 +116,7 @@ func (f *forwarder) receive(c *net.UDPConn) {
 	}
 }
 
-// flow returns the loopback socket which stands for remote.
+// flow returns the local socket which stands for remote.
 func (f *forwarder) flow(remote netip.AddrPort) *net.UDPConn {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -133,7 +132,7 @@ func (f *forwarder) flow(remote netip.AddrPort) *net.UDPConn {
 	if out == nil || len(f.flows) == maxFlows {
 		return nil
 	}
-	c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	c, err := net.ListenUDP("udp4", net.UDPAddrFromAddrPort(netip.AddrPortFrom(f.local, 0)))
 	if err != nil {
 		return nil
 	}
@@ -149,7 +148,7 @@ func (f *forwarder) flow(remote netip.AddrPort) *net.UDPConn {
 			f.mu.Lock()
 			ok := from == f.host
 			if ok {
-				f.seen = time.Now()
+				f.idle.Reset(idle)
 			}
 			f.mu.Unlock()
 			if ok {
@@ -160,7 +159,7 @@ func (f *forwarder) flow(remote netip.AddrPort) *net.UDPConn {
 	return c
 }
 
-var candidate = regexp.MustCompile(`(?m)^(a=candidate:\S+ 1 udp \d+ )(\S+) (\d+)( typ (?:host|srflx).*)$`)
+var candidate = regexp.MustCompile(`(?mi)^(a=candidate:\S+ 1 udp \d+ )(\S+) (\d+)( typ (?:host|srflx).*)$`)
 
 // rewriteOffer points TailRTC's checks for the browser's public addresses at
 // the forwarder, which opens this side's NAT towards them. Private addresses
@@ -177,7 +176,7 @@ func (f *forwarder) rewriteOffer(sdp string) string {
 		if flow == nil {
 			return line
 		}
-		return m[1] + "127.0.0.1 " + strconv.Itoa(flow.LocalAddr().(*net.UDPAddr).Port) + m[4]
+		return m[1] + f.local.String() + " " + strconv.Itoa(flow.LocalAddr().(*net.UDPAddr).Port) + m[4]
 	})
 }
 
@@ -189,12 +188,13 @@ func (f *forwarder) rewriteAnswer(sdp string) string {
 	}
 	port, _ := strconv.ParseUint(m[3], 10, 16)
 	f.mu.Lock()
-	f.host = netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}), uint16(port))
+	f.host = netip.AddrPortFrom(f.local, uint16(port))
+	want := len(f.pub)
 	f.mu.Unlock()
 	var lines strings.Builder
 	have := map[netip.AddrPort]bool{}
 	wait := time.After(1500 * time.Millisecond)
-	for len(have) < len(f.pub) {
+	for len(have) < want {
 		select {
 		case a := <-f.mapped:
 			if !have[a] {
@@ -213,34 +213,30 @@ func (f *forwarder) rewriteAnswer(sdp string) string {
 	return sdp[:i] + lines.String() + sdp[i:]
 }
 
-func offer(w http.ResponseWriter, r *http.Request, host http.Handler) {
+func offer(w http.ResponseWriter, r *http.Request, host httputil.ReverseProxy) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 	if err != nil {
-		http.Error(w, "", http.StatusBadRequest)
+		sendError(w, http.StatusBadRequest, "The request did not arrive completely.")
 		return
 	}
 	f, err := newForwarder()
-	if err == nil {
-		body = editSDP(body, f.rewriteOffer)
+	if err != nil {
+		sendError(w, http.StatusInternalServerError, "This computer could not open a UDP port for video: "+err.Error())
+		return
 	}
+	body = editSDP(body, f.rewriteOffer)
 	r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
-	rec := httptest.NewRecorder()
-	host.ServeHTTP(rec, r)
-	body = rec.Body.Bytes()
-	if f != nil {
-		if rec.Code == http.StatusOK {
-			body = editSDP(body, f.rewriteAnswer)
-		} else {
+	host.ModifyResponse = func(res *http.Response) error {
+		if res.StatusCode != http.StatusOK {
 			f.close()
+			return nil
 		}
+		body, err := io.ReadAll(res.Body)
+		res.Header.Del("Content-Length")
+		res.Body = io.NopCloser(bytes.NewReader(editSDP(body, f.rewriteAnswer)))
+		return err
 	}
-	for k, v := range rec.Header() {
-		if k != "Content-Length" {
-			w.Header()[k] = v
-		}
-	}
-	w.WriteHeader(rec.Code)
-	w.Write(body)
+	host.ServeHTTP(w, r)
 }
 
 func editSDP(body []byte, edit func(string) string) []byte {

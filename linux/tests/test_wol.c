@@ -489,7 +489,14 @@ static void test_settings_persistence(void) {
     tr_settings_load_direct(&loaded);
     CHECK(loaded.enabled == true && loaded.port == 7444);
 
+    /* Settings that cannot be read are not the same as none */
+    CHECK(tr_settings_write_atomic_0600(settings_tmp, "junk", 4));
+    CHECK(tr_settings_load_share_tab() == TR_TAB_TAILSCALE);
+    CHECK(tr_settings_save_direct(&loaded));
+    CHECK(tr_settings_load_share_tab() == TR_TAB_TAILSCALE);
+
     unlink(settings_tmp);
+    CHECK(tr_settings_load_share_tab() == TR_TAB_UNSET);
     unlink(settings_lock);
     rmdir(settings_dir);
     unsetenv("TAILREMOTE_SETTINGS_PATH");
