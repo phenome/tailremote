@@ -144,10 +144,9 @@ static void begin(struct request *r, bool put) {
         tx.bytes.size = size;
         tx.html = html;
     } else if (json_object_size(r->body)) { finish(CLIP_INVALID); return; }
-    if (!desktop) desktop = selection_open(live);
+    enum clip_result status = desktop ? selection_watch(desktop, live) : selection_open(&desktop, live);
     if (!live()) { finish(CLIP_CANCELED); return; }
-    if (!desktop) { finish(CLIP_UNAVAILABLE); return; }
-    if (selection_watch(desktop, live) != CLIP_OK) { finish(put ? CLIP_WRITE : CLIP_READ); return; }
+    if (status != CLIP_OK) { finish(put && status == CLIP_READ ? CLIP_WRITE : status); return; }
     if (put) {
         tx.data = malloc(tx.bytes.size);
         if (!tx.data) { finish(CLIP_WRITE); return; }

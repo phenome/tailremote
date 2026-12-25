@@ -1,5 +1,7 @@
 #include "private_aux.h"
 #include <assert.h>
+#include <dlfcn.h>
+#include <wayland-client.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <string.h>
@@ -10,6 +12,25 @@ struct private_aux { atomic_uint epoch; atomic_bool granted; } host = {1, true};
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static json_t *reply;
 static atomic_bool blocked;
+
+// Faults at the Wayland boundary, on the fixture's private display only.
+// Count sync requests from the point where the test arms the fault.
+static atomic_int syncs;
+static atomic_bool no_globals, fail_dispatch;
+
+int wl_proxy_add_listener(struct wl_proxy *proxy, void (**listener)(void), void *data) {
+    const char *type = wl_proxy_get_class(proxy);
+    if (no_globals && !strcmp(type, "wl_registry")) return 0;
+    if (syncs > 0 && !strcmp(type, "wl_callback")) syncs--;
+    typeof(&wl_proxy_add_listener) next = dlsym(RTLD_NEXT, "wl_proxy_add_listener");
+    return next(proxy, listener, data);
+}
+
+int wl_display_dispatch(struct wl_display *display) {
+    if (!syncs && fail_dispatch) return -1;
+    typeof(&wl_display_dispatch) next = dlsym(RTLD_NEXT, "wl_display_dispatch");
+    return next(display);
+}
 
 bool private_live(struct private_aux *a, uint32_t epoch) { return epoch == a->epoch; }
 bool private_clipboard(struct private_aux *a) { return a->granted; }
@@ -42,6 +63,7 @@ static void expect(unsigned id, const char *op, const char *json) {
         if (got) {
             assert(json_integer_value(json_object_get(got,"id")) == id);
             assert(!strcmp(json_string_value(json_object_get(got,"op")), op));
+            if (!json_equal(json_object_get(got,"body"), want)) json_dumpf(got, stderr, 0);
             assert(json_equal(json_object_get(got,"body"), want));
             json_decref(got);
             json_decref(want);
@@ -62,81 +84,96 @@ int main(void) {
     // This fixture replaces the selection. Only run on a disposable compositor.
     if (!getenv("TR_DISPOSABLE_CLIPBOARD") || strcmp(getenv("TR_DISPOSABLE_CLIPBOARD"), "1")) return 77;
     private_clip.reset(false);
+    no_globals = true;
+    request(1, "get", "{}");
+    expect(1, "done", "{\"ok\":false,\"code\":\"unavailable\",\"error\":\"Clipboard unavailable\"}");
+    no_globals = false;
+    fail_dispatch = true;
+    syncs = 2;
+    request(2, "get", "{}");
+    expect(2, "done", "{\"ok\":false,\"code\":\"read_failed\",\"error\":\"Could not read clipboard\"}");
+    syncs = 2;
+    request(3, "put", PUT);
+    expect(3, "done", "{\"ok\":false,\"code\":\"write_failed\",\"error\":\"Could not write clipboard\"}");
+    fail_dispatch = false;
+    assert(!system("wl-copy --clear"));
+    request(4, "get", "{}");
+    expect(4, "done", "{\"ok\":false,\"code\":\"empty\",\"error\":\"Clipboard empty\"}");
     blocked = true;
-    request(1, "put", PUT);
+    request(5, "put", PUT);
     usleep(30000);
     blocked = false;
-    expect(1, "ready", READY);
-    request(1, "chunk", CHUNK);
-    expect(1, "ack", ACK);
-    request(1, "end", "{}");
-    expect(1, "done", SUCCESS);
-    assert(!system("test \"$(wl-paste -n)\" = abc"));
-    request(2, "get", "{}");
-    expect(2, "ready", READY);
-    expect(2, "chunk", CHUNK);
-    request(2, "ack", ACK);
-    expect(2, "end", "{}");
-    request(2, "finish", "{}");
-    expect(2, "done", SUCCESS);
-    host.epoch++;
-    private_clip.reset(false);
-    request(1, "check", "{}");
-    expect(1, "done", SUCCESS);
-    host.granted = false;
-    request(3, "get", "{}");
-    expect(3, "done", "{\"ok\":false,\"code\":\"denied\",\"error\":\"Clipboard not permitted\"}");
-    host.granted = true;
-    request(4, "put", "{\"size\":16777217,\"htmlBytes\":0}");
-    expect(4, "done", "{\"ok\":false,\"code\":\"too_large\",\"error\":\"Clipboard too large\"}");
-    request(5, "put", PUT);
     expect(5, "ready", READY);
-    request(5, "cancel", "{}");
-    expect(5, "done", "{\"ok\":false,\"code\":\"canceled\",\"error\":\"Canceled\"}");
-    request(6, "put", PUT);
+    request(5, "chunk", CHUNK);
+    expect(5, "ack", ACK);
+    request(5, "end", "{}");
+    expect(5, "done", SUCCESS);
+    assert(!system("test \"$(wl-paste -n)\" = abc"));
+    request(6, "get", "{}");
     expect(6, "ready", READY);
-    request(6, "chunk", CHUNK);
-    expect(6, "ack", ACK);
-    assert(!system("printf newer | wl-copy"));
-    request(6, "end", "{}");
-    expect(6, "done", "{\"ok\":false,\"code\":\"changed\",\"error\":\"Clipboard changed\"}");
-    request(7, "put", "{\"size\":3,\"htmlBytes\":1}");
-    expect(7, "ready", READY);
-    request(7, "chunk", "{\"offset\":0,\"data\":\"4piA\"}");
-    expect(7, "ack", ACK);
-    request(7, "end", "{}");
-    expect(7, "done", "{\"ok\":false,\"code\":\"invalid\",\"error\":\"Invalid clipboard request\"}");
-    request(8, "put", PUT);
-    expect(8, "ready", READY);
-    request(8, "chunk", CHUNK);
-    expect(8, "ack", ACK);
+    expect(6, "chunk", CHUNK);
+    request(6, "ack", ACK);
+    expect(6, "end", "{}");
+    request(6, "finish", "{}");
+    expect(6, "done", SUCCESS);
     host.epoch++;
     private_clip.reset(false);
-    request(8, "end", "{}");
-    expect(8, "done", "{\"ok\":false,\"code\":\"expired\",\"error\":\"Clipboard request expired\"}");
-    assert(!system("test \"$(wl-paste -n)\" = newer"));
-    request(9, "put", "{\"size\":10,\"htmlBytes\":8}");
-    expect(9, "ready", "{\"size\":10}");
-    request(9, "chunk", "{\"offset\":0,\"data\":\"PGI+eDwvYj5vaw==\"}");
-    expect(9, "ack", "{\"next\":10}");
-    request(9, "end", "{}");
-    expect(9, "done", SUCCESS);
-    assert(!system("test \"$(wl-paste -nt text/html)\" = '<b>x</b>' && test \"$(wl-paste -nt text/plain)\" = ok"));
+    request(5, "check", "{}");
+    expect(5, "done", SUCCESS);
+    host.granted = false;
+    request(7, "get", "{}");
+    expect(7, "done", "{\"ok\":false,\"code\":\"denied\",\"error\":\"Clipboard not permitted\"}");
+    host.granted = true;
+    request(8, "put", "{\"size\":16777217,\"htmlBytes\":0}");
+    expect(8, "done", "{\"ok\":false,\"code\":\"too_large\",\"error\":\"Clipboard too large\"}");
+    request(9, "put", PUT);
+    expect(9, "ready", READY);
+    request(9, "cancel", "{}");
+    expect(9, "done", "{\"ok\":false,\"code\":\"canceled\",\"error\":\"Canceled\"}");
     request(10, "put", PUT);
     expect(10, "ready", READY);
     request(10, "chunk", CHUNK);
     expect(10, "ack", ACK);
+    assert(!system("printf newer | wl-copy"));
+    request(10, "end", "{}");
+    expect(10, "done", "{\"ok\":false,\"code\":\"changed\",\"error\":\"Clipboard changed\"}");
+    request(11, "put", "{\"size\":3,\"htmlBytes\":1}");
+    expect(11, "ready", READY);
+    request(11, "chunk", "{\"offset\":0,\"data\":\"4piA\"}");
+    expect(11, "ack", ACK);
+    request(11, "end", "{}");
+    expect(11, "done", "{\"ok\":false,\"code\":\"invalid\",\"error\":\"Invalid clipboard request\"}");
+    request(12, "put", PUT);
+    expect(12, "ready", READY);
+    request(12, "chunk", CHUNK);
+    expect(12, "ack", ACK);
+    host.epoch++;
+    private_clip.reset(false);
+    request(12, "end", "{}");
+    expect(12, "done", "{\"ok\":false,\"code\":\"expired\",\"error\":\"Clipboard request expired\"}");
+    assert(!system("test \"$(wl-paste -n)\" = newer"));
+    request(13, "put", "{\"size\":10,\"htmlBytes\":8}");
+    expect(13, "ready", "{\"size\":10}");
+    request(13, "chunk", "{\"offset\":0,\"data\":\"PGI+eDwvYj5vaw==\"}");
+    expect(13, "ack", "{\"next\":10}");
+    request(13, "end", "{}");
+    expect(13, "done", SUCCESS);
+    assert(!system("test \"$(wl-paste -nt text/html)\" = '<b>x</b>' && test \"$(wl-paste -nt text/plain)\" = ok"));
+    request(14, "put", PUT);
+    expect(14, "ready", READY);
+    request(14, "chunk", CHUNK);
+    expect(14, "ack", ACK);
     blocked = true;
-    request(10, "check", "{}");
-    request(11, "put", PUT);
+    request(14, "check", "{}");
+    request(15, "put", PUT);
     host.epoch++;
     private_clip.reset(false);
     blocked = false;
-    request(11, "put", PUT);
-    expect(11, "done", "{\"ok\":false,\"code\":\"expired\",\"error\":\"Clipboard request expired\"}");
+    request(15, "put", PUT);
+    expect(15, "done", "{\"ok\":false,\"code\":\"expired\",\"error\":\"Clipboard request expired\"}");
     host.epoch = 0;
     json_t *end = json_object();
-    private_clip.receive(&host, "clip", 2, 10, "end", end);
+    private_clip.receive(&host, "clip", 2, 14, "end", end);
     json_decref(end);
     assert(!system("test \"$(wl-paste -nt text/plain)\" = ok"));
     private_clip.reset(true);

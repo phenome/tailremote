@@ -10,8 +10,8 @@ static bool live(void) { return true; }
 int main(void) {
     // This fixture replaces the selection. Only run on a disposable compositor.
     if (!getenv("TR_DISPOSABLE_CLIPBOARD") || strcmp(getenv("TR_DISPOSABLE_CLIPBOARD"), "1")) return 77;
-    struct selection *s = selection_open(live);
-    assert(s);
+    struct selection *s = NULL;
+    assert(selection_open(&s, live) == CLIP_OK);
     uint8_t *bytes = NULL;
     size_t len = 0;
     assert(selection_read(s, &bytes, &len, live) == CLIP_EMPTY);

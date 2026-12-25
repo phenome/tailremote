@@ -12,7 +12,7 @@ enum clip_result {
 
 struct selection;
 typedef bool (*clip_live_fn)(void);
-struct selection *selection_open(clip_live_fn);
+enum clip_result selection_open(struct selection **, clip_live_fn);
 void selection_close(struct selection *);
 bool selection_poll(struct selection *, int timeout);
 enum clip_result selection_watch(struct selection *, clip_live_fn);

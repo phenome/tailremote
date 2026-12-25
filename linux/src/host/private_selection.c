@@ -208,22 +208,27 @@ void selection_close(struct selection *s) {
     free(s);
 }
 
-struct selection *selection_open(clip_live_fn live) {
+enum clip_result selection_open(struct selection **out, clip_live_fn live) {
     struct selection *s = calloc(1, sizeof(*s));
-    if (!s) return NULL;
+    if (!s) return CLIP_READ;
+    enum clip_result result = CLIP_READ;
     s->display = wl_display_connect(NULL);
-    if (s->display) s->registry = wl_display_get_registry(s->display);
-    if (s->registry) {
-        wl_registry_add_listener(s->registry, &registry_events, s);
-        if (sync_display(s, live) && s->manager && s->seat)
-            s->device = zwlr_data_control_manager_v1_get_data_device(s->manager, s->seat);
+    if (!s->display) goto fail;
+    s->registry = wl_display_get_registry(s->display);
+    if (!s->registry || wl_registry_add_listener(s->registry, &registry_events, s) ||
+        !sync_display(s, live)) goto fail;
+    if (!s->manager || !s->seat) {
+        result = CLIP_UNAVAILABLE;
+        goto fail;
     }
-    if (s->device) {
-        zwlr_data_control_device_v1_add_listener(s->device, &device_events, s);
-        if (selection_watch(s, live) == CLIP_OK) return s;
-    }
+    s->device = zwlr_data_control_manager_v1_get_data_device(s->manager, s->seat);
+    if (!s->device || zwlr_data_control_device_v1_add_listener(s->device, &device_events, s) ||
+        selection_watch(s, live) != CLIP_OK) goto fail;
+    *out = s;
+    return CLIP_OK;
+fail:
     selection_close(s);
-    return NULL;
+    return result;
 }
 
 enum clip_result selection_watch(struct selection *s, clip_live_fn live) {
