@@ -31,7 +31,7 @@ type forwarder struct {
 	asked map[stun.TxID]bool // whether the request still waits for an answer
 	host  netip.AddrPort     // TailRTC, once it has answered
 	flows map[netip.AddrPort]*net.UDPConn
-	idle  *time.Timer
+	idle  *time.Timer // runs once the host has answered
 }
 
 // stunServers returns Cloudflare's two, of which the browser asks one, and the relays'.
@@ -54,7 +54,6 @@ const idle = 40 * time.Second
 
 func newForwarder(servers []string) (*forwarder, error) {
 	f := &forwarder{mapped: make(chan netip.AddrPort, 2*len(servers)), asked: map[stun.TxID]bool{}, flows: map[netip.AddrPort]*net.UDPConn{}}
-	f.idle = time.AfterFunc(idle, f.close)
 	f.local = netip.AddrFrom4([4]byte{127, 0, 0, 1})
 	if c, err := net.Dial("udp4", "192.0.2.1:9"); err == nil { // sends nothing
 		f.local = c.LocalAddr().(*net.UDPAddr).AddrPort().Addr()
@@ -229,6 +228,7 @@ func (f *forwarder) rewriteAnswer(sdp string) string {
 	port, _ := strconv.ParseUint(m[3], 10, 16)
 	f.mu.Lock()
 	f.host = netip.AddrPortFrom(f.local, uint16(port))
+	f.idle = time.AfterFunc(idle, f.close)
 	f.mu.Unlock()
 	var lines strings.Builder
 	have := map[netip.Addr]bool{}
@@ -269,7 +269,6 @@ func offer(w http.ResponseWriter, r *http.Request, host httputil.ReverseProxy, s
 	r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
 	host.ModifyResponse = func(res *http.Response) error {
 		if res.StatusCode != http.StatusOK {
-			f.close()
 			return nil
 		}
 		body, err := io.ReadAll(res.Body)
@@ -278,6 +277,9 @@ func offer(w http.ResponseWriter, r *http.Request, host httputil.ReverseProxy, s
 		return err
 	}
 	host.ServeHTTP(w, r)
+	if !f.host.IsValid() { // no answer
+		f.close()
+	}
 }
 
 func editSDP(body []byte, edit func(string) string) []byte {

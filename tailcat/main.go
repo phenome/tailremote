@@ -121,6 +121,7 @@ func serve(k *tailcat.PrivateKey, seed string, port uint16, secret string) error
 func newProxy(port uint16, secret string, stunServers []string) http.Handler {
 	target := &url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", port)}
 	p := &httputil.ReverseProxy{
+		Transport: within(150 * time.Second), // someone may have to allow it on the computer, for up to a minute each time
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(target)
 			r.Out.Host = target.Host
@@ -133,8 +134,18 @@ func newProxy(port uint16, secret string, stunServers []string) http.Handler {
 	}
 	m := http.NewServeMux()
 	m.Handle("/", p)
+	get := *p
+	get.Transport = within(15 * time.Second)
+	m.Handle("GET /", &get)
 	m.HandleFunc("POST /api/offer", func(w http.ResponseWriter, r *http.Request) { offer(w, r, *p, stunServers) })
 	return m
+}
+
+// within limits how long a host which hangs can keep a viewer waiting.
+func within(limit time.Duration) http.RoundTripper {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.ResponseHeaderTimeout = limit
+	return t
 }
 
 func sendError(w http.ResponseWriter, code int, message string) {

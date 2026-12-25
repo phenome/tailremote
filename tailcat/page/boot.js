@@ -58,11 +58,19 @@ async function boot() {
   if (!tunnel) return fail('link');
   // A restarted helper or relay is back within seconds, a replaced link never.
   let pc, lost;
-  const request = (...args) => tunnel(...args).then((res) => { lost = 0; return res; }, (e) => {
-    if (e.message === 'relay' || pc?.connectionState === 'connected') lost = 0;
-    else if (['offline', 'host'].includes(e.message) && Date.now() - (lost ||= Date.now()) > 10000) leave(e.message);
-    throw e;
-  });
+  const missed = (code) => {
+    if (code === 'relay' || pc?.connectionState === 'connected') lost = 0;
+    else if (['offline', 'host'].includes(code) && Date.now() - (lost ||= Date.now()) > 10000) leave(code);
+  };
+  const request = (...args) => {
+    // Someone at the computer may first have to allow the connection. Other requests work meanwhile, unless the host hangs.
+    const check = args[1] === '/api/offer' && setInterval(() => request('GET', '/api/status', []).catch(() => {}), 10000);
+    return tunnel(...args).finally(() => clearInterval(check)).then((res) => {
+      if (res.status === 502) missed('host'); // from the helper
+      else lost = 0;
+      return res;
+    }, (e) => { missed(e.message); throw e; });
+  };
   let index;
   try { index = await request('GET', '/', []); } catch (e) { return fail(e.message in messages ? e.message : 'host'); }
   if (index.status !== 200) return fail('host');
@@ -108,14 +116,16 @@ async function boot() {
   // The app expects both ends on one network. Let the browser find its public
   // address and put it in the offer, as the app sends no candidates later.
   const NativePC = window.RTCPeerConnection;
-  let connected = false;
   window.RTCPeerConnection = class extends NativePC {
     constructor(config) {
       super({ ...config, iceServers: [{ urls: 'stun:stun.cloudflare.com:3478' }] });
       pc = this;
       this.addEventListener('connectionstatechange', () => {
-        connected ||= this.connectionState === 'connected';
-        if (this.connectionState === 'failed' && !connected) leave('path');
+        if (this.connectionState === 'connected') this.worked = true;
+        else if (this.connectionState === 'failed' && !this.worked) {
+          // If the API works, it is the path. If not, request() finds out why.
+          request('GET', '/api/status', []).then((res) => { if (res.status !== 502) leave('path'); }, () => {});
+        }
       });
     }
     async setLocalDescription(description) {

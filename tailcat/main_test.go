@@ -131,6 +131,9 @@ func TestAllPublicAddresses(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.close()
+	if f.idle != nil {
+		t.Error("the idle time runs while someone allows the connection")
+	}
 	start := time.Now()
 	answer := f.rewriteAnswer("a=candidate:1 1 udp 2 192.168.1.2 5000 typ host\r\n")
 	if strings.Count(answer, " 198.51.100.7 ") != 1 || !strings.Contains(answer, " 203.0.113.8 8000 typ srflx ") {
