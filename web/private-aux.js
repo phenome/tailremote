@@ -1,7 +1,8 @@
 import { privateAudio } from './private-audio.js';
+import { privateClip } from './private-clip.js';
 
 // Register only tracks shipped in the same viewer bundle.
-const tracks = { audio: privateAudio };
+const tracks = { audio: privateAudio, clip: privateClip };
 const features = { audio: 'audio', clip: 'clipboard', file: 'files' };
 const uint32 = n => Number.isInteger(n) && n > 0 && n <= 0xffffffff;
 const text = new TextEncoder();

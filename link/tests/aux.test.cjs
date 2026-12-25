@@ -90,6 +90,9 @@ test('private viewer initializes input once after inventory recovers, including 
       assert.equal(await page.evaluate(() => keys), 1)
       assert.deepEqual(await page.locator("#sound").evaluate(el => [el.hidden, el.disabled, el.title]),
         [false, true, legacy ? "Sound unavailable" : "Sound not permitted"])
+      await page.evaluate(() => document.querySelector('[title="Get host text"]').click())
+      assert.equal(await page.locator('#transferToastText').textContent(),
+        legacy ? 'Clipboard unavailable' : 'Clipboard not permitted')
       await page.clock.fastForward(3100)
       await page.evaluate(() => {
         viewer.route('Direct')

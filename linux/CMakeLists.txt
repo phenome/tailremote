@@ -267,7 +267,9 @@ if(TR_BUILD_CAPTURE)
   endif()
   option(TR_CAPTURE_TEST_SWAY "Also build an isolated, unguarded Sway test executable" OFF)
   tr_add_wayland_protocol("${CMAKE_CURRENT_SOURCE_DIR}/protocols/hyprland-lock-notify-v1.xml" "hyprland-lock-notify-v1")
+  tr_add_wayland_protocol("${CMAKE_CURRENT_SOURCE_DIR}/protocols/wlr-data-control-unstable-v1.xml" "wlr-data-control-unstable-v1")
   target_sources(tailremote PRIVATE src/host/tr_host_stdio.c src/host/private_aux.c src/host/private_audio.c
+    src/host/private_clip.c src/host/private_bytes.c src/host/private_selection.c
     src/worker/session.c src/worker/video.c src/worker/output.c
     ${TR_WL_GENERATED_SRCS} ${TR_WL_GENERATED_HDRS})
   target_link_libraries(tailremote PRIVATE PkgConfig::JANSSON OpenSSL::Crypto)
@@ -294,6 +296,26 @@ if(TR_BUILD_CAPTURE)
     target_compile_options(test_private_aux PRIVATE -UNDEBUG -Wall -Wextra -Werror)
     target_link_libraries(test_private_aux PRIVATE PkgConfig::JANSSON pthread)
     add_test(NAME private_aux COMMAND test_private_aux)
+    add_executable(test_private_bytes tests/test_private_bytes.c src/host/private_bytes.c)
+    add_test(NAME private_bytes COMMAND test_private_bytes)
+
+    # Guest-only. These fixtures replace the compositor clipboard.
+    add_executable(test_private_selection EXCLUDE_FROM_ALL tests/test_private_selection.c)
+    add_executable(test_private_clip EXCLUDE_FROM_ALL tests/test_private_clip.c
+      src/host/private_clip.c src/host/private_bytes.c)
+    foreach(target test_private_selection test_private_clip)
+      target_sources(${target} PRIVATE src/host/private_selection.c
+        "${CMAKE_CURRENT_BINARY_DIR}/wlr-data-control-unstable-v1-protocol.c"
+        "${CMAKE_CURRENT_BINARY_DIR}/wlr-data-control-unstable-v1-client-protocol.h")
+      target_compile_definitions(${target} PRIVATE _GNU_SOURCE)
+      target_link_libraries(${target} PRIVATE PkgConfig::WAYLAND_CLIENT pthread)
+    endforeach()
+    foreach(target test_private_bytes test_private_selection test_private_clip)
+      target_include_directories(${target} PRIVATE src/host "${CMAKE_CURRENT_BINARY_DIR}")
+      target_compile_options(${target} PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+      target_link_libraries(${target} PRIVATE PkgConfig::JANSSON OpenSSL::Crypto)
+    endforeach()
+
     # Guest-only. Injects real input into a focused GTK fixture.
     add_executable(test_input_release EXCLUDE_FROM_ALL tests/test_input_release.c
       src/tr_json.c src/util/tr_hypr.c ${TR_INPUT_SOURCES}
