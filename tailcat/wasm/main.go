@@ -1,0 +1,182 @@
+// The browser half of the bridge: HTTP requests to one Tailcat address.
+package main
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"syscall/js"
+	"time"
+
+	"github.com/tailscale/tailcat"
+	"tailscale.com/types/logger"
+)
+
+type tunnel struct {
+	addr tailcat.Addr
+	http *http.Client
+	mu   sync.Mutex
+	cl   *tailcat.Client
+}
+
+func (t *tunnel) client() *tailcat.Client {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.cl == nil {
+		t.cl = &tailcat.Client{Server: t.addr, Logf: logger.Discard}
+	}
+	return t.cl
+}
+
+// reset drops a client whose host went away. A restarted host does not know
+// it, so the next request has to register again.
+func (t *tunnel) reset(old *tailcat.Client) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.cl == old {
+		t.cl = nil
+		go old.Close()
+	}
+}
+
+func (t *tunnel) dial(ctx context.Context, _, _ string) (net.Conn, error) {
+	cl := t.client()
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	if _, err := cl.Ping(ctx); err != nil {
+		defer t.reset(cl)
+		if r := cl.DERPRegion(); r != nil {
+			if res, err := http.Get("https://" + r.Nodes[0].HostName + "/derp/probe"); err == nil && res.StatusCode == http.StatusOK {
+				return nil, errors.New("offline")
+			}
+		}
+		return nil, errors.New("relay")
+	}
+	c, err := cl.DialTCPPort(ctx, 80)
+	if err != nil {
+		t.reset(cl)
+		return nil, errors.New("revoked")
+	}
+	return c, nil
+}
+
+func promise(f func() (any, error)) any {
+	var run js.Func
+	run = js.FuncOf(func(_ js.Value, a []js.Value) any {
+		run.Release()
+		go func() {
+			if v, err := f(); err != nil {
+				a[1].Invoke(js.Global().Get("TypeError").New(err.Error()))
+			} else {
+				a[0].Invoke(v)
+			}
+		}()
+		return nil
+	})
+	return js.Global().Get("Promise").New(run)
+}
+
+// pull reads a request body from a JS function returning promises of chunks.
+type pull struct {
+	next js.Value
+	rest []byte
+}
+
+func (p *pull) Read(b []byte) (int, error) {
+	if len(p.rest) == 0 {
+		done := make(chan js.Value, 1)
+		ok := js.FuncOf(func(_ js.Value, a []js.Value) any { done <- a[0]; return nil })
+		defer ok.Release()
+		bad := js.FuncOf(func(js.Value, []js.Value) any { done <- js.Null(); return nil })
+		defer bad.Release()
+		p.next.Invoke().Call("then", ok, bad)
+		v := <-done
+		if v.IsNull() {
+			return 0, errors.New("body")
+		}
+		if v.IsUndefined() {
+			return 0, io.EOF
+		}
+		p.rest = make([]byte, v.Length())
+		js.CopyBytesToGo(p.rest, v)
+	}
+	n := copy(b, p.rest)
+	p.rest = p.rest[n:]
+	return n, nil
+}
+func (p *pull) Close() error { return nil }
+
+// request(method, path, headers, length, body, signal)
+func (t *tunnel) request(_ js.Value, a []js.Value) any {
+	for len(a) < 6 {
+		a = append(a, js.Undefined())
+	}
+	signal := a[5]
+	ctx, cancel := context.WithCancel(context.Background())
+	req, err := http.NewRequestWithContext(ctx, a[0].String(), "http://host"+a[1].String(), nil)
+	if err == nil {
+		for i := range a[2].Length() {
+			req.Header.Set(a[2].Index(i).Index(0).String(), a[2].Index(i).Index(1).String())
+		}
+		if a[4].Truthy() {
+			req.Body, req.ContentLength = &pull{next: a[4]}, int64(a[3].Float())
+		}
+	}
+	abort := js.FuncOf(func(js.Value, []js.Value) any { cancel(); return nil })
+	if signal.Truthy() {
+		signal.Call("addEventListener", "abort", abort)
+	}
+	return promise(func() (any, error) {
+		defer cancel()
+		defer func() {
+			if signal.Truthy() {
+				signal.Call("removeEventListener", "abort", abort)
+			}
+			abort.Release()
+		}()
+		if err != nil {
+			return nil, err
+		}
+		res, err := t.http.Do(req)
+		if err != nil {
+			return nil, errors.Unwrap(err) // without the URL
+		}
+		defer res.Body.Close()
+		b, err := io.ReadAll(res.Body)
+		if err != nil {
+			return nil, err
+		}
+		body := js.Global().Get("Uint8Array").New(len(b))
+		js.CopyBytesToJS(body, b)
+		headers := js.Global().Get("Array").New()
+		for k, v := range res.Header {
+			headers.Call("push", js.ValueOf([]any{k, strings.Join(v, ", ")}))
+		}
+		return map[string]any{"status": res.StatusCode, "headers": headers, "body": body}, nil
+	})
+}
+
+func main() {
+	log.SetOutput(io.Discard)
+	js.Global().Set("tailcatOpen", js.FuncOf(func(_ js.Value, a []js.Value) any {
+		addr := tailcat.Addr(a[0].String())
+		if len(addr) > 512 {
+			return nil
+		}
+		if ci, err := tailcat.ParseAddr(addr); err != nil || ci.PresharedKey.IsZero() {
+			return nil
+		}
+		t := &tunnel{addr: addr}
+		t.http = &http.Client{
+			Transport:     &http.Transport{DialContext: t.dial, MaxConnsPerHost: 8, IdleConnTimeout: 30 * time.Second},
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
+		return js.FuncOf(t.request)
+	}))
+	select {}
+}
