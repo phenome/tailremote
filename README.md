@@ -82,8 +82,9 @@ Or, if you prefer the traditional way:
 
 This fork adds one thing to TailRemote on Linux: a link which opens your desktop from any network, without Tailscale on the viewing device. It uses [Tailcat](https://github.com/tailscale/tailcat). Install the Arch package from [this fork's releases](https://github.com/phenome/tailremote/releases), then open the **Tailcat** tab of the Hub, or run `tailremote status`.
 
+- **Size and relay:** the sizes and "no relay" elsewhere on this page are upstream's. This build's `tailremote` is 16 MB, and the package is a 5 MB download, because Tailcat is inside it. A viewer downloads 6 MB on its first visit. The page and the app's requests, such as file transfers, go through Tailcat's relay. Video, sound and input go directly between the two computers.
 - **The link is the only key.** Anyone who has it controls this computer. It is new each time the host starts and never stored on it. The rotate button replaces it at once, together with the LAN link. The browser that opens a link keeps it in its history, where it works until the host restarts or you rotate it.
-- **Video needs a direct UDP path.** Some strict NATs, firewalls and VPNs do not allow one, and the page then says so. Everything else uses Tailcat's public relay, which is free and has no guarantee.
+- **Video needs a direct UDP path.** Some strict NATs, firewalls and VPNs do not allow one, and the page then says so. The relay is public and free, and has no guarantee.
 - **Others involved:** the relay and Cloudflare's STUN server see both IP addresses, but no content. The page at `phenome.github.io/tailremote` holds the link while its tab is open, so whoever controls that site controls its viewers.
 - **Only open links from people you trust.** A link runs the web app of the computer it leads to, on `phenome.github.io`. That code can see other links you open later in the same tab.
 
