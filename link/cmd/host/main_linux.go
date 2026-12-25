@@ -84,7 +84,7 @@ func run() error {
 	}
 	scope := "only " + display + " (no temporary display)"
 	if display == "" {
-		scope = "all displays and permission for one temporary display (creation unavailable in this build)"
+		scope = "all displays and permission for one temporary display"
 	}
 	_, err = fmt.Fprintf(tty, "TailRemote · %s · %s · --control permits keyboard and pointer access to the entire login session · Ctrl+C to stop\nPrivate link (expires %s):\nhttps://phenome.github.io/tailremote/#v=1&a=%s&e=%d\nSend separately. Pairing code: %s\n", scope, rights, expires.Format(time.RFC3339), key.Public.Addr(), expires.Unix(), base64.RawURLEncoding.EncodeToString(code[:]))
 	if err != nil {

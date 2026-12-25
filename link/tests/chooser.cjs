@@ -243,6 +243,11 @@ async function main() {
     await trial(browser, '', async (page, rows) => {
       await rows.first().waitFor()
       assert.equal(await rows.count(), 1)
+      // Sway's pre-existing headless output is never ours to manage.
+      assert.equal(await rows.locator('.rowIconBtn').count(), 0)
+      await page.locator('.addVirtualRow').click()
+      await page.getByText('Could not read displays', {exact:true}).waitFor()
+      assert.ok(await page.evaluate(() => records.some(r => r.body?.code === 'output_read_failed')))
       assert.equal(await page.locator('video').evaluate(v => v.srcObject), null)
       assert.equal(processes('tailremote-capture').length, 0)
       const [pid] = processes('tailremote-host')

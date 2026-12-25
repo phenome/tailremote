@@ -164,7 +164,11 @@ func (w *worker) revoke(code string) {
 }
 
 func (w *worker) stop() {
-	timer := time.AfterFunc(2*time.Second, func() { w.cmd.Process.Kill() })
+	timer := time.AfterFunc(12*time.Second, func() {
+		if w.cmd.Process.Kill() == nil && preview != "true" {
+			fmt.Fprintln(os.Stderr, "Could not remove virtual display. Host cleanup timed out.")
+		}
+	})
 	w.cmd.Wait()
 	timer.Stop()
 }

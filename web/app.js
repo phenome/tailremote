@@ -55,7 +55,11 @@ const privateTemplate = $('tailcatViewer');
 if (!privateTemplate) startViewer();
 
 export function openPrivateViewer(send, fail, disconnect, grant, upgrade) {
-  const transport = privateTransport(send, fail);
+  const transport = privateTransport(send, fail, () => {
+    title.textContent = 'Display result unknown. Checking host…';
+    if (!panel.open) panel.show();
+    synchronize(route.textContent);
+  });
   const style = document.createElement('link');
   style.rel = 'stylesheet';
   style.href = './web/style.css';
@@ -106,7 +110,7 @@ export function openPrivateViewer(send, fail, disconnect, grant, upgrade) {
   toolbar.prepend(route);
   let timer, switching = false, selected, nonce = 0, syncing, syncTimer, refreshID = 0;
   video.addEventListener('playing', upgrade, { once: true });
-  let current, readout;
+  let current, readout, disposeModes, mutating = false;
   const hud = $('statsHud');
   const switcher = installDisplaySwitcher({
     toolbar, container: $('displaySwitcher'), items: $('displaySwitcherItems'),
@@ -115,6 +119,7 @@ export function openPrivateViewer(send, fail, disconnect, grant, upgrade) {
     restoreStageFocus: () => stage.focus(), getMoreLabel: () => 'Displays',
   });
   function closePanel() {
+    disposeModes?.();
     clearTimeout(timer);
     refreshID++;
     panel.close();
@@ -144,6 +149,7 @@ export function openPrivateViewer(send, fail, disconnect, grant, upgrade) {
     if (panel.open && panel.dataset.kind === 'stream') return closePanel();
     clearTimeout(timer);
     refreshID++;
+    disposeModes?.();
     title.textContent = 'Stream';
     panel.dataset.kind = 'stream';
     panel.setAttribute('aria-label', 'Stream');
@@ -165,8 +171,38 @@ export function openPrivateViewer(send, fail, disconnect, grant, upgrade) {
     $('statsHudText').textContent = text;
     if (readout?.isConnected) readout.textContent = text;
   }, 1000);
+  async function mutate(op, body) {
+    if (switching || syncing || mutating) return;
+    mutating = true;
+    clearTimeout(timer);
+    refreshID++;
+    const affected = selected && selected.id === body.displayID;
+    if (affected) {
+      media.clear();
+      selected = current = null;
+    }
+    for (const button of $('panelContent').querySelectorAll('button')) button.disabled = true;
+    let next;
+    try {
+      next = await transport.call(op, body);
+      if (!root.isConnected) return;
+      if (op === 'remove') {
+        if (affected) chooser();
+        else refresh();
+        return;
+      }
+      host.displays = [...host.displays.filter(d => d.id !== next.id), next];
+    } catch (error) {
+      if (root.isConnected) {
+        if (affected) chooser(error.message);
+        else refresh(error.message);
+      }
+      return;
+    } finally { mutating = false; }
+    await selectDisplay(next);
+  }
   async function selectDisplay(display) {
-    if (switching || syncing) return;
+    if (switching || syncing || mutating) return;
     if (!window.VideoDecoder || !window.EncodedVideoChunk || !HTMLCanvasElement.prototype.captureStream ||
         !video.requestVideoFrameCallback) return fail('decode_failed');
     switching = true;
@@ -181,6 +217,7 @@ export function openPrivateViewer(send, fail, disconnect, grant, upgrade) {
       prefs.dataSaver = false;
       switcher.refresh();
       $('displayButton').title = display.name;
+      disposeModes?.();
       media.start(selection);
       panel.close();
       root.classList.remove('chooser');
@@ -199,9 +236,12 @@ export function openPrivateViewer(send, fail, disconnect, grant, upgrade) {
       if (!root.isConnected || generation !== refreshID) return;
       host = status;
       switcher.refresh();
-      showDisplayChooser(panel, host.displays, message, selectDisplay, selected?.id);
+      title.textContent = 'Displays';
+      disposeModes?.();
+      disposeModes = showDisplayChooser(panel, host.displays, message, selectDisplay, selected?.id, host, mutate);
     } catch (error) {
       if (!root.isConnected || generation !== refreshID) return;
+      disposeModes?.();
       showDisplayChooser(panel, [], error.message);
     }
     if (root.isConnected && !switching) timer = setTimeout(() => refresh(message), 3000);
@@ -210,22 +250,20 @@ export function openPrivateViewer(send, fail, disconnect, grant, upgrade) {
   queueMicrotask(() => {
     if (root.isConnected) refresh().catch(() => fail('read_failed'));
   });
+  function synchronize(label) {
+    media.clear();
+    transport.pause();
+    syncing = true;
+    route.textContent = label;
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(() => fail('read_failed'), 12000);
+    if (label !== 'Reconnecting…') send(JSON.stringify({ t: 'sync', nonce: ++nonce }));
+  }
   return {
-    route(label) {
-      media.clear();
-      transport.pause();
-      syncing = true;
-      route.textContent = 'Reconnecting…';
-      clearTimeout(syncTimer);
-      syncTimer = setTimeout(() => fail('read_failed'), 12000);
-      if (label !== 'Reconnecting…') {
-        route.textContent = label;
-        send(JSON.stringify({ t: 'sync', nonce: ++nonce }));
-      }
-    },
+    route: synchronize,
     receive(msg) {
       if (msg.t === 'display_lost') {
-        if (!switching) chooser('Could not switch display');
+        if (!switching) chooser(msg.error || 'Could not switch display');
         return;
       }
       if (msg.t !== 'sync') return transport.receive(msg);
@@ -244,6 +282,7 @@ export function openPrivateViewer(send, fail, disconnect, grant, upgrade) {
       clearTimeout(timer);
       clearTimeout(syncTimer);
       clearInterval(statsTimer);
+      disposeModes?.();
       transport.close();
       media.clear();
       document.body.classList.remove('view-mode', 'touch-mode');

@@ -1,6 +1,6 @@
 #include "tr_host_internal.h"
 #include "capture/tr_capture_internal.h"
-#include "worker/session.h"
+#include "worker/output.h"
 #include "worker/video.h"
 #include "tr_input_wayland_internal.h"
 #include "hyprland-lock-notify-v1-client-protocol.h"
@@ -20,7 +20,21 @@
 #include <time.h>
 #include <unistd.h>
 
+static volatile sig_atomic_t stopping;
+
+static void terminate(int sig) {
+    (void)sig;
+    stopping = 1;
+}
+
 struct bridge {
+    pthread_t worker;
+    int guard_fd;
+    atomic_bool revoked;
+    struct session owner;
+    struct output_lease *lease;
+    struct output_info managed;
+    bool rollback;
     struct session login;
     struct hyprland_lock_notification_v1 *notification;
     const char *pin;
@@ -78,8 +92,13 @@ static bool publish(const char *json) {
     return n <= 65536 && writev(1, record, 3) == (ssize_t)n + 5;
 }
 
-static bool read_all(void *dst, size_t size) {
+static bool read_all(struct bridge *b, void *dst, size_t size) {
     while (size) {
+        if (atomic_load(&b->revoked)) return false;
+        struct pollfd fd = {0, POLLIN, 0};
+        int rc = poll(&fd, 1, 50);
+        if (!rc) continue;
+        if (rc < 0 || fd.revents != POLLIN) return false;
         ssize_t n = read(0, dst, size);
         if (n <= 0) return false;
         dst = (char *)dst + n;
@@ -107,10 +126,11 @@ static char *status_result(uint32_t id, tr_display_t *list, int count, struct br
             tr_jb_kv_str(&jb, "sessionID", b->session->id);
             tr_jb_kv_uint(&jb, "epoch", b->epoch);
         }
-        tr_jb_kv_bool(&jb, "virtualDisplays", false);
-        tr_jb_kv_bool(&jb, "displayModes", false);
+        tr_jb_kv_bool(&jb, "virtualDisplays", !pin && !b->rollback);
+        tr_jb_kv_bool(&jb, "displayModes", !pin && !b->rollback);
         tr_jb_kv_arr_begin(&jb, "displays");
         for (int i = 0; i < count; i++) {
+            list[i].headless = !b->rollback && b->lease && !strcmp(b->managed.name, list[i].id);
             if (!pin || !strcmp(pin, list[i].id)) tr_host_write_display_json(&jb, &list[i]);
         }
         tr_jb_arr_end(&jb);
@@ -128,14 +148,17 @@ struct delivery {
     const char *error;
 };
 
-static void deliver(struct bridge *b, struct delivery d) {
+static bool deliver(struct bridge *b, struct delivery d) {
     char ack;
-    if (send(b->replies, &d, sizeof(d), 0) != sizeof(d) ||
-        read(b->replies, &ack, 1) != 1) _exit(1);
+    return !atomic_load(&b->revoked) && send(b->replies, &d, sizeof(d), 0) == sizeof(d) &&
+           read(b->replies, &ack, 1) == 1 && !atomic_load(&b->revoked);
 }
 
 static void reply(struct bridge *b, char *json) {
-    if (!json) _exit(1);
+    if (!json) {
+        deliver(b, (struct delivery){.error = "read_failed"});
+        return;
+    }
     deliver(b, (struct delivery){.data = json});
     free(b->last_result);
     b->last_result = json;
@@ -179,7 +202,10 @@ static const char *start_stream(struct bridge *b, const char *name) {
         return "session_failed";
     }
     tr_session_t *s = b->session = calloc(1, sizeof(*s));
-    if (!s) _exit(1);
+    if (!s) {
+        wl_display_disconnect(dpy);
+        return "capture_failed";
+    }
     pthread_mutex_init(&s->media_mu, NULL);
     snprintf(s->display_id, sizeof(s->display_id), "%s", name);
     struct video *v = &b->video;
@@ -206,6 +232,7 @@ static const char *start_stream(struct bridge *b, const char *name) {
     }
     int64_t deadline = boot_ms() + 8000;
     while (!atomic_load(&v->pending)) {
+        if (atomic_load(&b->revoked)) return "session_failed";
         const char *error = stream_error(b);
         if (error) return error;
         struct pollfd fd = {v->wake, POLLIN, 0};
@@ -280,12 +307,107 @@ static const char *apply_input(struct bridge *b, json_t *array) {
     if (!in->bound_to_output) return "display_failed";
     if (wl_display_get_error(in->display)) return "input_failed";
     // Acknowledge only after another guard check, including queued lock events.
-    deliver(b, (struct delivery){.data = ""});
+    if (!deliver(b, (struct delivery){.data = ""})) return "session_failed";
     const char *error = stream_error(b);
     if (error) return error;
     pthread_mutex_lock(&b->input_mu);
-    tr_host_media_on_datachannel_message(b->session, bytes, n);
+    if (!atomic_load(&b->revoked)) tr_host_media_on_datachannel_message(b->session, bytes, n);
     pthread_mutex_unlock(&b->input_mu);
+    return NULL;
+}
+
+static bool viewing_owned(struct bridge *b) {
+    return b->session && b->managed.name[0] &&
+           !strcmp(b->managed.name, b->session->display_id);
+}
+
+static const char *output_failure(struct bridge *b, uint32_t id, enum output_result rc) {
+    int status = 409;
+    const char *code, *message;
+    switch (rc) {
+    case OUTPUT_LOCKED: return "session_locked";
+    case OUTPUT_SESSION_FAILED: return "session_failed";
+    case OUTPUT_READ_FAILED:
+        status = 503; code = "output_read_failed"; message = "Could not read displays"; break;
+    case OUTPUT_ABSENT:
+        code = "output_absent"; message = "No virtual display created"; break;
+    case OUTPUT_EXPIRED:
+        code = "output_expired"; message = "Virtual display disconnected";
+        output_free(b->lease);
+        b->lease = NULL;
+        b->rollback = false;
+        break;
+    case OUTPUT_DENIED:
+        status = 403; code = "output_denied"; message = "Virtual display access denied"; break;
+    case OUTPUT_INVALID:
+        status = 422; code = "output_invalid"; message = "Invalid virtual display size or scale"; break;
+    case OUTPUT_CREATE_FAILED:
+        code = "create_failed"; message = "Could not create virtual display"; break;
+    case OUTPUT_RESIZE_FAILED:
+        code = "resize_failed"; message = "Could not resize virtual display"; break;
+    case OUTPUT_REMOVE_FAILED:
+        code = "remove_failed"; message = "Could not remove virtual display"; break;
+    default:
+        code = "output_unknown"; message = "Virtual display result unknown. Check host displays."; break;
+    }
+    if (!b->lease) b->managed = (struct output_info){0};
+    result(b, id, status, json_pack("{s:s,s:s}", "code", code, "error", message));
+    return NULL;
+}
+
+static const char *mutate(struct bridge *b, uint32_t id, const char *op, json_t *body) {
+    bool create = !strcmp(op, "create"), remove = !strcmp(op, "remove");
+    const char *name = NULL;
+    json_int_t width = 0, height = 0;
+    int hidpi = 0;
+    if (remove ? json_unpack(body, "{s:s!}", "displayID", &name)
+               : json_unpack(body, "{s:I,s:I,s:b,s?s!}", "width", &width, "height", &height,
+                             "hiDPI", &hidpi, "displayID", &name)) return "protocol_failed";
+    if (create == (name != NULL) || (name && (!*name || strlen(name) > 63))) return "protocol_failed";
+    if (b->pin) return output_failure(b, id, OUTPUT_DENIED);
+    if (b->rollback) return output_failure(b, id, OUTPUT_UNKNOWN);
+    int scale = hidpi ? 2 : 1;
+    if (!remove && (width < 640 || width > 7680 / scale || height < 480 || height > 4320 / scale))
+        return output_failure(b, id, OUTPUT_INVALID);
+    if (!create && !b->lease) return output_failure(b, id, OUTPUT_ABSENT);
+    if (!create && strcmp(name, b->managed.name)) return output_failure(b, id, OUTPUT_DENIED);
+    if (!create && viewing_owned(b)) stop_stream(b);
+    if (!deliver(b, (struct delivery){.data = ""})) return "session_failed";
+    enum output_result rc;
+    if (create) {
+        bool fresh = !b->lease;
+        rc = output_create(&b->lease, &b->owner, width, height, scale);
+        if (fresh && rc != OUTPUT_OK && b->lease) {
+            b->rollback = true;
+            if (output_cleanup(&b->lease) == OUTPUT_OK) b->rollback = false;
+            else fputs("Could not remove virtual display. Creation may have left an output.\n", stderr);
+        }
+    } else if (remove) {
+        rc = output_remove(&b->lease, name);
+        if (rc == OUTPUT_OK) b->managed = (struct output_info){0};
+        else fputs("Could not remove virtual display.\n", stderr);
+    } else {
+        rc = output_resize(b->lease, name, width, height, scale);
+    }
+    if (rc == OUTPUT_OK && !remove) {
+        struct output_info info;
+        rc = output_inspect(b->lease, &info);
+        if (rc == OUTPUT_OK) b->managed = info;
+    }
+    if (rc != OUTPUT_OK) {
+        bool lost = viewing_owned(b) && (rc == OUTPUT_EXPIRED || rc == OUTPUT_READ_FAILED || rc == OUTPUT_UNKNOWN);
+        if (lost) stop_stream(b);
+        const char *error = output_failure(b, id, rc);
+        return lost ? "display_failed" : error;
+    }
+    if (remove) result(b, id, 200, json_object());
+    else {
+        struct output_info *d = &b->managed;
+        result(b, id, 200, json_pack("{s:s,s:s,s:b,s:i,s:i,s:i,s:i}",
+               "id", d->name, "name", d->name, "isVirtual", 1,
+               "width", (int)(d->width / d->scale), "height", (int)(d->height / d->scale),
+               "pixelWidth", d->width, "pixelHeight", d->height));
+    }
     return NULL;
 }
 
@@ -382,6 +504,8 @@ static const char *command(struct bridge *b, json_t *obj, uint32_t *last) {
         }
         return NULL;
     }
+    if (!strcmp(op, "create") || !strcmp(op, "mode") || !strcmp(op, "remove"))
+        return mutate(b, id, op, body);
     if (!strcmp(op, "select")) {
         if (json_unpack(body, "{s:s!}", "displayID", &name) || !*name || strlen(name) > 63)
             return "protocol_failed";
@@ -394,6 +518,17 @@ static const char *command(struct bridge *b, json_t *obj, uint32_t *last) {
     }
     tr_display_t list[TR_MAX_DISPLAYS];
     int n = tr_capture_list_connected(dpy, list, TR_MAX_DISPLAYS);
+    if (b->lease && !b->rollback && (!name || !strcmp(name, b->managed.name))) {
+        struct output_info info;
+        enum output_result rc = output_inspect(b->lease, &info);
+        if (rc != OUTPUT_OK) {
+            bool lost = viewing_owned(b);
+            if (lost) stop_stream(b);
+            const char *error = output_failure(b, id, rc);
+            return lost ? "display_failed" : error;
+        }
+        b->managed = info;
+    }
     if (!name || n < 0) {
         reply(b, status_result(id, list, n, b));
         return NULL;
@@ -402,9 +537,17 @@ static const char *command(struct bridge *b, json_t *obj, uint32_t *last) {
     for (int i = 0; i < n; i++) if (!strcmp(name, list[i].id)) found = true;
     const char *error = found && (!b->pin || !strcmp(name, b->pin))
                       ? start_stream(b, name) : "display_failed";
+    if (!error && viewing_owned(b)) {
+        struct output_info info;
+        enum output_result rc = output_inspect(b->lease, &info);
+        if (rc != OUTPUT_OK) {
+            stop_stream(b);
+            return output_failure(b, id, rc);
+        }
+    }
     if (error) {
         stop_stream(b);
-        if (strcmp(error, "display_failed")) return error;
+        if (!strcmp(error, "session_failed")) return error;
         result(b, id, 404, json_pack("{s:s,s:s}", "code", error, "error", "Could not switch display"));
     } else {
         result(b, id, 200, json_pack("{s:s,s:s,s:I}", "sessionID", b->session->id, "displayID", name, "epoch", (json_int_t)b->epoch));
@@ -421,11 +564,31 @@ static bool display_lost(struct bridge *b, const char *error) {
 
 static const char *serve(struct bridge *b) {
     uint32_t last = 0;
+    int64_t verify_at = 0;
     struct video *v = &b->video;
     for (;;) {
+        if (atomic_load(&b->revoked)) return NULL;
         struct pollfd fds[] = {{0, POLLIN, 0}, {b->session ? v->wake : -1, POLLIN, 0}};
         if (poll(fds, 2, 50) < 0) return "read_failed";
         if (b->session) {
+            if (viewing_owned(b) && boot_ms() >= verify_at) {
+                struct output_info info;
+                enum output_result rc = output_inspect(b->lease, &info);
+                if (rc == OUTPUT_SESSION_FAILED) return "session_failed";
+                if (rc != OUTPUT_OK) {
+                    stop_stream(b);
+                    if (rc == OUTPUT_EXPIRED) {
+                        output_free(b->lease);
+                        b->lease = NULL;
+                        b->managed = (struct output_info){0};
+                    }
+                    deliver(b, (struct delivery){.data = rc == OUTPUT_EXPIRED
+                        ? "{\"t\":\"display_lost\",\"error\":\"Virtual display disconnected\"}"
+                        : "{\"t\":\"display_lost\",\"error\":\"Could not read displays\"}"});
+                    continue;
+                }
+                verify_at = boot_ms() + 500;
+            }
             const char *error = stream_error(b);
             if (error && display_lost(b, error)) continue;
             if (error) return error;
@@ -433,9 +596,9 @@ static const char *serve(struct bridge *b) {
         if (fds[0].revents) {
             uint32_t length;
             char buf[1025];
-            if (!read_all(&length, 4)) return "read_failed";
+            if (!read_all(b, &length, 4)) return "read_failed";
             length = ntohl(length);
-            if (length < 2 || length > sizeof(buf) || !read_all(buf, length) || buf[0] != 1)
+            if (length < 2 || length > sizeof(buf) || !read_all(b, buf, length) || buf[0] != 1)
                 return "protocol_failed";
             json_t *obj = json_loadb(buf + 1, length - 1, JSON_REJECT_DUPLICATES, NULL);
             const char *error = command(b, obj, &last);
@@ -463,8 +626,23 @@ static const char *serve(struct bridge *b) {
 
 static void *run(void *data) {
     struct bridge *b = data;
-    const char *error = serve(b);
-    deliver(b, (struct delivery){.error = error});
+    // Copy only the verified identity. The guard owns its bus exclusively.
+    b->owner = b->login;
+    b->owner.bus = NULL;
+    b->owner.revoked = &b->revoked;
+    const char *error = "session_failed";
+    if (sd_bus_open_system(&b->owner.bus) >= 0 &&
+        sd_bus_set_method_call_timeout(b->owner.bus, 80000) >= 0) error = serve(b);
+    if (error) deliver(b, (struct delivery){.error = error});
+    stop_stream(b);
+    if (b->lease) {
+        enum output_result rc = output_cleanup(&b->lease);
+        if (rc == OUTPUT_READ_FAILED || rc == OUTPUT_REMOVE_FAILED || rc == OUTPUT_UNKNOWN)
+            rc = output_cleanup(&b->lease);
+        if (rc != OUTPUT_OK) fputs("Could not remove virtual display. Check Hyprland outputs.\n", stderr);
+        output_free(b->lease);
+    }
+    sd_bus_unref(b->owner.bus);
     return NULL;
 }
 
@@ -477,8 +655,8 @@ static const char *guard(struct bridge *b, struct wl_display *dpy, bool control)
     int pair[2];
     if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair)) return "read_failed";
     b->replies = pair[1];
-    pthread_t thread;
-    if (pthread_create(&thread, NULL, run, b)) return "read_failed";
+    if (pthread_create(&b->worker, NULL, run, b)) return "read_failed";
+    b->guard_fd = pair[0];
     char reply[128];
     snprintf(reply, sizeof(reply), "{\"t\":\"bridge\",\"v\":2,\"control\":%s,\"pinned\":%s}",
              control ? "true" : "false", b->pin ? "true" : "false");
@@ -488,6 +666,7 @@ static const char *guard(struct bridge *b, struct wl_display *dpy, bool control)
     size_t offset = 0;
     int64_t write_deadline = 0;
     for (;;) {
+        if (stopping) return NULL;
         const char *error = session_check(&b->login);
         if (b->locked) return "session_locked";
         if (error) return error;
@@ -530,8 +709,11 @@ static const char *guard(struct bridge *b, struct wl_display *dpy, bool control)
 
 int tr_host_stdio(int argc, char **argv) {
     signal(SIGPIPE, SIG_IGN);
+    signal(SIGTERM, terminate);
+    signal(SIGINT, terminate);
+    signal(SIGHUP, terminate);
     if (fcntl(1, F_SETFL, O_NONBLOCK) < 0) return 1;
-    static struct bridge b;
+    static struct bridge b = {.guard_fd = -1};
     if (argc >= 2 && !strcmp(argv[0], "--display")) {
         b.pin = argv[1];
         if (!*b.pin || *b.pin == '-' || strlen(b.pin) > 63 ||
@@ -549,14 +731,24 @@ int tr_host_stdio(int argc, char **argv) {
     b.control = control;
     pthread_mutex_init(&b.input_mu, NULL);
     if (!error) error = guard(&b, dpy, control);
+    atomic_store(&b.revoked, true);
+    if (b.guard_fd >= 0) shutdown(b.guard_fd, SHUT_RDWR);
     if (pthread_mutex_trylock(&b.input_mu) == 0) {
         tr_input_release_all(b.active_input);
+        pthread_mutex_unlock(&b.input_mu);
     }
     if (error) {
         if (!strcmp(error, "write_failed")) fputs("Desktop write failed. Sharing stopped.\n", stderr);
         char msg[128];
         snprintf(msg, sizeof(msg), "{\"t\":\"error\",\"code\":\"%s\"}", error);
         if (!b.partial) publish(msg);
+    }
+    if (b.guard_fd >= 0) {
+        struct timespec deadline;
+        clock_gettime(CLOCK_MONOTONIC, &deadline);
+        deadline.tv_sec += 10;
+        if (pthread_clockjoin_np(b.worker, NULL, CLOCK_MONOTONIC, &deadline))
+            fputs("Could not remove virtual display. Host cleanup timed out.\n", stderr);
     }
     _exit(error != NULL);
 }

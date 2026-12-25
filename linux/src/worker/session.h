@@ -1,11 +1,13 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdatomic.h>
 #include <sys/un.h>
 #include <systemd/sd-bus.h>
 #include <wayland-client.h>
 
 struct session {
+    atomic_bool *revoked;
     sd_bus *bus;
     char *path;
     pid_t compositor;

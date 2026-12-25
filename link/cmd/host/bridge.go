@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/base64"
+	"strings"
 
 	"github.com/go-json-experiment/json"
 	"github.com/go-json-experiment/json/jsontext"
@@ -41,11 +42,24 @@ func bridgeCommand(msg string, control bool) (string, uint32, string) {
 			if len(fields) != 3 {
 				return "", 0, bad
 			}
-		case "select":
+		case "select", "remove":
 			var body struct {
 				Display string `json:"displayID"`
 			}
-			if json.Unmarshal(req.Body, &body, json.RejectUnknownMembers(true)) != nil || len(body.Display) == 0 || len(body.Display) > 63 {
+			if json.Unmarshal(req.Body, &body, json.RejectUnknownMembers(true)) != nil || len(body.Display) == 0 || len(body.Display) > 63 || strings.ContainsRune(body.Display, 0) {
+				return "", 0, bad
+			}
+		case "create", "mode":
+			var body struct {
+				Display *string `json:"displayID"`
+				Width   *int64  `json:"width"`
+				Height  *int64  `json:"height"`
+				HiDPI   *bool   `json:"hiDPI"`
+			}
+			if json.Unmarshal(req.Body, &body, json.RejectUnknownMembers(true)) != nil ||
+				body.Width == nil || body.Height == nil || body.HiDPI == nil ||
+				(body.Display != nil) != (req.Op == "mode") ||
+				body.Display != nil && (*body.Display == "" || len(*body.Display) > 63 || strings.ContainsRune(*body.Display, 0)) {
 				return "", 0, bad
 			}
 		case "stream", "stats", "stop":

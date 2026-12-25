@@ -41,7 +41,7 @@ export function getClientId(storage) {
 }
 
 // Private links carry typed operations only. Never fall through to Pages fetch.
-export function privateTransport(send, fail) {
+export function privateTransport(send, fail, reconcile) {
   let id = 0;
   let pending, paused, closed;
   return {
@@ -71,7 +71,11 @@ export function privateTransport(send, fail) {
       if (pending) return pending.promise.catch(() => {}).then(() => this.call(op, body));
       let resolve, reject;
       const promise = new Promise((ok, bad) => { resolve = ok; reject = bad; });
-      const timer = paused ? null : setTimeout(() => fail('read_failed'), 12000);
+      const mutation = ['select', 'create', 'mode', 'remove'].includes(op);
+      const timer = paused ? null : setTimeout(() => {
+        if (mutation) reconcile();
+        else fail('read_failed');
+      }, 12000);
       const message = JSON.stringify({ t: 'rpc', id: ++id, op, body });
       pending = { promise, resolve, reject, timer, op, message };
       if (!paused) send(message);
