@@ -28,7 +28,9 @@ package and staged Pages root. Keep the ordinary source test suites too.
 1. Check the checksum, archive inventory, no-argument launcher on PATH,
    native CLI, source links, notices and viewer assets. Only production
    executables belong in the archive. Keep fixture keys, probes, private
-   relay and simulated login in the lab.
+   relay and simulated login in the lab. Both checks compare the complete
+   Opus notice with THIRD_PARTY_LICENSES.md. Validation also removes the
+   copyright from both copies and requires rejection after repacking.
 2. Validation extracts the candidate and copies its viewer beside the
    binaries. It sets `LAB_RELEASE` and `LAB_GUARD=1` for separate isolated
    default, direct, relay and chooser runs. The first three exercise the

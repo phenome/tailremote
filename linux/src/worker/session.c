@@ -1,3 +1,4 @@
+#include "deadline.h"
 #include "session.h"
 #include "util/tr_hypr.h"
 
@@ -25,30 +26,16 @@ bool session_matches(struct session *s, struct wl_display *display) {
     return peer(wl_display_get_fd(display)) == s->compositor;
 }
 
-/* Include suspend time. Never continue an authorization across a long pause. */
-static int64_t boot_ms(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_BOOTTIME, &ts);
-    return ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
-static bool ready(int fd, short events, int64_t deadline) {
-    struct pollfd p = {fd, events, 0};
-    int64_t left = deadline - boot_ms();
-    return left > 0 && poll(&p, 1, left) == 1 && !(p.revents & (POLLERR | POLLNVAL)) &&
-           (p.revents & (events | POLLHUP)) && boot_ms() < deadline;
-}
-
 static const char *query(int fd, pid_t pid, int64_t deadline) {
     static const char request[] = "j/locked";
-    if (!ready(fd, POLLOUT, deadline) || peer(fd) != pid ||
+    if (!ready_before(fd, POLLOUT, deadline) || peer(fd) != pid ||
         send(fd, request, sizeof(request) - 1, MSG_NOSIGNAL) != sizeof(request) - 1)
         return "session_failed";
 
     char reply[257];
     size_t used = 0;
     for (;;) {
-        if (!ready(fd, POLLIN, deadline)) return "session_failed";
+        if (!ready_before(fd, POLLIN, deadline)) return "session_failed";
         ssize_t n = recv(fd, reply + used, sizeof(reply) - used, 0);
         if (n < 0) return "session_failed";
         if (!n) break;

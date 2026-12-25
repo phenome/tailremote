@@ -11,7 +11,10 @@ link/tests/lab/run.sh "$PWD" tests/direct.cjs
 
 Run `LAB_GUARD=1 link/tests/lab/run.sh "$PWD" tests/chooser.cjs` for the
 native display chooser. This uses the simulated login and lock fixture.
-It checks the staged viewer and launcher, status restrictions, a disappearing
+The Sway fixture initially omits the lock notifier to verify refusal, then
+advertises a test implementation and delivers transient lock events on the
+guard and capture connections. The production binaries have no bypass.
+The suite checks the staged viewer and launcher, status restrictions, a disappearing
 Wayland socket, lock and verification loss before capture. It then selects
 real Sway outputs in the original viewer. The checks require a moving GTK
 marker decoded in the video element and input effects in the GTK event log.

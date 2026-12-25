@@ -127,7 +127,6 @@ func TestSlowRelay(t *testing.T) {
 	defer os.Remove(host)
 	for _, mode := range []string{"resume", "revoke", "draining", "bridge-blocked"} {
 		t.Run(mode, func(t *testing.T) {
-
 			bridge := mode == "draining" || mode == "bridge-blocked"
 			protocol = desktopProtocol(!bridge)
 			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)

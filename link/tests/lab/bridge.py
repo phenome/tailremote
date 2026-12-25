@@ -58,11 +58,13 @@ if sys.argv[2] == 'capacity':
         assert read(host)['t'] == 'bridge'
         status = rpc(host, 1, 'status')
         assert len(status['body']['displays']) == 16, status
-        created = rpc(host, 2, 'create', width=800, height=600, hiDPI=False)
+        wide = rpc(host, 2, 'create', width=2**32 + 800, height=600, hiDPI=False)
+        assert wide['body']['code'] == 'output_invalid', wide
+        created = rpc(host, 3, 'create', width=800, height=600, hiDPI=False)
         assert created['body']['code'] == 'display_limit', created
         assert len(outputs()) == 16
     subprocess.run(['swaymsg', '-q', 'create_output'], check=True)
-    pin = outputs()[-1]['name']
+    pin = 'HEADLESS-17'
     for args in [[], ['--display', pin]]:
         with start(*args) as host:
             assert read(host)['t'] == 'bridge'

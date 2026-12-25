@@ -1,3 +1,4 @@
+#include "deadline.h"
 #include "output.h"
 #include "tr_capture.h"
 #include "util/tr_hypr.h"
@@ -26,19 +27,6 @@ struct output_lease {
     bool watching, named, removed, uncertain, configured;
 };
 
-static int64_t now_ms(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_BOOTTIME, &ts);
-    return ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
-static bool ready(int fd, short events, int64_t end) {
-    struct pollfd p = {fd, events, 0};
-    int64_t left = end - now_ms();
-    return left > 0 && poll(&p, 1, left) == 1 && now_ms() < end &&
-           !(p.revents & (POLLERR | POLLNVAL)) && (p.revents & (events | POLLHUP));
-}
-
 /* No hyprctl subprocess or environment lookup after admission. A failed
  * exchange after sending a command has an indeterminate outcome. */
 static enum output_result request(struct session *s, const char *command,
@@ -51,7 +39,7 @@ static enum output_result request(struct session *s, const char *command,
     struct ucred cred;
     socklen_t size = sizeof(cred);
     enum output_result rc = OUTPUT_SESSION_FAILED;
-    if (!ready(fd, POLLOUT, end) || getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &size) ||
+    if (!ready_before(fd, POLLOUT, end) || getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &size) ||
         size != sizeof(cred) || cred.uid != getuid() || cred.pid != s->compositor) goto done;
 
     // Revocation permits only verified removal and inventory for teardown.
@@ -61,7 +49,7 @@ static enum output_result request(struct session *s, const char *command,
     size_t len = strlen(command);
     if (send(fd, command, len, MSG_NOSIGNAL) != (ssize_t)len) goto done;
     size_t used = 0;
-    while (used < cap && ready(fd, POLLIN, end)) {
+    while (used < cap && ready_before(fd, POLLIN, end)) {
         ssize_t n = recv(fd, reply + used, cap - used, 0);
         if (n < 0) break;
         if (!n) {
@@ -129,18 +117,18 @@ static bool sync_registry(struct output_lease *l, int64_t end) {
     if (!cb) return false;
     int fd = wl_display_get_fd(l->display);
     if (wl_callback_add_listener(cb, &listener, &done)) goto out;
-    while (!done && now_ms() < end) {
+    while (!done && boot_ms() < end) {
         if (wl_display_dispatch_pending(l->display) < 0) break;
         if (done) break;
         if (wl_display_flush(l->display) < 0) {
-            if (errno == EAGAIN && ready(fd, POLLOUT, end)) continue;
+            if (errno == EAGAIN && ready_before(fd, POLLOUT, end)) continue;
             break;
         }
-        if (!ready(fd, POLLIN, end) || wl_display_dispatch(l->display) < 0) break;
+        if (!ready_before(fd, POLLIN, end) || wl_display_dispatch(l->display) < 0) break;
     }
 out:
     wl_callback_destroy(cb);
-    return done && now_ms() < end;
+    return done && boot_ms() < end;
 }
 
 void output_free(struct output_lease *l) {
@@ -165,7 +153,7 @@ static bool watch(struct output_lease *l) {
     l->registry = wl_display_get_registry(l->display);
     static const struct wl_registry_listener listener = {added, removed};
     return l->registry && !wl_registry_add_listener(l->registry, &listener, l) &&
-           sync_registry(l, now_ms() + 500);
+           sync_registry(l, boot_ms() + 500);
 }
 
 static enum output_result inventory(struct output_lease *l, struct output_info *info,
@@ -235,7 +223,7 @@ enum output_result output_inspect(struct output_lease *l, struct output_info *in
     *info = (struct output_info){0};
     if (!l) return OUTPUT_ABSENT;
     struct output_info found;
-    enum output_result rc = inspect(l, &found, now_ms() + 500);
+    enum output_result rc = inspect(l, &found, boot_ms() + 500);
     if (rc == OUTPUT_OK) *info = found;
     return rc;
 }
@@ -246,39 +234,45 @@ static enum output_result allowed(struct session *s) {
     return !strcmp(error, "session_locked") ? OUTPUT_LOCKED : OUTPUT_SESSION_FAILED;
 }
 
-static bool valid(int w, int h, int scale) {
-    return (scale == 1 || scale == 2) && w >= 640 && w <= 7680 / scale &&
-           h >= 480 && h <= 4320 / scale;
+struct output_mode {
+    int width, height, scale;
+};
+
+/* Validate logical dimensions before narrowing and aligning pixel sizes. */
+static bool make_mode(struct output_mode *mode, int64_t w, int64_t h, int scale) {
+    if ((scale != 1 && scale != 2) || w < 640 || w > 7680 / scale ||
+        h < 480 || h > 4320 / scale) return false;
+    *mode = (struct output_mode){(int)w * scale & ~1, (int)h * scale & ~1, scale};
+    return true;
 }
 
-static enum output_result configure(struct output_lease *l, int w, int h, int scale) {
+static enum output_result configure(struct output_lease *l, struct output_mode mode) {
     struct output_info info;
     enum output_result rc = allowed(l->session);
     if (rc != OUTPUT_OK) return rc;
     rc = output_inspect(l, &info);
     if (rc != OUTPUT_OK) return rc;
-    w = w * scale & ~1;
-    h = h * scale & ~1;
     char command[192], reply[512];
     snprintf(command, sizeof(command),
              "/eval hl.monitor({output = \"%s\", mode = \"%dx%d@60\", position = \"auto\", scale = %d})",
-             l->name, w, h, scale);
-    rc = request(l->session, command, reply, sizeof(reply), now_ms() + 500);
+             l->name, mode.width, mode.height, mode.scale);
+    rc = request(l->session, command, reply, sizeof(reply), boot_ms() + 500);
     if (rc != OUTPUT_OK) return rc;
     if (strcmp(reply, "ok")) return OUTPUT_RESIZE_FAILED;
-    int64_t end = now_ms() + 1000;
+    int64_t end = boot_ms() + 1000;
     do {
         rc = inspect(l, &info, end);
         if (rc != OUTPUT_OK) return rc;
-        if (info.width == w && info.height == h && info.scale == scale) return OUTPUT_OK;
+        if (info.width == mode.width && info.height == mode.height && info.scale == mode.scale) return OUTPUT_OK;
         usleep(20000);
-    } while (now_ms() < end);
+    } while (boot_ms() < end);
     return OUTPUT_RESIZE_FAILED;
 }
 
 enum output_result output_create(struct output_lease **slot, struct session *s,
-                                 int w, int h, int scale) {
-    if (!valid(w, h, scale)) return OUTPUT_INVALID;
+                                 int64_t w, int64_t h, int scale) {
+    struct output_mode mode;
+    if (!make_mode(&mode, w, h, scale)) return OUTPUT_INVALID;
     struct output_info info;
     if (*slot) {
         if ((*slot)->session != s) return OUTPUT_DENIED;
@@ -305,15 +299,15 @@ enum output_result output_create(struct output_lease **slot, struct session *s,
     }
     rc = allowed(s);
     if (rc != OUTPUT_OK) goto fail;
-    rc = inventory(l, &info, now_ms() + 500);
+    rc = inventory(l, &info, boot_ms() + 500);
     if (rc != OUTPUT_ABSENT) goto fail;
     char command[96], reply[512];
     snprintf(command, sizeof(command), "/output create headless %s", l->name);
-    rc = request(s, command, reply, sizeof(reply), now_ms() + 500);
+    rc = request(s, command, reply, sizeof(reply), boot_ms() + 500);
     if (rc == OUTPUT_SESSION_FAILED) goto fail;
     *slot = l;
     if (rc != OUTPUT_OK || strcmp(reply, "ok")) {
-        if (rc == OUTPUT_OK && inventory(l, &info, now_ms() + 500) == OUTPUT_ABSENT) {
+        if (rc == OUTPUT_OK && inventory(l, &info, boot_ms() + 500) == OUTPUT_ABSENT) {
             *slot = NULL;
             rc = OUTPUT_CREATE_FAILED;
             goto fail;
@@ -322,13 +316,13 @@ enum output_result output_create(struct output_lease **slot, struct session *s,
         return rc == OUTPUT_OK ? OUTPUT_CREATE_FAILED : OUTPUT_UNKNOWN;
     }
     l->watching = true;
-    int64_t end = now_ms() + 500;
+    int64_t end = boot_ms() + 500;
     if (!sync_registry(l, end) || !sync_registry(l, end) || !l->named || l->uncertain) {
         l->uncertain = true;
         return OUTPUT_UNKNOWN;
     }
     l->watching = false;
-    rc = configure(l, w, h, scale);
+    rc = configure(l, mode);
     if (rc == OUTPUT_OK) l->configured = true;
     else (void)output_cleanup(slot); /* Retain the lease if rollback fails. */
     return rc == OUTPUT_RESIZE_FAILED ? OUTPUT_CREATE_FAILED : rc;
@@ -344,10 +338,12 @@ static enum output_result authorize(struct output_lease *l, const char *id) {
     return OUTPUT_OK;
 }
 
-enum output_result output_resize(struct output_lease *l, const char *id, int w, int h, int scale) {
+enum output_result output_resize(struct output_lease *l, const char *id, int64_t w, int64_t h, int scale) {
     enum output_result rc = authorize(l, id);
     if (rc != OUTPUT_OK) return rc;
-    return valid(w, h, scale) ? configure(l, w, h, scale) : OUTPUT_INVALID;
+    struct output_mode mode;
+    if (!make_mode(&mode, w, h, scale)) return OUTPUT_INVALID;
+    return configure(l, mode);
 }
 
 enum output_result output_remove(struct output_lease **slot, const char *id) {
@@ -363,10 +359,10 @@ enum output_result output_cleanup(struct output_lease **slot) {
     if (rc != OUTPUT_OK) return rc;
     char command[96], reply[512];
     snprintf(command, sizeof(command), "/output remove %s", l->name);
-    rc = request(l->session, command, reply, sizeof(reply), now_ms() + 500);
+    rc = request(l->session, command, reply, sizeof(reply), boot_ms() + 500);
     if (rc != OUTPUT_OK) return rc;
     if (strcmp(reply, "ok")) return OUTPUT_REMOVE_FAILED;
-    int64_t end = now_ms() + 1000;
+    int64_t end = boot_ms() + 1000;
     do {
         rc = inventory(l, &info, end);
         if (rc != OUTPUT_ABSENT && rc != OUTPUT_OK) return rc;
@@ -377,6 +373,6 @@ enum output_result output_cleanup(struct output_lease **slot) {
             return OUTPUT_OK;
         }
         usleep(20000);
-    } while (now_ms() < end);
+    } while (boot_ms() < end);
     return l->removed ? OUTPUT_EXPIRED : OUTPUT_REMOVE_FAILED;
 }

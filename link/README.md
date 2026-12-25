@@ -35,6 +35,12 @@ kill, lost compositor or ambiguous acknowledgement can leave an output behind.
 A same-name replacement is never adopted. Hyprland's name-based commands
 cannot exclude a concurrent replacement during the command itself.
 
+The bridge supports up to 16 connected Wayland outputs, including outputs
+outside a display pin. At capacity, creating a temporary display fails before
+changing the desktop. Above capacity, the chooser reports the limit.
+
+The bridge requires Hyprland lock notifications alongside the logind and
+compositor checks. A lock or unlock event ends the grant even between polls.
 Disconnect, lock, failed session verification, a heartbeat timeout or the
 one-hour limit ends the grant. Use a new invitation to reconnect. The
 [isolated lab](tests/lab/README.md) verifies both routes using simulated login
@@ -57,7 +63,8 @@ the last response for reconciliation during a route change.
 
 V2 video records prepend a big-endian uint32 epoch to the preview header.
 The viewer drops stale epochs and waits for a new keyframe. With a control
-grant it reports `presented` after the video element presents that frame. Input carries the epoch
+grant it reports `presented` after the video element presents that frame.
+Input carries the epoch
 and canonical base64 of a bounded upstream input packet. The launcher
 decodes up to 200 bytes and sends the native endpoint a byte array.
 The native host checks the grant, active output binding, epoch, input

@@ -1,5 +1,6 @@
 #include "tr_host_internal.h"
 #include "capture/tr_capture_internal.h"
+#include "worker/deadline.h"
 #include "worker/output.h"
 #include "worker/video.h"
 #include "tr_input_wayland_internal.h"
@@ -19,6 +20,8 @@
 #include <sys/uio.h>
 #include <time.h>
 #include <unistd.h>
+
+_Static_assert(TR_MAX_OUTPUTS <= TR_INPUT_MAX_OUTPUTS, "Every captured output must support input");
 
 static volatile sig_atomic_t stopping;
 
@@ -82,12 +85,6 @@ static void removed(void *data, struct wl_registry *registry, uint32_t name) {
 }
 
 static const struct wl_registry_listener registry_events = {global, removed};
-
-static int64_t boot_ms(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_BOOTTIME, &ts);
-    return ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
 
 static bool publish(const char *json) {
     size_t n = strlen(json);
@@ -156,6 +153,11 @@ static bool deliver(struct bridge *b, struct delivery d) {
     char ack;
     return !atomic_load(&b->revoked) && send(b->replies, &d, sizeof(d), 0) == sizeof(d) &&
            read(b->replies, &ack, 1) == 1 && !atomic_load(&b->revoked);
+}
+
+/* Empty delivery requires a fresh guard check without publishing a record. */
+static bool guard_barrier(struct bridge *b) {
+    return deliver(b, (struct delivery){.data = ""});
 }
 
 static void reply(struct bridge *b, char *json) {
@@ -245,7 +247,7 @@ static const char *start_stream(struct bridge *b, const char *name) {
         struct pollfd fd = {v->wake, POLLIN, 0};
         if (boot_ms() >= deadline || poll(&fd, 1, 50) < 0) return "capture_failed";
     }
-    if (!deliver(b, (struct delivery){.data = ""})) return "session_failed";
+    if (!guard_barrier(b)) return "session_failed";
     if (b->control) {
         struct wl_display *input_display = wl_display_connect(NULL);
         if (!input_display) return "input_failed";
@@ -315,7 +317,7 @@ static const char *apply_input(struct bridge *b, json_t *array) {
     if (!in->bound_to_output) return "display_failed";
     if (wl_display_get_error(in->display)) return "input_failed";
     // Acknowledge only after another guard check, including queued lock events.
-    if (!deliver(b, (struct delivery){.data = ""})) return "session_failed";
+    if (!guard_barrier(b)) return "session_failed";
     const char *error = stream_error(b);
     if (error) return error;
     pthread_mutex_lock(&b->input_mu);
@@ -388,9 +390,7 @@ static const char *mutate(struct bridge *b, uint32_t id, const char *op, json_t 
     // the selected output even when validation fails before the IPC call.
     if (!create && viewing_owned(b) && !stop_stream(b)) return "input_failed";
     int scale = hidpi ? 2 : 1;
-    if (!remove && (width < 640 || width > 7680 / scale || height < 480 || height > 4320 / scale))
-        return output_failure(b, id, OUTPUT_INVALID);
-    if (!deliver(b, (struct delivery){.data = ""})) return "session_failed";
+    if (!guard_barrier(b)) return "session_failed";
     enum output_result rc;
     bool fresh = create && !b->lease;
     if (create) {
@@ -432,6 +432,12 @@ static const char *mutate(struct bridge *b, uint32_t id, const char *op, json_t 
     return NULL;
 }
 
+static void request_keyframe(struct bridge *b) {
+    if (!b->session) return;
+    atomic_store(&b->session->force_idr, true);
+    tr_capture_request_settle(b->video.cap);
+}
+
 static const char *command(struct bridge *b, json_t *obj, uint32_t *last) {
     const char *type, *op, *name = NULL;
     if (!json_unpack(obj, "{s:s!}", "t", &type) && !strcmp(type, "reset")) {
@@ -464,17 +470,11 @@ static const char *command(struct bridge *b, json_t *obj, uint32_t *last) {
         if (!json) return "read_failed";
         deliver(b, (struct delivery){.data = json});
         free(json);
-        if (b->session) {
-            atomic_store(&b->session->force_idr, true);
-            tr_capture_request_settle(b->video.cap);
-        }
+        request_keyframe(b);
         return NULL;
     }
     if (!json_unpack(obj, "{s:s!}", "t", &type) && !strcmp(type, "idr")) {
-        if (b->session) {
-            atomic_store(&b->session->force_idr, true);
-            tr_capture_request_settle(b->video.cap);
-        }
+        request_keyframe(b);
         return NULL;
     }
     json_t *body = NULL;
@@ -484,10 +484,8 @@ static const char *command(struct bridge *b, json_t *obj, uint32_t *last) {
         if (!strcmp(type, "input")) return apply_input(b, body);
         if (body) return "protocol_failed";
         if (!strcmp(type, "presented")) b->presented = b->key_sent;
-        else if (!strcmp(type, "idr")) {
-            atomic_store(&b->session->force_idr, true);
-            tr_capture_request_settle(b->video.cap);
-        } else return "protocol_failed";
+        else if (!strcmp(type, "idr")) request_keyframe(b);
+        else return "protocol_failed";
         return NULL;
     }
     json_int_t id;
@@ -568,7 +566,7 @@ static const char *command(struct bridge *b, json_t *obj, uint32_t *last) {
     }
     bool found = false;
     for (int i = 0; i < n; i++) if (!strcmp(name, list[i].id)) found = true;
-    if (!deliver(b, (struct delivery){.data = ""})) return "session_failed";
+    if (!guard_barrier(b)) return "session_failed";
     const char *error = found && (!b->pin || !strcmp(name, b->pin))
                       ? start_stream(b, name) : "display_failed";
     if (!error && viewing_owned(b)) {

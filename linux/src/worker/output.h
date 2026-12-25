@@ -20,10 +20,10 @@ enum output_result {
  * sessions. Keep the session alive until output_free, even after failure.
  * Width/height are logical, scale is 1 or 2. */
 enum output_result output_create(struct output_lease **slot, struct session *session,
-                                 int width, int height, int scale);
+                                 int64_t width, int64_t height, int scale);
 enum output_result output_inspect(struct output_lease *lease, struct output_info *info);
 enum output_result output_resize(struct output_lease *lease, const char *id,
-                                 int width, int height, int scale);
+                                 int64_t width, int64_t height, int scale);
 enum output_result output_remove(struct output_lease **slot, const char *id);
 /* Local teardown only, including after lock. A failed cleanup retains the
  * lease for a bounded retry. Free only after reporting any remaining error. */
