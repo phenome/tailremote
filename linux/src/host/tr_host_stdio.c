@@ -1,4 +1,5 @@
 #include "tr_host_internal.h"
+#include "private_aux_internal.h"
 #include "capture/tr_capture_internal.h"
 #include "worker/deadline.h"
 #include "worker/output.h"
@@ -31,6 +32,7 @@ static void terminate(int sig) {
 }
 
 struct bridge {
+    struct private_aux aux;
     pthread_t worker;
     int guard_fd;
     atomic_bool revoked;
@@ -122,6 +124,12 @@ static char *status_result(uint32_t id, tr_display_t *list, int count, struct br
         tr_jb_kv_str(&jb, "error", "Could not read displays");
     } else {
         tr_jb_kv_str(&jb, "platform", "linux");
+        tr_jb_kv_obj_begin(&jb, "aux");
+        tr_jb_kv_int(&jb, "v", 1);
+        tr_jb_kv_bool(&jb, "audio", b->aux.grants & PRIVATE_AUDIO);
+        tr_jb_kv_bool(&jb, "clipboard", private_clipboard(&b->aux));
+        tr_jb_kv_bool(&jb, "files", b->aux.grants & PRIVATE_FILE);
+        tr_jb_obj_end(&jb);
         if (b->session) {
             tr_jb_kv_str(&jb, "displayID", b->session->display_id);
             tr_jb_kv_str(&jb, "sessionID", b->session->id);
@@ -179,6 +187,7 @@ static void result(struct bridge *b, uint32_t id, int status, json_t *body) {
 
 static bool stop_stream(struct bridge *b) {
     if (!b->session) return true;
+    private_reset(&b->aux, false);
     pthread_mutex_lock(&b->input_mu);
     b->active_input = NULL;
     pthread_mutex_unlock(&b->input_mu);
@@ -459,6 +468,7 @@ static const char *command(struct bridge *b, json_t *obj, uint32_t *last) {
     const char *type, *op, *name = NULL;
     if (!json_unpack(obj, "{s:s!}", "t", &type) && !strcmp(type, "reset")) {
         if (b->session) {
+            private_reset(&b->aux, false);
             b->presented = b->key_sent = false;
             b->resuming = true;
             pthread_mutex_lock(&b->input_mu);
@@ -500,8 +510,10 @@ static const char *command(struct bridge *b, json_t *obj, uint32_t *last) {
         if (epoch != b->epoch || !b->session) return NULL;
         if (!strcmp(type, "input")) return apply_input(b, body);
         if (body) return "protocol_failed";
-        if (!strcmp(type, "presented")) b->presented = b->key_sent;
-        else if (!strcmp(type, "idr")) request_keyframe(b);
+        if (!strcmp(type, "presented")) {
+            b->presented = b->key_sent && !b->resuming;
+            if (b->presented) private_present(&b->aux, b->epoch);
+        } else if (!strcmp(type, "idr")) request_keyframe(b);
         else return "protocol_failed";
         return NULL;
     }
@@ -653,8 +665,9 @@ static const char *serve(struct bridge *b) {
     struct video *v = &b->video;
     for (;;) {
         if (atomic_load(&b->revoked)) return NULL;
-        struct pollfd fds[] = {{0, POLLIN, 0}, {b->session ? v->wake : -1, POLLIN, 0}};
-        if (poll(fds, 2, 50) < 0) return "read_failed";
+        struct pollfd fds[] = {{0, POLLIN, 0}, {b->session ? v->wake : -1, POLLIN, 0},
+                               {b->aux.wake, POLLIN, 0}};
+        if (poll(fds, 3, 50) < 0) return "read_failed";
         if (b->session) {
             if (viewing_owned(b) && boot_ms() >= verify_at) {
                 struct output_info info;
@@ -675,19 +688,37 @@ static const char *serve(struct bridge *b) {
         }
         if (fds[0].revents) {
             uint32_t length;
-            char buf[1025];
+            char buf[12289];
             if (!read_all(b, &length, 4)) return "read_failed";
             length = ntohl(length);
             if (length < 2 || length > sizeof(buf) || !read_all(b, buf, length) || buf[0] != 1)
                 return "protocol_failed";
             json_t *obj = json_loadb(buf + 1, length - 1, JSON_REJECT_DUPLICATES, NULL);
-            const char *error = command(b, obj, &last);
+            const char *type = json_string_value(json_object_get(obj, "t"));
+            const char *error = NULL;
+            if (type && !strcmp(type, "aux")) {
+                // Selection loss may race an already authenticated command.
+                if (b->presented && b->key_sent && !b->resuming &&
+                    json_integer_value(json_object_get(obj, "epoch")) == b->epoch &&
+                    (!guard_barrier(b) || !private_receive(&b->aux, obj, length - 1)))
+                    error = "protocol_failed";
+            } else {
+                error = length > 1025 ? "protocol_failed" : command(b, obj, &last);
+            }
             json_decref(obj);
             if (error) error = handle_stream_error(b, error);
             if (error) return error;
-            continue;
         }
-        if (fds[1].revents) {
+        if (fds[2].revents) {
+            size_t size;
+            char *record = private_pop(&b->aux, &size);
+            if (record) {
+                bool sent = deliver(b, (struct delivery){.data = record, .size = size});
+                free(record);
+                if (!sent) return NULL;
+            }
+        }
+        if (fds[1].revents && b->session && v->wake == fds[1].fd) {
             eventfd_t count;
             eventfd_read(v->wake, &count);
             struct record *r = atomic_load(&v->pending);
@@ -715,6 +746,7 @@ static void *run(void *data) {
         sd_bus_set_method_call_timeout(b->owner.bus, 80000) >= 0) error = serve(b);
     if (error) deliver(b, (struct delivery){.error = error});
     stop_stream(b);
+    private_reset(&b->aux, true);
     if (b->lease) {
         enum output_result rc = output_cleanup(&b->lease);
         if (rc == OUTPUT_READ_FAILED || rc == OUTPUT_REMOVE_FAILED || rc == OUTPUT_UNKNOWN)
@@ -741,6 +773,10 @@ static const char *guard(struct bridge *b, struct wl_display *dpy, bool control)
     char reply[128];
     snprintf(reply, sizeof(reply), "{\"t\":\"bridge\",\"v\":2,\"control\":%s,\"pinned\":%s}",
              control ? "true" : "false", b->pin ? "true" : "false");
+    if (b->aux.grants & ~PRIVATE_CONTROL) {
+        size_t end = strlen(reply) - 1;
+        snprintf(reply + end, sizeof(reply) - end, ",\"aux\":1,\"mask\":%u}", b->aux.grants);
+    }
     struct pollfd fds[] = {{0, 0, 0}, {1, 0, 0}, {wl_display_get_fd(dpy), POLLIN, 0},
                            {pair[0], POLLIN, 0}};
     struct delivery d = {.data = reply};
@@ -803,8 +839,17 @@ int tr_host_stdio(int argc, char **argv) {
         argc -= 2;
         argv += 2;
     }
-    bool control = argc == 1 && !strcmp(argv[0], "--control");
-    if (argc && !control) return 1;
+    bool control = argc && !strcmp(argv[0], "--control");
+    if (control) { argv++; argc--; }
+    unsigned grants = control ? PRIVATE_CONTROL : 0;
+    if (argc) {
+        if (argc != 2 || strcmp(argv[0], "--aux-v1") || !*argv[1] ||
+            strlen(argv[1]) > 2 || strspn(argv[1], "0123456789") != strlen(argv[1])) return 1;
+        grants = (unsigned)atoi(argv[1]);
+        if (grants < 2 || (grants & PRIVATE_CONTROL) != control) return 1;
+    }
+    // Register built-in tracks before accepting any auxiliary grant.
+    if (!private_init(&b.aux, &b.revoked, grants)) return 1;
     const char *socket = getenv("WAYLAND_DISPLAY");
     struct wl_display *dpy = geteuid() && socket && *socket && !getenv("WAYLAND_SOCKET")
                            ? wl_display_connect(NULL) : NULL;

@@ -58,6 +58,10 @@ func (s *slowRelay) Send(r wire.Record) error {
 
 // Re-execute the test binary at the public adjacent-worker boundary.
 func TestMain(m *testing.M) {
+	if len(os.Args) == 4 && os.Args[1] == "--tailcat-stdio" && os.Args[2] == "--aux-v1" && os.Args[3] == "2" {
+		runAuxWorker()
+		os.Exit(0)
+	}
 	bridge := len(os.Args) == 4 && os.Args[1] == "--tailcat-stdio"
 	if bridge {
 		os.Args = os.Args[1:]
@@ -137,7 +141,7 @@ func TestSlowRelay(t *testing.T) {
 				terminal: make(chan struct{}, 1),
 			}
 			done := make(chan error, 1)
-			go func() { done <- desktop(ctx, relay, mode, false) }()
+			go func() { done <- desktop(ctx, relay, mode, 0) }()
 			frame := func(seq uint32) {
 				t.Helper()
 				select {

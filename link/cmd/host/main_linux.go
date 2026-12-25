@@ -60,10 +60,10 @@ func run() error {
 		display = value
 		return nil
 	})
-	control := flag.Bool("control", false, "allow control of your entire session")
+	g := registerGrants(flag.CommandLine, protocol.bridge)
 	if protocol.bridge {
 		flag.Usage = func() {
-			fmt.Fprintln(flag.CommandLine.Output(), "Usage: tailremote [--display OUTPUT] [--control]")
+			fmt.Fprintln(flag.CommandLine.Output(), "Usage: tailremote [--display OUTPUT] [--control] [--audio] [--clipboard] [--files] [--full-access]")
 			fmt.Fprintln(flag.CommandLine.Output(), "Choose any display and manage one temporary display in the browser.")
 			fmt.Fprintln(flag.CommandLine.Output(), "With --display, only that output is available and temporary displays are disabled.")
 			fmt.Fprintln(flag.CommandLine.Output(), "View only by default. For LAN or Tailscale, see tailremote-host --help.")
@@ -80,7 +80,7 @@ func run() error {
 		return errors.New("The preview requires --display OUTPUT.")
 	}
 	if os.Geteuid() == 0 || flag.NArg() != 0 {
-		return errors.New("Run as your desktop user with optional --display OUTPUT and --control.")
+		return errors.New("Run as your desktop user. See --help for supported options.")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
@@ -104,8 +104,11 @@ func run() error {
 	var code [32]byte
 	rand.Read(code[:])
 	rights := "view only"
-	if *control {
+	if g.has(controlGrant) {
 		rights = "control of the entire session"
+	}
+	if protocol.bridge {
+		rights = g.description()
 	}
 	scope := "only " + display + " (no temporary display)"
 	if display == "" {
@@ -125,5 +128,5 @@ func run() error {
 	if _, err = fmt.Fprintln(tty, "Paired. Ctrl+C to stop."); err != nil {
 		return deliveryFailed
 	}
-	return session(ctx, conn, display, *control)
+	return session(ctx, conn, display, *g)
 }

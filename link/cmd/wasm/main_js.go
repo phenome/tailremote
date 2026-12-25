@@ -54,7 +54,7 @@ func open(_ js.Value, args []js.Value) any {
 	queue := make(chan string, 32)
 	send := js.FuncOf(func(_ js.Value, a []js.Value) any {
 		msg := a[0].String()
-		if len(msg) > wire.MaxJSON {
+		if len(msg) > wire.MaxJSON || len(a) > 1 && a[1].Truthy() && len(queue) >= 24 {
 			return false
 		}
 		select {

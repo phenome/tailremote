@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"net"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -25,18 +26,26 @@ type Link struct {
 	cancel   context.CancelFunc
 	incoming chan []byte
 	writes   chan write
+	active   atomic.Pointer[webrtc.DataChannel]
 }
 
 // Open must follow the paired record. Closing the link also closes relay.
 func Open(parent context.Context, relay net.Conn, control, bridge bool) *Link {
 	ctx, cancel := context.WithCancel(parent)
-	l := &Link{ctx, cancel, make(chan []byte, 64), make(chan write)}
+	l := &Link{ctx: ctx, cancel: cancel, incoming: make(chan []byte, 64), writes: make(chan write)}
 	context.AfterFunc(ctx, func() { relay.Close() })
 	go l.run(relay, control, bridge)
 	return l
 }
 
 func (l *Link) Close() error { l.cancel(); return nil }
+
+// Leave room for the next video frame and terminal notifications. A full
+// SCTP buffer delays auxiliary production without initiating fallback.
+func (l *Link) AuxReady() bool {
+	dc := l.active.Load()
+	return dc == nil || dc.BufferedAmount() < 256*1024
+}
 
 func (l *Link) Read() ([]byte, error) {
 	select {
@@ -157,6 +166,7 @@ func (l *Link) run(relay net.Conn, control, bridge bool) {
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
 	stop := func() {
+		l.active.Store(nil)
 		if pc != nil {
 			pc.Close()
 			pc = nil
@@ -260,6 +270,7 @@ func (l *Link) run(relay net.Conn, control, bridge bool) {
 					continue
 				}
 				active = true
+				l.active.Store(dc)
 				reset()
 				if dc.SendText(`{"t":"direct"}`) != nil {
 					fallback()

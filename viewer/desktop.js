@@ -58,7 +58,8 @@ function openDesktop(control, send, fail) {
       context.drawImage(frame, 0, 0)
       if (!canvas.hidden) return
       clearTimeout(timer)
-      document.querySelector('#grant').textContent = control ? 'Control' : 'View only'
+      document.querySelector('#grant').textContent = (control ? 'Control' : 'View only') +
+        ' · Update the host for sound, clipboard and files'
       shell.classList.add('live')
       canvas.hidden = details.hidden = false
       status.textContent = control ? 'Click the desktop to use your keyboard.' : 'Viewing desktop'

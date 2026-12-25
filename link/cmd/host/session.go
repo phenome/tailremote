@@ -6,11 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
+	"sync/atomic"
 	"time"
 
 	strict "github.com/go-json-experiment/json"
 	"github.com/phenome/tailremote/link/internal/direct"
 	"github.com/phenome/tailremote/link/internal/wire"
+	"golang.org/x/time/rate"
 )
 
 // stream is owned exclusively by desktop after the paired response.
@@ -22,7 +25,8 @@ type stream interface {
 	Close() error
 }
 
-func session(parent context.Context, c net.Conn, display string, control bool) error {
+func session(parent context.Context, c net.Conn, display string, g grants) error {
+	control := g.has(controlGrant)
 	ctx, cancel := context.WithTimeout(parent, time.Hour)
 	defer cancel()
 	ends, _ := ctx.Deadline()
@@ -30,10 +34,11 @@ func session(parent context.Context, c net.Conn, display string, control bool) e
 	if wire.Control(fmt.Sprintf(`{"t":"paired","ends":%d}`, ends.Unix())).Write(c) != nil {
 		return errors.New("Pairing response write failed.")
 	}
-	return desktop(ctx, direct.Open(ctx, c, control, protocol.bridge), display, control)
+	return desktop(ctx, direct.Open(ctx, c, control, protocol.bridge), display, g)
 }
 
-func desktop(parent context.Context, path stream, display string, control bool) error {
+func desktop(parent context.Context, path stream, display string, g grants) error {
+	control := g.has(controlGrant)
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 
@@ -83,7 +88,7 @@ func desktop(parent context.Context, path stream, display string, control bool) 
 			return fmt.Errorf("Desktop error (%s).", code)
 		}
 	}
-	w, err := launch(ctx, display, control)
+	w, err := launch(ctx, display, g)
 	if err != nil {
 		defer path.Close()
 		return report("worker_failed")
@@ -94,6 +99,47 @@ func desktop(parent context.Context, path stream, display string, control bool) 
 		path.Close()
 		w.stop()
 	}()
+	// Keep the path reader interruptible during large worker pipe writes.
+	type command struct {
+		body  string
+		route uint64
+	}
+	var route atomic.Uint64
+	route.Store(1)
+	commands := make(chan command, 32)
+	pipeFailed := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case cmd := <-commands:
+				// Only display RPCs are reconciled across routes. Never replay
+				// buffered input or auxiliary commands on a fresh selection.
+				if cmd.route != 0 && cmd.route != route.Load() {
+					continue
+				}
+				msg := cmd.body
+				w.input.SetWriteDeadline(time.Now().Add(time.Second))
+				if wire.WriteControl(w.input, []byte(msg)) != nil {
+					close(pipeFailed)
+					return
+				}
+			}
+		}
+	}()
+	queue := func(msg string, scoped bool) bool {
+		cmd := command{body: msg}
+		if scoped {
+			cmd.route = route.Load()
+		}
+		select {
+		case commands <- cmd:
+			return true
+		default:
+			return false
+		}
+	}
 	// Exactly one write in flight. Never wait on a video send in the input loop.
 	sent := make(chan error, 1)
 	busy := false
@@ -108,6 +154,9 @@ func desktop(parent context.Context, path stream, display string, control bool) 
 		}()
 	}
 	fail := func(code string) error {
+		if code == "version_mismatch" {
+			fmt.Fprintln(os.Stderr, "Launcher and host versions differ. Use both files from the same package.")
+		}
 		w.input.Close()
 		if busy && !protocol.bridge {
 			return fmt.Errorf("Desktop error (%s).", code)
@@ -137,6 +186,12 @@ func desktop(parent context.Context, path stream, display string, control bool) 
 	ready, ping := false, false
 	var lastID uint32
 	var pending bool
+	var op string
+	var epoch, presented, audioID uint32
+	pressure, _ := path.(interface{ AuxReady() bool })
+	var negotiated bool
+	bulk := rate.NewLimiter(128, 8)
+	probes := rate.NewLimiter(10, 4)
 	var count int
 	window := time.Now()
 	for {
@@ -148,7 +203,8 @@ func desktop(parent context.Context, path stream, display string, control bool) 
 		if ctx.Err() != nil {
 			return nil
 		}
-		var frames <-chan wire.Record
+		var frames, aux <-chan wire.Record
+		var retry <-chan time.Time
 		var needIDR <-chan struct{}
 		if ready && !busy && ping {
 			write(wire.Control(`{"t":"ping"}`))
@@ -156,6 +212,11 @@ func desktop(parent context.Context, path stream, display string, control bool) 
 		}
 		if ready && !busy {
 			frames = w.frames
+			if g&^controlGrant != 0 && pressure != nil && !pressure.AuxReady() {
+				retry = time.After(10 * time.Millisecond)
+			} else {
+				aux = w.aux
+			}
 			needIDR = w.needIDR
 		}
 		select {
@@ -163,6 +224,8 @@ func desktop(parent context.Context, path stream, display string, control bool) 
 			return nil
 		case code := <-w.failed:
 			return fail(code)
+		case <-pipeFailed:
+			return fail("write_failed")
 		case <-startup.C:
 			return fail("startup_timeout")
 		case hello := <-started:
@@ -172,15 +235,33 @@ func desktop(parent context.Context, path stream, display string, control bool) 
 			write(hello)
 		case <-needIDR:
 			// Wait for the previous write before asking for a recovery frame.
-			w.input.SetWriteDeadline(time.Now().Add(time.Second))
-			if wire.Control(`{"t":"idr"}`).Write(w.input) != nil {
+			if !queue(`{"t":"idr"}`, true) {
 				return fail("write_failed")
+			}
+		case <-retry:
+			continue
+		case r := <-aux:
+			var a struct {
+				Epoch uint32 `json:"epoch"`
+				ID    uint32 `json:"id"`
+				Op    string `json:"op"`
+			}
+			if strict.Unmarshal(r.Body, &a) != nil {
+				return fail("protocol_failed")
+			}
+			if a.Epoch == presented && (a.Op != "packet" || a.ID == audioID) {
+				write(r)
 			}
 		case r := <-frames:
 			if protocol.bridge && r.Kind == wire.JSON {
 				var result struct {
-					ID uint32 `json:"id"`
-					T  string `json:"t"`
+					ID     uint32 `json:"id"`
+					T      string `json:"t"`
+					Status int    `json:"status"`
+					Epoch  uint32 `json:"epoch"`
+					Body   struct {
+						Epoch uint32 `json:"epoch"`
+					} `json:"body"`
 				}
 				if strict.Unmarshal(r.Body, &result) != nil {
 					return fail("protocol_failed")
@@ -190,6 +271,19 @@ func desktop(parent context.Context, path stream, display string, control bool) 
 						return fail("protocol_failed")
 					}
 					pending = false
+					if op == "status" && result.Status == 200 {
+						if !validStatus(r.Body, g) {
+							return fail("version_mismatch")
+						}
+						negotiated = true
+					}
+					if op == "select" && result.Status == 200 {
+						epoch = result.Body.Epoch
+					}
+				} else if result.T == "sync" {
+					epoch = result.Epoch
+				} else if result.T == "display_lost" {
+					epoch, presented = 0, 0
 				}
 			}
 			write(r)
@@ -219,8 +313,9 @@ func desktop(parent context.Context, path stream, display string, control bool) 
 				if !protocol.bridge {
 					return fail("protocol_failed")
 				}
-				w.input.SetWriteDeadline(time.Now().Add(time.Second))
-				if wire.Control(`{"t":"reset"}`).Write(w.input) != nil {
+				epoch, presented = 0, 0
+				route.Add(1)
+				if !queue(`{"t":"reset"}`, false) {
 					return fail("write_failed")
 				}
 			case `{"t":"bye"}`:
@@ -234,23 +329,70 @@ func desktop(parent context.Context, path stream, display string, control bool) 
 				if w.revoked.Load() {
 					return fail(<-w.failed)
 				}
+				scoped := false
 				if protocol.bridge {
+					var head struct {
+						T     string `json:"t"`
+						Op    string `json:"op"`
+						Epoch uint32 `json:"epoch"`
+					}
+					if len(msg) > 12288 || strict.Unmarshal([]byte(msg), &head) != nil {
+						return fail("protocol_failed")
+					}
+					if head.T == "aux" {
+						a, ok := parseAux([]byte(msg), false)
+						if !ok || !negotiated {
+							return fail("protocol_failed")
+						}
+						if a.Epoch != presented {
+							continue
+						}
+						if !a.allowed(g) {
+							select {
+							case w.aux <- a.denial():
+							default:
+								return fail("protocol_failed")
+							}
+							continue
+						}
+						if a.Lane == "audio" {
+							if a.Op == "start" {
+								audioID = a.ID
+							} else if a.ID == audioID {
+								audioID = 0
+							}
+						}
+						if (a.Op == "chunk" || a.Op == "ack") && !bulk.Allow() || a.Lane == "probe" && !probes.Allow() {
+							return fail("protocol_failed")
+						}
+						if !queue(msg, true) {
+							return fail("write_failed")
+						}
+						continue
+					}
 					body, id, code := bridgeCommand(msg, control)
 					if code != "" {
 						return fail(code)
 					}
+					if head.T == "presented" && head.Epoch == epoch {
+						presented = epoch
+					}
 					if id != 0 {
+						op = head.Op
+						if op == "select" || op == "stop" {
+							epoch, presented = 0, 0
+						}
 						if pending || id <= lastID {
 							return fail("protocol_failed")
 						}
 						lastID, pending = id, true
 					}
+					scoped = id == 0
 					msg = body
 				} else if code := validate(msg, control); code != "" {
 					return fail(code)
 				}
-				w.input.SetWriteDeadline(time.Now().Add(time.Second))
-				if wire.WriteControl(w.input, []byte(msg)) != nil {
+				if !queue(msg, scoped) {
 					return fail("write_failed")
 				}
 			}

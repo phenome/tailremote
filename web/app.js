@@ -1,3 +1,4 @@
+import { privateAux } from './private-aux.js';
 import { api, privateTransport } from './api.js';
 import { setAudioOffer } from './codec.js';
 import { resolveOfferMaxSize, sameOfferMaxSize, viewerMatchTarget } from './display-mode.js';
@@ -65,7 +66,7 @@ function viewerSwitcher(options) {
 const privateTemplate = $('tailcatViewer');
 if (!privateTemplate) startViewer();
 
-export function openPrivateViewer(send, fail, disconnect, grant, upgrade) {
+export function openPrivateViewer(send, fail, disconnect, grant, upgrade, trySend) {
   const transport = privateTransport(send, fail, () => {
     title.textContent = 'Display result unknown. Checking host…';
     if (!panel.open) panel.show();
@@ -86,8 +87,16 @@ export function openPrivateViewer(send, fail, disconnect, grant, upgrade) {
   title.textContent = 'Displays';
   const permissions = document.createElement('p');
   permissions.className = 'sub';
-  permissions.textContent = [grant.control ? 'Control permitted' : 'View only',
-    grant.pinned ? 'One display permitted' : 'All displays permitted'].join(' · ');
+  function showGrants(caps) {
+    const rights = [grant.control ? 'Control permitted' : 'Keyboard and pointer off',
+      grant.pinned ? 'One display permitted' : 'All displays permitted'];
+    if (caps?.v === 1) {
+      rights.push(caps.audio ? 'Sound permitted' : 'Sound not permitted',
+        caps.clipboard ? 'Clipboard permitted' : 'Clipboard not permitted',
+        caps.files ? 'File sharing permitted' : 'File sharing not permitted');
+    } else rights.push('Sound, clipboard and file sharing unavailable. Update the host.');
+    permissions.textContent = rights.join(' · ');
+  }
   panel.prepend(title, permissions);
   const end = document.createElement('button');
   end.textContent = 'Disconnect';
@@ -99,23 +108,31 @@ export function openPrivateViewer(send, fail, disconnect, grant, upgrade) {
   const video = $('screen');
   const touchViewer = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
   document.body.classList.toggle('touch-mode', touchViewer);
-  const zoom = touchViewer ? createZoom(stage, video) : createDesktopView(stage, video, $('desktopExtent'), () => 1);
+  let zoom;
   const prefs = { touch: 'mouse', dataSaver: false, hud: false };
-  let input, host;
-  const media = privateVideo(video, send, fail, grant.control, () => input?.releaseAll(false));
-  input = viewerInput({
-    stage, zoom, touchViewer,
-    getHost: () => host, mode: () => prefs.touch, getSwapCtrlCmd: () => false,
-    // Linux repeats held keys. Ignore repeats before tracking a down, even after a route reset.
-    acceptKey: (code, repeat) => !repeat && window.supportsPrivateKey(code),
-    send: media.input, cancelPending: media.cancelPending,
-  });
-  const mobile = installMobileUI({
-    touchViewer: touchViewer && grant.control, zoom, input, getHost: () => host, getPrefs: () => prefs,
-    save() {}, closePanel: () => panel.close(), restoreStageFocus: () => stage.focus(),
-  });
-  $('mouseButton').hidden = !grant.control || !touchViewer;
+  let input, host, mobile;
   const toolbar = $('toolbar');
+  const aux = privateAux({
+    root, toolbar, stage, video, control: grant.control, input: event => media.input(event),
+  }, trySend, fail);
+  const media = privateVideo(video, send, fail, grant.control, () => input?.releaseAll(false), aux);
+  function initializeInput() {
+    if (input) return;
+    zoom = touchViewer ? createZoom(stage, video) : createDesktopView(stage, video, $('desktopExtent'), () => 1);
+    input = viewerInput({
+      ...aux.inputHooks(),
+      stage, zoom, touchViewer,
+      getHost: () => host, mode: () => prefs.touch, getSwapCtrlCmd: () => false,
+      // Linux repeats held keys. Ignore repeats before tracking a down, even after a route reset.
+      acceptKey: (code, repeat) => !repeat && window.supportsPrivateKey(code),
+      send: media.input, cancelPending: media.cancelPending,
+    });
+    mobile = installMobileUI({
+      touchViewer: touchViewer && grant.control, zoom, input, getHost: () => host, getPrefs: () => prefs,
+      save() {}, closePanel: () => panel.close(), restoreStageFocus: () => stage.focus(),
+    });
+  }
+  $('mouseButton').hidden = !grant.control || !touchViewer;
   for (const id of ['sound', 'pinBarButton', 'revealBar', 'connection']) $(id).hidden = true;
   const route = document.createElement('span');
   route.className = 'privateRoute';
@@ -162,6 +179,7 @@ export function openPrivateViewer(send, fail, disconnect, grant, upgrade) {
   $('full').onclick = () => document.fullscreenElement ? document.exitFullscreen() : root.requestFullscreen();
   stage.addEventListener('pointerdown', () => { if (panel.open) closePanel(); });
   $('qualityButton').onclick = () => {
+    if (!input) return;
     if (panel.open && panel.dataset.kind === 'stream') return closePanel();
     clearTimeout(timer);
     refreshID++;
@@ -250,6 +268,10 @@ export function openPrivateViewer(send, fail, disconnect, grant, upgrade) {
     try {
       const status = await transport.call('status');
       if (!root.isConnected || generation !== refreshID) return;
+      aux.configure(status.aux);
+      if (!root.isConnected) return;
+      showGrants(status.aux);
+      initializeInput();
       host = status;
       switcher.refresh();
       title.textContent = 'Displays';
@@ -269,7 +291,7 @@ export function openPrivateViewer(send, fail, disconnect, grant, upgrade) {
     if (root.isConnected) refresh().catch(() => fail('read_failed'));
   });
   function synchronize(label) {
-    media.clear();
+    media.clear('route');
     transport.pause();
     syncing = true;
     route.textContent = label;
@@ -280,6 +302,7 @@ export function openPrivateViewer(send, fail, disconnect, grant, upgrade) {
   return {
     route: synchronize,
     receive(msg) {
+      if (msg.t === 'aux') return aux.receive(msg);
       if (msg.t === 'display_lost') {
         if (!switching) switchFailed(msg.error);
         return;
@@ -302,7 +325,9 @@ export function openPrivateViewer(send, fail, disconnect, grant, upgrade) {
       clearInterval(statsTimer);
       disposeModes?.();
       transport.close();
+      aux.close();
       media.clear();
+      video.removeEventListener('playing', upgrade);
       document.body.classList.remove('view-mode', 'touch-mode');
       root.remove();
       style.onerror = null;

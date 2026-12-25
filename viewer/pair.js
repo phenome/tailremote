@@ -16,6 +16,7 @@
     expired: 'Link expired. Create a new link.',
     unreachable: 'Cannot reach host or relay.',
     lost: 'Connection lost. Sharing stopped.',
+    version_mismatch: 'Launcher and host versions differ. Use both files from the same package.',
     worker_failed: 'Could not start the desktop worker.',
     startup_timeout: 'Desktop startup timed out.',
     display_failed: 'Selected display unavailable.',
@@ -94,9 +95,10 @@
           if (!loading) return
           loading = false
           document.querySelector('.shell').hidden = true
-          bridge = openPrivateViewer(send, fail, () => disconnect.click(), msg, () => channel.upgrade())
+          bridge = openPrivateViewer(send, fail, () => disconnect.click(), msg, () => channel.upgrade(),
+            raw => channel?.trySendBulk(raw) ?? false)
         }).catch(() => fail('load'))
-      } else if (['result', 'sync', 'display_lost'].includes(msg.t) && bridge) {
+      } else if (['result', 'sync', 'display_lost', 'aux'].includes(msg.t) && bridge) {
         bridge.receive(msg)
       } else if (msg.t === 'ready' && typeof msg.control === 'boolean' && !desktop && !loading && !bridge) {
         status.textContent = 'Paired. Waiting for video…'
