@@ -184,7 +184,7 @@ typedef struct {
 
 enum {
     TR_PANEL_DEFAULT_W = 460,
-    TR_PANEL_MIN_W     = 380,
+    TR_PANEL_MIN_W     = 430,
     TR_PANEL_MAX_W     = 560,
     TR_PANEL_DEFAULT_H = 532,
     TR_PANEL_MIN_H     = 448,
@@ -194,6 +194,7 @@ enum {
     TR_CARD_RADIUS     = 14,
     TR_CARD_PAD        = 16,
     TR_QR_SIZE         = 88,
+    TR_TAILCAT_QR_SIZE = 176, /* its link is much longer */
     TR_HEADER_H        = 46,
     TR_FOOTER_H        = 42,
     TR_PEERS_PAD_Y     = 4,
@@ -214,6 +215,7 @@ typedef enum {
     TR_HIT_HEADER_DRAG,
     TR_HIT_TAB_TAILSCALE,
     TR_HIT_TAB_DIRECT,
+    TR_HIT_TAB_TAILCAT,
     TR_HIT_CLOSE_BTN,
     TR_HIT_COPY_BTN,
     TR_HIT_AI_FIX,
@@ -252,11 +254,12 @@ typedef struct {
     tr_rect_t seg_track;
     tr_rect_t tab_tailscale;
     tr_rect_t tab_direct;
+    tr_rect_t tab_tailcat;
     tr_rect_t close_btn;
 
     double share_title_y;
     tr_rect_t share_card;
-    /* Tailscale tab controls */
+    /* Tailscale and Tailcat tab controls */
     tr_rect_t qr_badge;
     tr_rect_t copy_btn;
     /* Direct Network (LAN / VPN) tab controls */

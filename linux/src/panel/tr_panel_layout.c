@@ -212,6 +212,8 @@ void tr_panel_preferred_size(const tr_panel_state_t *st, int *out_w, int *out_h)
     int share_h = TR_QR_SIZE + 2 * TR_CARD_PAD;
     if (st && st->share_tab == TR_TAB_DIRECT) {
         share_h = st->direct_enabled ? (67 + TR_CARD_PAD + TR_QR_SIZE + TR_CARD_PAD) : 72;
+    } else if (st && st->share_tab == TR_TAB_TAILCAT) {
+        share_h = TR_TAILCAT_QR_SIZE + 2 * TR_CARD_PAD;
     }
     int peers_y = 80 + share_h + 18 + 24;
     int peers_h = 72;
@@ -248,13 +250,15 @@ void tr_panel_compute_layout(int w, int h, const tr_panel_state_t *st, tr_layout
 
     /* 1. Fixed Header (46px): Left status pill | Center segmented tabs | Right close button */
     l->header = (tr_rect_t){ ox, oy, content_w, (double)TR_HEADER_H };
-    double seg_w = 184.0;
+    double seg_w = 244.0;
     double seg_h = 26.0;
     double seg_x = ox + floor((content_w - seg_w) * 0.5);
+    if (seg_x < ox + 136.0) seg_x = ox + 136.0; /* room for "1 connected" */
     double seg_y = oy + 10.0;
     l->seg_track = (tr_rect_t){ seg_x, seg_y, seg_w, seg_h };
-    l->tab_tailscale = (tr_rect_t){ seg_x + 2.0, seg_y + 2.0, 89.0, seg_h - 4.0 };
-    l->tab_direct = (tr_rect_t){ seg_x + 93.0, seg_y + 2.0, 89.0, seg_h - 4.0 };
+    l->tab_tailscale = (tr_rect_t){ seg_x + 2.0, seg_y + 2.0, 80.0, seg_h - 4.0 };
+    l->tab_direct = (tr_rect_t){ seg_x + 82.0, seg_y + 2.0, 84.0, seg_h - 4.0 };
+    l->tab_tailcat = (tr_rect_t){ seg_x + 166.0, seg_y + 2.0, 76.0, seg_h - 4.0 };
 
     if (st && st->server_decorations) {
         l->close_btn = (tr_rect_t){ 0.0, 0.0, 0.0, 0.0 };
@@ -266,7 +270,8 @@ void tr_panel_compute_layout(int w, int h, const tr_panel_state_t *st, tr_layout
     l->share_title_y = oy + 54.0;
     double share_y = oy + 80.0;
     double pad = (double)TR_CARD_PAD;
-    double qr_sz = (double)TR_QR_SIZE;
+    bool tailcat = st && st->share_tab == TR_TAB_TAILCAT;
+    double qr_sz = tailcat ? (double)TR_TAILCAT_QR_SIZE : (double)TR_QR_SIZE;
     double share_h = qr_sz + 2.0 * pad; /* 120px: exact 16px top/bottom/right around 88px QR */
     if (st && st->share_tab == TR_TAB_DIRECT) {
         /* Divider at y + 66.5 (bottom 67.0); QR zone below has exact 16px top/bottom/right around 88px QR */
@@ -274,7 +279,7 @@ void tr_panel_compute_layout(int w, int h, const tr_panel_state_t *st, tr_layout
     }
     l->share_card = (tr_rect_t){ ox + m, share_y, cw, share_h };
 
-    /* Tailscale Share Card controls */
+    /* Tailscale and Tailcat Share Card controls */
     l->qr_badge = (tr_rect_t){
         l->share_card.x + l->share_card.w - pad - qr_sz,
         l->share_card.y + pad,
@@ -284,8 +289,8 @@ void tr_panel_compute_layout(int w, int h, const tr_panel_state_t *st, tr_layout
     double ai_btn_w = (st && st->has_ai_cli) ? 122.0 : 158.0;
     l->copy_btn = (tr_rect_t){
         l->share_card.x + pad,
-        l->share_card.y + 70.0,
-        ts_ready ? 122.0 : ai_btn_w, 34.0
+        l->share_card.y + (tailcat ? 158.0 : 70.0),
+        (tailcat || ts_ready) ? 122.0 : ai_btn_w, 34.0
     };
 
     /* Direct Network (LAN / VPN) Share Card controls */
@@ -323,6 +328,11 @@ void tr_panel_compute_layout(int w, int h, const tr_panel_state_t *st, tr_layout
         l->direct_copy.y,
         34.0, 32.0
     };
+    if (tailcat) {
+        l->direct_rotate = l->copy_btn;
+        l->direct_rotate.w = 34.0;
+        if (st->tailcat_url[0]) l->direct_rotate.x += l->copy_btn.w + 8.0;
+    }
 
     /* 3. Footer Bar (bottom 44px) */
     l->footer = (tr_rect_t){ ox, oy + content_h - (double)TR_FOOTER_H, content_w, (double)TR_FOOTER_H };
@@ -446,6 +456,10 @@ tr_hit_t tr_panel_hit_test(const tr_layout_t *l, const tr_panel_state_t *st,
         h.kind = TR_HIT_TAB_DIRECT;
         return h;
     }
+    if (rect_contains(l->tab_tailcat, x, y)) {
+        h.kind = TR_HIT_TAB_TAILCAT;
+        return h;
+    }
     if (!st->server_decorations && rect_contains(l->header, x, y)) {
         h.kind = TR_HIT_HEADER_DRAG;
         return h;
@@ -459,6 +473,15 @@ tr_hit_t tr_panel_hit_test(const tr_layout_t *l, const tr_panel_state_t *st,
         }
         if (st->qr_valid && rect_contains(l->qr_badge, x, y)) {
             h.kind = TR_HIT_QR_BADGE;
+            return h;
+        }
+    } else if (st->share_tab == TR_TAB_TAILCAT) {
+        if (st->tailcat_url[0] && (rect_contains(l->copy_btn, x, y) || rect_contains(l->qr_badge, x, y))) {
+            h.kind = rect_contains(l->copy_btn, x, y) ? TR_HIT_COPY_BTN : TR_HIT_QR_BADGE;
+            return h;
+        }
+        if (st->host_running && rect_contains(l->direct_rotate, x, y)) {
+            h.kind = TR_HIT_DIRECT_ROTATE;
             return h;
         }
     } else {

@@ -223,11 +223,12 @@ static void action_ai_fix(tr_wl_panel_t *p) {
 }
 
 void tr_panel_action_copy_url(tr_wl_panel_t *p) {
-    if (!p->state.url[0]) {
+    const char *url = p->state.share_tab == TR_TAB_TAILCAT ? p->state.tailcat_url : p->state.url;
+    if (!url[0]) {
         tr_panel_show_toast(p, "No Share URL available", 1800);
         return;
     }
-    pid_t pid = tr_omarchy_copy_text_spawn(p->state.url);
+    pid_t pid = tr_omarchy_copy_text_spawn(url);
     if (pid > 0) {
         panel_track_clip_copy(p, pid, TR_CLIP_OP_SHARE_URL, 0, NULL);
     } else {
@@ -351,7 +352,10 @@ static void action_rotate_direct_token(tr_wl_panel_t *p) {
     }
     tr_panel_invalidate_refresh(p);
     tr_panel_update_direct_url_and_qr(&p->state);
-    tr_panel_show_toast(p, "Direct Network token rotated", 1600);
+    p->state.tailcat_url[0] = '\0';
+    p->state.tailcat_error[0] = '\0';
+    tr_panel_relayout(p);
+    tr_panel_show_toast(p, "LAN and Tailcat links replaced", 1600);
 }
 
 typedef struct {
@@ -575,14 +579,21 @@ void tr_panel_handle_click(tr_wl_panel_t *p, tr_hit_t hit) {
     case TR_HIT_TAB_TAILSCALE:
         if (p->state.share_tab != TR_TAB_TAILSCALE) {
             p->state.share_tab = TR_TAB_TAILSCALE;
-            if (p->cfg.fuzz_steps == 0) (void)tr_settings_save_share_tab_is_direct(false);
+            if (p->cfg.fuzz_steps == 0) (void)tr_settings_save_share_tab(TR_TAB_TAILSCALE);
             tr_panel_relayout(p);
         }
         break;
     case TR_HIT_TAB_DIRECT:
         if (p->state.share_tab != TR_TAB_DIRECT) {
             p->state.share_tab = TR_TAB_DIRECT;
-            if (p->cfg.fuzz_steps == 0) (void)tr_settings_save_share_tab_is_direct(true);
+            if (p->cfg.fuzz_steps == 0) (void)tr_settings_save_share_tab(TR_TAB_DIRECT);
+            tr_panel_relayout(p);
+        }
+        break;
+    case TR_HIT_TAB_TAILCAT:
+        if (p->state.share_tab != TR_TAB_TAILCAT) {
+            p->state.share_tab = TR_TAB_TAILCAT;
+            if (p->cfg.fuzz_steps == 0) (void)tr_settings_save_share_tab(TR_TAB_TAILCAT);
             tr_panel_relayout(p);
         }
         break;

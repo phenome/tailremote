@@ -23,6 +23,8 @@ int64_t tr_panel_monotonic_ms(void) {
 }
 
 static void update_qr_cache(tr_panel_state_t *st) {
+    st->tailcat_qr_valid = st->tailcat_url[0] &&
+        miniqr_encode((const uint8_t *)st->tailcat_url, strlen(st->tailcat_url), st->tailcat_qr_buf);
     if (!st->url[0]) {
         st->qr_valid = false;
         st->qr_url[0] = '\0';
@@ -369,6 +371,9 @@ static bool fetch_local_status_port(uint16_t port, tr_panel_state_t *st) {
     if (!tr_panel_local_http_request(port, "GET", "/api/status", NULL, 350,
                                      buf, sizeof(buf), &body, &blen, &status) ||
         status != 200 || blen == 0) {
+        if (status == 401) {
+            snprintf(st->tailcat_error, sizeof(st->tailcat_error), "Not shown while running with --direct");
+        }
         return false;
     }
 
@@ -417,6 +422,11 @@ static bool fetch_local_status_port(uint16_t port, tr_panel_state_t *st) {
         const char *derr = tr_jv_str(tr_jv_get(dn, "error"), NULL);
         snprintf(st->direct_error, sizeof(st->direct_error), "%s", derr ? derr : "");
     }
+
+    const tr_jv_t *tc = tr_jv_get(root, "tailcat");
+    snprintf(st->tailcat_url, sizeof(st->tailcat_url), "%s", tr_jv_str(tr_jv_get(tc, "url"), ""));
+    snprintf(st->tailcat_error, sizeof(st->tailcat_error), "%s",
+             tr_jv_str(tr_jv_get(tc, "error"), tc ? "" : "Restart the host to enable Tailcat"));
 
     const tr_jv_t *upd = tr_jv_get(root, "update");
     const char *ver = tr_jv_str(tr_jv_get(upd, "current"), NULL);
@@ -548,6 +558,8 @@ void tr_panel_refresh_live_state(tr_panel_state_t *st, uint16_t host_port, bool 
     }
 
     st->host_running = false;
+    st->tailcat_url[0] = '\0';
+    snprintf(st->tailcat_error, sizeof(st->tailcat_error), "TailRemote host is not running");
     uint16_t p1 = host_port ? host_port : 7442;
     if (!fetch_local_status_port(p1, st) && p1 != TR_TS_DEFAULT_HTTPS_PORT) {
         (void)fetch_local_status_port(TR_TS_DEFAULT_HTTPS_PORT, st);
@@ -596,6 +608,9 @@ void tr_panel_merge_live_state(tr_panel_state_t *dst, const tr_panel_state_t *sr
     if (src->url[0]) snprintf(dst->url, sizeof(dst->url), "%s", src->url);
     if (src->version[0]) snprintf(dst->version, sizeof(dst->version), "%s", src->version);
     snprintf(dst->network_error, sizeof(dst->network_error), "%s", src->network_error);
+
+    snprintf(dst->tailcat_url, sizeof(dst->tailcat_url), "%s", src->tailcat_url);
+    snprintf(dst->tailcat_error, sizeof(dst->tailcat_error), "%s", src->tailcat_error);
 
     dst->host_running = src->host_running;
     dst->display_count = src->display_count;

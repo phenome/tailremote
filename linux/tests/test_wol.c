@@ -423,7 +423,7 @@ static void test_settings_persistence(void) {
     CHECK(tr_settings_resolve_direct_enabled(&unset_cfg, false) == true);
     CHECK(tr_settings_resolve_direct_enabled(&unset_cfg, true) == false);
 
-    CHECK(tr_settings_save_share_tab_is_direct(true));
+    CHECK(tr_settings_save_share_tab(TR_TAB_DIRECT));
     tr_settings_load_direct(&unset_cfg);
     CHECK(!unset_cfg.has_enabled);
     CHECK(tr_settings_resolve_direct_enabled(&unset_cfg, false) == true);
@@ -465,8 +465,8 @@ static void test_settings_persistence(void) {
     CHECK(stat(settings_tmp, &sb) == 0);
     CHECK((sb.st_mode & 0777) == 0600);
 
-    CHECK(tr_settings_save_share_tab_is_direct(true));
-    CHECK(tr_settings_load_share_tab_is_direct());
+    CHECK(tr_settings_save_share_tab(TR_TAB_DIRECT));
+    CHECK(tr_settings_load_share_tab() == TR_TAB_DIRECT);
 
     tr_direct_settings_t loaded;
     tr_settings_load_direct(&loaded);
@@ -474,14 +474,18 @@ static void test_settings_persistence(void) {
     CHECK(loaded.port == 8444);
     CHECK(strcmp(loaded.token, "0123456789abcdef0123456789abcdef") == 0);
 
-    CHECK(tr_settings_save_share_tab_is_direct(false));
-    CHECK(!tr_settings_load_share_tab_is_direct());
+    CHECK(tr_settings_save_share_tab(TR_TAB_TAILCAT));
+    CHECK(tr_settings_save_direct(&loaded));
+    CHECK(tr_settings_load_share_tab() == TR_TAB_TAILCAT);
+    CHECK(tr_settings_save_share_tab(TR_TAB_TAILSCALE));
+    CHECK(tr_settings_load_share_tab() == TR_TAB_TAILSCALE);
     tr_settings_load_direct(&loaded);
     CHECK(loaded.enabled == true && loaded.port == 8444);
 
     /* Corrupted fractional/overflow port in settings.json falls back to default 7444 */
     const char *bad_port_json = "{\"directNetwork\":{\"enabled\":true,\"port\":4294974740,\"token\":\"abc\"}}";
     CHECK(tr_settings_write_atomic_0600(settings_tmp, bad_port_json, strlen(bad_port_json)));
+    CHECK(tr_settings_load_share_tab() == TR_TAB_UNSET);
     tr_settings_load_direct(&loaded);
     CHECK(loaded.enabled == true && loaded.port == 7444);
 

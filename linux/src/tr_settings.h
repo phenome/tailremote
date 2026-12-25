@@ -15,6 +15,13 @@ extern "C" {
 #define TR_LOCAL_KEY_BYTES 32
 #define TR_LOCAL_KEY_HEX_LEN (TR_LOCAL_KEY_BYTES * 2)
 
+typedef enum {
+    TR_TAB_UNSET = -1, /* never saved */
+    TR_TAB_TAILSCALE = 0,
+    TR_TAB_DIRECT = 1,
+    TR_TAB_TAILCAT = 2,
+} tr_share_tab_t;
+
 typedef struct {
     bool enabled;
     bool has_enabled;
@@ -40,8 +47,8 @@ void tr_settings_load_direct(tr_direct_settings_t *out);
 bool tr_settings_resolve_direct_enabled(const tr_direct_settings_t *cfg, bool tailscale_installed);
 bool tr_settings_save_direct(const tr_direct_settings_t *cfg);
 
-bool tr_settings_load_share_tab_is_direct(void);
-bool tr_settings_save_share_tab_is_direct(bool is_direct);
+tr_share_tab_t tr_settings_load_share_tab(void);
+bool tr_settings_save_share_tab(tr_share_tab_t tab);
 
 #ifdef __cplusplus
 }

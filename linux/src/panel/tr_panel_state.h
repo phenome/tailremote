@@ -10,11 +10,6 @@
 #define TAILREMOTE_VERSION "2.0.0"
 #endif
 
-typedef enum {
-    TR_TAB_TAILSCALE = 0,
-    TR_TAB_DIRECT = 1,
-} tr_share_tab_t;
-
 typedef struct {
     char id[128];
     char hostname[128];
@@ -76,6 +71,12 @@ typedef struct {
     bool port_editing;
     char port_buf[8];
     bool port_err;
+
+    /* Tailcat */
+    char tailcat_url[512];
+    char tailcat_error[512];
+    uint8_t tailcat_qr_buf[MINIQR_BUF_LEN];
+    bool tailcat_qr_valid;
 
     /* Cached AI CLI detection for One-Click Fix with AI */
     bool has_ai_cli;

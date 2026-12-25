@@ -17,6 +17,19 @@ static const char *friendly_ts_subtitle(const tr_panel_state_t *st) {
     return st->url[0] ? "Scan QR or copy link to connect" : "Tailscale isn't connected";
 }
 
+static void draw_rotate_btn(const tr_gfx_t *g, cairo_t *cr, const tr_layout_t *l,
+                            const tr_palette_t *pal, tr_hit_t hovered, tr_hit_t pressed) {
+    bool rot_hot = (hovered.kind == TR_HIT_DIRECT_ROTATE);
+    bool rot_prs = (pressed.kind == TR_HIT_DIRECT_ROTATE);
+    tr_panel_fill_stroke_rounded_rect(g, cr, l->direct_rotate.x, l->direct_rotate.y,
+                                      l->direct_rotate.w, l->direct_rotate.h, 8.0,
+                                      rot_prs ? pal->press : rot_hot ? pal->hover : tr_panel_rgba_with_alpha(pal->fg, 0.05),
+                                      rot_hot ? pal->border_strong : pal->border, 1.0);
+    tr_panel_draw_icon_refresh(g, cr, l->direct_rotate.x + l->direct_rotate.w * 0.5,
+                               l->direct_rotate.y + l->direct_rotate.h * 0.5,
+                               rot_hot ? pal->fg : pal->fg_secondary);
+}
+
 void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, double scale_x, double scale_y,
                      tr_layout_t *l, const tr_palette_t *pal,
                      const tr_panel_state_t *st, double scroll_y,
@@ -56,10 +69,11 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, double scale_x, double scal
     g->rectangle(cr, 0, 0, (double)l->width, (double)l->height);
     g->fill(cr);
 
-    /* 2. Header bar: Left status pill | Center [Tailscale | LAN / VPN] tabs | Right close button */
+    /* 2. Header bar: Left status pill | Center [Tailscale | LAN / VPN | Tailcat] tabs | Right close button */
     bool ts_active = (st->url[0] != '\0' && st->network_error[0] == '\0');
     bool dn_active = st->direct_enabled;
-    bool online = ts_active || dn_active;
+    bool tc_active = (st->tailcat_url[0] != '\0');
+    bool online = ts_active || dn_active || tc_active;
     bool has_display = (st->host_running || st->display_count > 0);
     bool is_ready = online && has_display;
 
@@ -95,15 +109,16 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, double scale_x, double scal
     tr_panel_draw_text_box(g, cr, status_txt, pill_x + 19.0, pill_y, pill_w - 24.0, pill_h,
                            &f_pill, pill_fg);
 
-    /* Centered Segmented Tab Control: Tailscale | LAN / VPN */
+    /* Centered Segmented Tab Control: Tailscale | LAN / VPN | Tailcat */
     tr_panel_draw_seg_control_bg(g, cr, l->seg_track, pal);
-    for (int t = 0; t < 2; ++t) {
-        bool is_ts = (t == 0);
-        bool selected = (is_ts ? (st->share_tab == TR_TAB_TAILSCALE)
-                               : (st->share_tab == TR_TAB_DIRECT));
-        bool active = is_ts ? ts_active : dn_active;
-        tr_rect_t tr = is_ts ? l->tab_tailscale : l->tab_direct;
-        tr_hit_kind_t hk = is_ts ? TR_HIT_TAB_TAILSCALE : TR_HIT_TAB_DIRECT;
+    const char *const tab_labels[] = { "Tailscale", "LAN / VPN", "Tailcat" };
+    const bool tab_active[] = { ts_active, dn_active, tc_active };
+    const tr_rect_t tab_rects[] = { l->tab_tailscale, l->tab_direct, l->tab_tailcat };
+    for (int t = 0; t < 3; ++t) {
+        bool selected = ((int)st->share_tab == t);
+        bool active = tab_active[t];
+        tr_rect_t tr = tab_rects[t];
+        tr_hit_kind_t hk = (tr_hit_kind_t)(TR_HIT_TAB_TAILSCALE + t);
         bool hot = (hovered.kind == hk);
 
         if (selected) {
@@ -113,7 +128,7 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, double scale_x, double scal
                                               tr_panel_rgba_with_alpha(pal->fg, 0.05), tr_panel_rgba_make(0, 0, 0, 0), 0.0);
         }
 
-        const char *tlabel = is_ts ? "Tailscale" : "LAN / VPN";
+        const char *tlabel = tab_labels[t];
         const tr_text_style_t *tf = selected ? &f_tab_sel : &f_tab;
         double ltw = 0.0, lth = 0.0;
         tr_panel_measure_text(g, cr, tlabel, tf, tr.w - 16.0, &ltw, &lth);
@@ -182,6 +197,28 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, double scale_x, double scal
             tr_panel_draw_qr_badge(g, cr, l->qr_badge, st->qr_buf, st->qr_valid,
                                    hovered.kind == TR_HIT_QR_BADGE, pal);
         }
+    } else if (st->share_tab == TR_TAB_TAILCAT) {
+        double badge_x = l->share_card.x + (double)TR_CARD_PAD;
+        double badge_y = l->share_card.y + (double)TR_CARD_PAD;
+        tr_panel_fill_stroke_rounded_rect(g, cr, badge_x, badge_y, 40.0, 40.0, 10.0,
+                                          pal->accent_bg, tr_panel_rgba_make(0, 0, 0, 0), 0.0);
+        tr_panel_draw_icon_device(g, cr, badge_x + 20.0, badge_y + 20.0, true, pal->accent_icon);
+
+        double text_w = (tc_active ? l->qr_badge.x : l->share_card.x + l->share_card.w) - 14.0 - badge_x;
+        tr_panel_draw_text_box(g, cr, st->hostname, badge_x, badge_y + 52.0, text_w, 22.0, &f_host, pal->fg);
+        const char *hint_txt = tc_active            ? "Scan QR or copy link"
+                             : st->tailcat_error[0] ? st->tailcat_error
+                                                    : "Starting Tailcat…";
+        tr_panel_draw_text_box(g, cr, hint_txt, badge_x, badge_y + 76.0, text_w, 18.0,
+                               &f_hint, st->tailcat_error[0] ? pal->warning : pal->fg_secondary);
+        if (tc_active) {
+            tr_panel_draw_share_action_btn(g, cr, l->copy_btn, &f_btn, pal, true,
+                                           now_ms < st->copied_until_ms, false,
+                                           hovered.kind == TR_HIT_COPY_BTN, pressed.kind == TR_HIT_COPY_BTN);
+            tr_panel_draw_qr_badge(g, cr, l->qr_badge, st->tailcat_qr_buf, st->tailcat_qr_valid,
+                                   hovered.kind == TR_HIT_QR_BADGE, pal);
+        }
+        if (st->host_running) draw_rotate_btn(g, cr, l, pal, hovered, pressed);
     } else {
         /* Direct Network (LAN / VPN) Share Card */
         double badge_x = l->share_card.x + (double)TR_CARD_PAD;
@@ -275,16 +312,7 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, double scale_x, double scal
                                            has_durl && (now_ms < st->direct_copied_until_ms),
                                            st->has_ai_cli, hovered.kind == dhit, pressed.kind == dhit);
 
-            /* Rotate Token icon button */
-            bool rot_hot = (hovered.kind == TR_HIT_DIRECT_ROTATE);
-            bool rot_prs = (pressed.kind == TR_HIT_DIRECT_ROTATE);
-            tr_panel_fill_stroke_rounded_rect(g, cr, l->direct_rotate.x, l->direct_rotate.y,
-                                              l->direct_rotate.w, l->direct_rotate.h, 8.0,
-                                              rot_prs ? pal->press : rot_hot ? pal->hover : tr_panel_rgba_with_alpha(pal->fg, 0.05),
-                                              rot_hot ? pal->border_strong : pal->border, 1.0);
-            tr_panel_draw_icon_refresh(g, cr, l->direct_rotate.x + l->direct_rotate.w * 0.5,
-                                       l->direct_rotate.y + l->direct_rotate.h * 0.5,
-                                       rot_hot ? pal->fg : pal->fg_secondary);
+            draw_rotate_btn(g, cr, l, pal, hovered, pressed);
 
             /* Direct QR Code Badge */
             if (st->direct_qr_valid) {
