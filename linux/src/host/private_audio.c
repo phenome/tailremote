@@ -1,3 +1,4 @@
+#include "monotonic.h"
 #include "private_aux.h"
 #include "tr_audio.h"
 
@@ -8,7 +9,6 @@
 #include <stdatomic.h>
 #include <string.h>
 #include <sys/eventfd.h>
-#include <time.h>
 #include <unistd.h>
 
 enum { SLOTS = 6, MAX_OPUS = 1200 };
@@ -41,12 +41,6 @@ static struct {
     struct subscription current;
 } sound = { .lock = PTHREAD_MUTEX_INITIALIZER, .wake = -1 };
 
-static int64_t now_ms(void) {
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
-}
-
 static void notify(void) {
     while (eventfd_write(sound.wake, 1) < 0 && errno == EINTR) {}
 }
@@ -66,7 +60,7 @@ static void capture(const uint8_t *bytes, size_t len, int64_t pts, void *data) {
     if (!len || len > MAX_OPUS || head - atomic_load(&r->tail) >= SLOTS) return;
     struct packet *p = &r->slots[head % SLOTS];
     p->seq = seq;
-    p->captured = now_ms();
+    p->captured = monotonic_ms();
     // Sample time stops during a monitor pause. Keep the 20 ms cadence
     // through ordinary callback jitter, but realign after a discontinuity.
     int64_t drift = p->captured * 1000 - (pts + r->offset_us);
@@ -118,7 +112,7 @@ static void finish(struct subscription s, enum tr_monitor_result outcome) {
 
 static void stream(struct subscription s) {
     struct ring r = {0};
-    int64_t deadline = now_ms() + 5000;
+    int64_t deadline = monotonic_ms() + 5000;
     bool ready = false;
     tr_audio_t *audio = tr_audio_create(capture, &r);
     enum tr_monitor_result outcome = active(s) ?
@@ -126,18 +120,18 @@ static void stream(struct subscription s) {
     if (outcome == TR_MONITOR_STARTED) {
         // Both initial starvation and loss of an active stream are failures.
         outcome = TR_MONITOR_FAILED;
-        while (active(s) && !tr_audio_failed(audio) && now_ms() < deadline) {
+        while (active(s) && !tr_audio_failed(audio) && monotonic_ms() < deadline) {
             unsigned tail = atomic_load_explicit(&r.tail, memory_order_relaxed);
             if (tail == atomic_load(&r.head)) {
                 wait_for_work(50);
                 continue;
             }
             struct packet *p = &r.slots[tail % SLOTS];
-            if (now_ms() - p->captured < 120) {
+            if (monotonic_ms() - p->captured < 120) {
                 if (!ready)
                     ready = private_send(s.aux, "audio", s.epoch, s.id, "ready", json_object());
                 if (ready && active(s)) {
-                    deadline = now_ms() + 2000;
+                    deadline = monotonic_ms() + 2000;
                     unsigned char data[4 * (MAX_OPUS / 3) + 1];
                     EVP_EncodeBlock(data, p->bytes, (int)p->len);
                     private_send(s.aux, "audio", s.epoch, s.id, "packet",

@@ -1,3 +1,4 @@
+#include "monotonic.h"
 #include "private_aux.h"
 #include "private_bytes.h"
 #include "private_file.h"
@@ -10,7 +11,6 @@
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 #include <unistd.h>
 
 enum { QUEUE = 8, HISTORY = 16, TIMEOUT_MS = 10000 };
@@ -34,20 +34,14 @@ static struct {
     uint32_t high, processing;
 } inbox = {.lock = PTHREAD_MUTEX_INITIALIZER};
 
-static int64_t millis(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 static bool current(const struct request *r) {
     return !inbox.closing && r->generation == inbox.generation && private_live(r->aux, r->epoch);
 }
 
 static bool send_reply(const struct request *r, const char *op, json_t *body) {
     bool ok = false;
-    int64_t deadline = millis() + TIMEOUT_MS;
-    while (body && current(r) && millis() < deadline) {
+    int64_t deadline = monotonic_ms() + TIMEOUT_MS;
+    while (body && current(r) && monotonic_ms() < deadline) {
         if (strcmp(op, "done") && r->id == inbox.cancel) break;
         if (private_send(r->aux, "file", r->epoch, r->id, op, json_incref(body))) {
             ok = true;
@@ -96,7 +90,7 @@ static struct {
 } tx;
 
 static bool live(void) {
-    return current(&tx.req) && tx.req.id != inbox.cancel && millis() < tx.deadline;
+    return current(&tx.req) && tx.req.id != inbox.cancel && monotonic_ms() < tx.deadline;
 }
 
 static void done(const struct request *r, enum result result, const char *name) {
@@ -121,7 +115,7 @@ static bool reply(const char *op, json_t *body) {
         finish(tx.req.id == inbox.cancel ? CANCELED : INTERRUPTED);
         return false;
     }
-    tx.deadline = millis() + TIMEOUT_MS;
+    tx.deadline = monotonic_ms() + TIMEOUT_MS;
     return true;
 }
 
@@ -206,7 +200,7 @@ static void list_offers(struct request *r) {
         struct offer *item = &offers[i];
         if (tx.source == item) continue;
         enum result status = inspect(item);
-        if (status == OK && item->expires && millis() >= item->expires) status = EXPIRED;
+        if (status == OK && item->expires && monotonic_ms() >= item->expires) status = EXPIRED;
         if (status != OK) {
             json_t *row = json_pack("{s:s,s:s}", "name", item->name, "error", errors[status].text);
             if (!row || json_array_append_new(items, row)) goto failed;
@@ -223,7 +217,7 @@ static void list_offers(struct request *r) {
                 snprintf(item->token + 2*k, 3, "%02x", random[k]);
             item->epoch = r->epoch;
             item->claimed = false;
-            if (!item->expires) item->expires = millis() + PRIVATE_OFFER_MS;
+            if (!item->expires) item->expires = monotonic_ms() + PRIVATE_OFFER_MS;
         }
         json_t *row = json_pack("{s:s,s:s,s:I}", "name", item->name,
             "token", item->token, "size", (json_int_t)item->original.st_size);
@@ -246,7 +240,7 @@ static enum result claim(json_t *body) {
         struct offer *item = &offers[i];
         if (strcmp(token, item->token)) continue;
         if (item->epoch != tx.req.epoch || item->claimed) return WITHDRAWN;
-        if (millis() >= item->expires) return EXPIRED;
+        if (monotonic_ms() >= item->expires) return EXPIRED;
         enum result status = inspect(item);
         if (status != OK) return status;
         item->claimed = true;
@@ -329,7 +323,7 @@ static void begin(struct request *r) {
     tx.req = *r;
     tx.req.body = NULL;
     tx.fd = tx.dir = -1;
-    tx.deadline = millis() + TIMEOUT_MS;
+    tx.deadline = monotonic_ms() + TIMEOUT_MS;
     json_int_t size;
     const char *name;
     if (!strcmp(r->op, "get")) {
@@ -408,7 +402,7 @@ static void *worker(void *unused) {
             if (!inbox.processing) inbox.processing = r.id;
         }
         pthread_mutex_unlock(&inbox.lock);
-        if (tx.req.id && (!live() || millis() >= tx.deadline))
+        if (tx.req.id && (!live() || monotonic_ms() >= tx.deadline))
             finish(tx.req.id == inbox.cancel ? CANCELED : INTERRUPTED);
         if (r.id) {
             handle(&r);

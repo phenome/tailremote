@@ -1,3 +1,4 @@
+#include "monotonic.h"
 #include "private_aux.h"
 #include "private_bytes.h"
 #include "private_selection.h"
@@ -6,7 +7,6 @@
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 #include <unistd.h>
 
 enum { QUEUE = 8, HISTORY = 16, TIMEOUT_MS = 10000 };
@@ -61,12 +61,6 @@ static const struct { const char *code, *error; } errors[] = {
     [CLIP_DENIED] = {"denied", "Clipboard not permitted"},
 };
 
-static int64_t millis(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 static bool current(const struct request *r) {
     return !inbox.closing && r->generation == inbox.generation && private_live(r->aux, r->epoch);
 }
@@ -77,8 +71,8 @@ static bool live(void) {
 
 static bool send_reply(const struct request *r, const char *op, json_t *body) {
     bool ok = false;
-    int64_t deadline = millis() + TIMEOUT_MS;
-    while (body && current(r) && millis() < deadline) {
+    int64_t deadline = monotonic_ms() + TIMEOUT_MS;
+    while (body && current(r) && monotonic_ms() < deadline) {
         if (strcmp(op, "done") && (!private_clipboard(r->aux) ||
             (strcmp(op, "working") && r->id == inbox.cancel))) break;
         if (private_send(r->aux, "clip", r->epoch, r->id, op, json_incref(body))) {
@@ -113,7 +107,7 @@ static void finish(enum clip_result result) {
 static void reply(const char *op, json_t *body) {
     if (!send_reply(&tx.req, op, body))
         finish(tx.req.id == inbox.cancel ? CLIP_CANCELED : CLIP_EXPIRED);
-    else tx.deadline = millis() + TIMEOUT_MS;
+    else tx.deadline = monotonic_ms() + TIMEOUT_MS;
 }
 
 static bool valid_text(const uint8_t *data, size_t len) {
@@ -245,8 +239,8 @@ static void *worker(void *unused) {
         if (publication) publication->result = selection_status(desktop);
         if (tx.submitted) {
             enum clip_result result = selection_status(desktop);
-            if (result != CLIP_PENDING || millis() >= tx.deadline) finish(result);
-        } else if (tx.req.id && (!live() || millis() >= tx.deadline))
+            if (result != CLIP_PENDING || monotonic_ms() >= tx.deadline) finish(result);
+        } else if (tx.req.id && (!live() || monotonic_ms() >= tx.deadline))
             finish(tx.req.id == inbox.cancel ? CLIP_CANCELED : CLIP_EXPIRED);
         if (r.id) {
             handle(&r);

@@ -1,3 +1,4 @@
+#include "monotonic.h"
 #include "private_selection.h"
 #include "wlr-data-control-unstable-v1-client-protocol.h"
 #include <errno.h>
@@ -5,7 +6,6 @@
 #include <poll.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 #include <unistd.h>
 
 static const char *const text_types[] = {"text/plain;charset=utf-8", "text/plain", "UTF8_STRING"};
@@ -37,12 +37,6 @@ struct selection {
     size_t size, html;
     struct outgoing sends[8];
 };
-
-static int64_t now_ms(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
 
 static void global(void *data, struct wl_registry *registry, uint32_t id,
                    const char *type, uint32_t version) {
@@ -145,7 +139,7 @@ static void send_data(void *data, struct zwlr_data_control_source_v1 *source,
     if (source == s->source && len && (html || text) && fcntl(fd, F_SETFL, O_NONBLOCK) == 0) {
         for (size_t i = 0; i < sizeof(s->sends)/sizeof(*s->sends); i++) {
             if (s->sends[i].ptr) continue;
-            s->sends[i] = (struct outgoing){fd, s->bytes + (html ? 0 : s->html), len, now_ms() + 5000};
+            s->sends[i] = (struct outgoing){fd, s->bytes + (html ? 0 : s->html), len, monotonic_ms() + 5000};
             return;
         }
     }
@@ -171,7 +165,7 @@ bool selection_poll(struct selection *s, int timeout) {
     }
     for (size_t i = 0; i < sizeof(s->sends)/sizeof(*s->sends); i++) {
         struct outgoing *out = &s->sends[i];
-        if (out->ptr && now_ms() >= out->deadline) close_send(out);
+        if (out->ptr && monotonic_ms() >= out->deadline) close_send(out);
         fds[i+1] = (struct pollfd){.fd = out->ptr ? out->fd : -1, .events = POLLOUT};
     }
     int n = poll(fds, sizeof(fds)/sizeof(*fds), timeout);
@@ -194,8 +188,8 @@ static bool sync_display(struct selection *s, clip_live_fn live) {
     if (!cb) return false;
     s->synced = false;
     wl_callback_add_listener(cb, &sync_events, s);
-    int64_t deadline = now_ms() + 1500;
-    while (!s->synced && live() && now_ms() < deadline && selection_poll(s, 10)) {}
+    int64_t deadline = monotonic_ms() + 1500;
+    while (!s->synced && live() && monotonic_ms() < deadline && selection_poll(s, 10)) {}
     wl_callback_destroy(cb);
     return s->synced && !s->broken && live();
 }
@@ -261,9 +255,9 @@ enum clip_result selection_read(struct selection *s, uint8_t **bytes, size_t *le
     close(p[1]);
     size_t used = 0, cap = 8192;
     uint8_t *buf = malloc(cap);
-    int64_t deadline = now_ms() + 5000;
+    int64_t deadline = monotonic_ms() + 5000;
     enum clip_result result = CLIP_READ;
-    while (buf && live() && now_ms() < deadline && selection_poll(s, 0)) {
+    while (buf && live() && monotonic_ms() < deadline && selection_poll(s, 0)) {
         if (s->changed) { result = CLIP_CHANGED; break; }
         ssize_t n = read(p[0], buf + used, cap - used);
         if (n < 0) {
