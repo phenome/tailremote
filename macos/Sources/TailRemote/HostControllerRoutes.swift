@@ -37,6 +37,14 @@ extension HostController {
         case ("POST", "/api/control-state"):
             media.endViewers(address: req.clientIP)
             return ["viewing": false]
+        case ("POST", "/api/tailcat"):
+            guard req.local else { throw PlatformError("Local access required.", status: 403) }
+            guard let stable = JSONObject.bool(try JSONObject.decode(req.body), "stable") else {
+                throw PlatformError("Invalid stable.", status: 400)
+            }
+            try tailcat.setStable(stable)
+            if !stable { media.endDirectViewers() }
+            return [:] as [String: String]
         case ("POST", "/api/update/install"):
             guard AppUpdater.shared.installAvailableForRemote() else {
                 throw PlatformError("No update available.", status: 409)
@@ -73,6 +81,10 @@ extension HostController {
             "direct": directStatusPayload(includeToken: req.local),
             "lan": localLANs.map(\.dictionary)
         ]
+        // A LAN viewer must not learn the Internet link.
+        if req.local {
+            status["tailcat"] = ["url": tailcat.url ?? "", "error": tailcat.error ?? "", "stable": tailcat.stable] as [String: Any]
+        }
         if !req.direct {
             let wakeable = wakeablePeersPayload(localLANs: localLANs)
             if !wakeable.isEmpty { status["wakeablePeers"] = wakeable }
@@ -198,7 +210,7 @@ extension HostController {
     @inline(never)
     func handleOffer(_ req: HostRequest) async throws -> Any {
         if req.direct {
-            guard directConfig.enabled, req.directToken == directConfig.token else {
+            guard req.tailcatSecret.map(tailcat.accepts) ?? (directConfig.enabled && req.directToken == directConfig.token) else {
                 throw PlatformError("Direct access has expired.", status: 401)
             }
         }

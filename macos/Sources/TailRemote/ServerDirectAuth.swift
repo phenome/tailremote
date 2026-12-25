@@ -1,6 +1,7 @@
 import Foundation
 
 extension HostHTTPServer {
+    static let tailcatHeader = "x-tailremote-tailcat"
     private static let directCookieName = "tr_direct"
     private static let authWindowSeconds: TimeInterval = 60
     private static let authMaxFailures = 5
@@ -114,6 +115,25 @@ extension HostHTTPServer {
             return HostResponse(status: resp.status, headers: respHeaders, body: resp.body, file: resp.file)
         }
         return resp
+    }
+
+    /// A loopback port with the rights of a LAN link viewer, for the Tailcat helper. It never reaches the
+    /// LAN token, which is too short for a port that is always open to other local users.
+    func startTailcat(accepts: @escaping @Sendable (String) async -> Bool) async throws -> UInt16 {
+        let server = TailHTTPServer(host: "127.0.0.1", port: 0, pacer: pacer)
+        tailcatListener = server
+        Task {
+            try? await server.run { request in
+                guard let secret = request.headers[Self.tailcatHeader], await accepts(secret) else {
+                    return .error("Private connection required.", status: 403)
+                }
+                let host = request.headers["host"] ?? ""
+                return await self.response(to: request, local: false, direct: true, origin: "http://" + host, clientIP: request.clientIP, hostHeader: host)
+            }
+        }
+        try await server.waitUntilListening()
+        guard let port = await server.listeningPort else { throw CancellationError() }
+        return port
     }
 
     private func makeBootstrapResponse(base: HostResponse, path: String, token: String) -> HostResponse {

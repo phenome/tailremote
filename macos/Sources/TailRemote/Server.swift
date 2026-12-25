@@ -10,6 +10,7 @@ struct HostRequest: Sendable {
     let local: Bool
     let direct: Bool
     let directToken: String?
+    let tailcatSecret: String?
     let clientIP: String?
     let hostHeader: String?
     let query: [String: String]
@@ -21,6 +22,7 @@ struct HostRequest: Sendable {
         local: Bool,
         direct: Bool,
         directToken: String?,
+        tailcatSecret: String? = nil,
         clientIP: String?,
         hostHeader: String?,
         query: [String: String] = [:]
@@ -31,6 +33,7 @@ struct HostRequest: Sendable {
         self.local = local
         self.direct = direct
         self.directToken = directToken
+        self.tailcatSecret = tailcatSecret
         self.clientIP = clientIP
         self.hostHeader = hostHeader
         self.query = query
@@ -87,9 +90,10 @@ actor HostHTTPServer {
     typealias TailscaleProxyVerifier = @Sendable (_ clientIP: String, _ clientPort: UInt16, _ serverPort: UInt16) -> Bool
 
     private let listener: TailHTTPServer
-    private let pacer: HTTPTransferPacer
+    let pacer: HTTPTransferPacer
     private var directListener: TailHTTPServer?
     private var directTask: Task<Void, Never>?
+    var tailcatListener: TailHTTPServer?
     private let directAdvertiser = DirectNetworkAdvertiser()
     var directConfig = DirectNetworkConfig()
     private var directBoundPort: UInt16 = 0
@@ -202,6 +206,7 @@ actor HostHTTPServer {
         remoteOrigin = nil
         remoteAvailable = false
         await stopDirect()
+        await tailcatListener?.stop()
         await listener.stop()
         if persistedLocalKey, let localKeyURL {
             LocalKeyStore.remove(at: localKeyURL, matching: localKey)
@@ -505,6 +510,7 @@ actor HostHTTPServer {
                     local: local,
                     direct: direct,
                     directToken: token,
+                    tailcatSecret: request.headers[Self.tailcatHeader],
                     clientIP: clientIP,
                     hostHeader: hostHeader,
                     query: request.query

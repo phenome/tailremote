@@ -150,8 +150,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Task {
             do { try await server.run() }
             catch {
-                startupError = error.localizedDescription
-                NSLog("TailRemote HTTP: %@", error.localizedDescription)
+                let message = (error as? NWError) == .posix(.EADDRINUSE)
+                    ? TailRemoteCLI.portTakenMsg
+                    : error.localizedDescription
+                startupError = message
+                host.tailcat.fail(message)
+                NSLog("TailRemote HTTP: %@", message)
             }
         }
         if !loginLaunch { showMainWindow(refreshPeers: false) }
@@ -177,6 +181,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self else { return }
             do {
                 try await self.server.waitUntilListening()
+                do {
+                    let port = try await self.server.startTailcat { [host] in await host.tailcat.accepts($0) }
+                    self.host.tailcat.start(port: port)
+                } catch {
+                    self.host.tailcat.fail("Could not open a local port for Tailcat: " + error.localizedDescription)
+                }
                 if self.host.directConfig.enabled {
                     self.host.updateDirect(enabled: true) { [weak self] result in
                         if case .failure(let error) = result {
@@ -196,7 +206,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.startTailnetObservers()
                 await self.connectTailnet()
             } catch {
-                self.startupError = error.localizedDescription
+                // server.run() above shows the reason.
             }
         }
     }

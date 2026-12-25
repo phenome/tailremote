@@ -28,6 +28,7 @@ final class HostController {
     var peersDiscoverer: (@Sendable ([TSAccess.Node]) async throws -> [[String: Any]])?
     var networkError: String?
     var displayError: String?
+    var tailcat = Tailcat()
     var directConfig: DirectNetworkConfig = SettingsStore.loadDirectNetwork()
     private var directListening = false
     var directError: String?
@@ -158,6 +159,12 @@ final class HostController {
             }
             do {
                 try SettingsStore.saveDirectNetwork(next)
+                if rotateToken {
+                    do { try self.tailcat.rotate() } catch {
+                        try? SettingsStore.saveDirectNetwork(self.directConfig)
+                        throw error
+                    }
+                }
                 if !next.enabled || next.token != self.directConfig.token {
                     self.media.endDirectViewers()
                 }
@@ -169,7 +176,7 @@ final class HostController {
             } catch {
                 let saveError = error
                 let rollbackDone: @MainActor (Error?) -> Void = { [weak self] _ in
-                    self?.directError = saveError.localizedDescription
+                    if !rotateToken { self?.directError = saveError.localizedDescription }
                     self?.finishDirectUpdate()
                     completion(.failure(saveError))
                 }

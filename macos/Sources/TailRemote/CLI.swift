@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 
 enum TailRemoteCLI {
+    static let portTakenMsg = "Another program, perhaps another TailRemote, uses port 17581. Quit it and open this one."
     private static let notRunningMsg = "TailRemote is not running. Run `tailremote start` first."
 
     static func shouldHandle(_ args: [String]) -> Bool {
@@ -63,7 +64,9 @@ enum TailRemoteCLI {
 
         Usage:
           tailremote                         Open the TailRemote desktop window
-          tailremote start [--headless]      Launch host in background and wait until ready
+          tailremote start [--stable-link]   Launch host in background and wait until ready.
+                                             --stable-link keeps the same Tailcat link each time
+                                             the host starts; without it the link is new again
           tailremote stop                    Stop the running TailRemote host
           tailremote status                  Show host status, URL, displays, and online peers
           tailremote url                     Print this device's HTTPS remote desktop URL
@@ -73,7 +76,7 @@ enum TailRemoteCLI {
           tailremote display remove          Remove the virtual display
           tailremote direct on [--port N]    Enable Direct Network (LAN / VPN) listener
           tailremote direct off              Disable Direct Network listener
-          tailremote direct rotate-token     Generate a new Direct Network access token
+          tailremote direct rotate-token     Replace the Direct Network token and Tailcat link
           tailremote wake <peer|mac>         Send Wake-on-LAN packet to an offline peer or MAC
           tailremote --help                  Show this help message
 
@@ -85,26 +88,34 @@ enum TailRemoteCLI {
 
     @inline(never)
     private static func runStart(args: [String]) -> Int32 {
-        if let status = fetchStatus(), rawStr(status, "url") != nil {
-            return emitStatus(status, includePeers: false)
+        // A mistyped option must not delete a stable link.
+        if let unknown = args.first(where: { $0 != "--headless" && $0 != "--stable-link" }) {
+            return fail("Unknown option: " + unknown)
         }
-
-        let appURL = resolveAppBundleURL()
-        do {
-            _ = try runOpen(["-g", "-a", appURL.path, "--args", "--headless"])
-        } catch {
-            return fail("Could not launch TailRemote: " + error.localizedDescription)
-        }
-
+        let stable = args.contains("--stable-link")
         var lastStatus: NSDictionary?
-        for _ in 0..<60 {
+        for attempt in 0..<60 {
             if let status = fetchStatus() {
                 lastStatus = status
-                if let url = rawStr(status, "url"), !url.isEmpty {
+                let tailcat = dictVal(status, "tailcat")
+                if tailcat != nil, boolVal(tailcat, "stable") != stable {
+                    let body = Data((stable ? "{\"stable\":true}" : "{\"stable\":false}").utf8)
+                    let result = localRequest(method: "POST", path: "/api/tailcat", body: body)
+                    guard case .response(200, _) = result else {
+                        return failRequest(result, fallback: "Could not change the Tailcat link.")
+                    }
+                    continue
+                }
+                if str(status, "url") ?? str(status, "networkError") != nil,
+                   tailcat == nil || str(tailcat, "url") ?? str(tailcat, "error") != nil {
                     return emitStatus(status, includePeers: false)
                 }
-                if let err = rawStr(status, "networkError"), !err.isEmpty {
-                    return emitStatus(status, includePeers: false)
+            } else if attempt == 0 {
+                if portTaken() { return fail(portTakenMsg) }
+                do {
+                    _ = try runOpen(["-g", "-a", resolveAppBundleURL().path, "--args", "--headless"])
+                } catch {
+                    return fail("Could not launch TailRemote: " + error.localizedDescription)
                 }
             }
             Thread.sleep(forTimeInterval: 0.25)
@@ -142,6 +153,7 @@ enum TailRemoteCLI {
     @inline(never)
     private static func runStatus() -> Int32 {
         guard let status = fetchStatus() else {
+            if portTaken() { return fail(portTakenMsg) }
             fputs("Status:   Not running\n", stderr)
             emitPeers(stream: stderr)
             fputs("\nAction required:\n  - TailRemote is not running. Run `tailremote start`.\n", stderr)
@@ -317,6 +329,7 @@ enum TailRemoteCLI {
                 cfg.token = DirectNetworkConfig.generateToken()
             }
             do {
+                if rotateToken { try Tailcat.rotateStoredKey() }
                 try SettingsStore.saveDirectNetwork(cfg)
             } catch {
                 return fail(error.localizedDescription)
@@ -441,7 +454,9 @@ enum TailRemoteCLI {
         }
         let tailscaleReady = url?.isEmpty == false && networkError == nil
         let directReady = directEnabled && boolVal(direct, "listening") && !directURLs.isEmpty && direct?["error"] == nil
-        if !tailscaleReady && !directReady {
+        let tailcat = dictVal(status, "tailcat")
+        let tailcatURL = str(tailcat, "url")
+        if !tailscaleReady && !directReady && tailcatURL == nil {
             actions.append(rawStr(direct, "error") ?? networkError ?? "Connect Tailscale and enable HTTPS on your tailnet, or enable Direct Network (`tailremote direct on`).")
         }
         if displays.isEmpty {
@@ -495,6 +510,9 @@ enum TailRemoteCLI {
         } else {
             puts("Direct:   disabled")
         }
+        outKV("Tailcat:  ", tailcat == nil
+            ? "Restart TailRemote to enable Tailcat"
+            : (tailcatURL ?? str(tailcat, "error") ?? "Starting…"))
         if displays.isEmpty {
             puts("Displays: none")
         } else {
@@ -672,6 +690,12 @@ enum TailRemoteCLI {
         guard case .response(let code, let data) = localRequest(method: "GET", path: "/api/status", body: nil),
               code == 200 else { return nil }
         return parseJSON(data)
+    }
+
+    /// Something answers on our port, but does not accept our local key.
+    private static func portTaken() -> Bool {
+        guard case .response(let code, _) = localRequest(method: "GET", path: "/api/status", body: nil) else { return false }
+        return code != 200
     }
 
     @inline(never)
