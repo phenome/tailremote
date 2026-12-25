@@ -131,6 +131,10 @@ LD_LIBRARY_PATH=/work/lib node "${1:-tests/viewer.cjs}" "$bin"
 if [[ -z $1 ]]; then
   test ! -s "$bin/stdout" && test ! -s "$bin/stderr"
 fi
+if [[ $1 == tests/chooser.cjs && ${LAB_GUARD:-0} == 1 ]]; then
+  gcc -Wall -shared -fPIC -o /work/fault.so /lab/capture_fault.c -lwayland-client -ldl
+  timeout 20 python /lab/bridge.py "$bin/tailremote-host" loss
+fi
 if [[ $1 == tests/chooser.cjs && ! -d /release ]]; then
   cmake --build /work/build --target test_input_release -j6 >/work/input-build.log
   swaymsg -q focus output HEADLESS-1

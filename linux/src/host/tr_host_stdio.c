@@ -195,9 +195,11 @@ static bool stop_stream(struct bridge *b) {
 
 static const char *stream_error(struct bridge *b) {
     struct video *v = &b->video;
+    // Observe shutdown before sampling the capture thread's final reason.
+    bool active = atomic_load(&v->cap->active);
     if (atomic_load(&v->cap->lock_seen)) return "session_locked";
     if (atomic_load(&v->cap->display_failed)) return "display_failed";
-    if (!atomic_load(&v->cap->active)) return "capture_failed";
+    if (!active) return "capture_failed";
     if (atomic_load(&v->failed)) return "encoder_failed";
     return NULL;
 }
@@ -332,9 +334,14 @@ static bool viewing_owned(struct bridge *b) {
 }
 
 static void notify_output_loss(struct bridge *b, enum output_result rc) {
-    deliver(b, (struct delivery){.data = rc == OUTPUT_EXPIRED
-        ? "{\"t\":\"display_lost\",\"error\":\"Virtual display disconnected\"}"
-        : "{\"t\":\"display_lost\",\"error\":\"Could not read displays\"}"});
+    const char *message = "{\"t\":\"display_lost\",\"error\":\"Could not read displays\"}";
+    if (rc == OUTPUT_EXPIRED)
+        message = "{\"t\":\"display_lost\",\"error\":\"Virtual display disconnected\"}";
+    else if (rc == OUTPUT_DENIED)
+        message = "{\"t\":\"display_lost\",\"error\":\"Virtual display access denied\"}";
+    else if (rc == OUTPUT_LIMIT)
+        message = "{\"t\":\"display_lost\",\"error\":\"Too many displays connected\"}";
+    deliver(b, (struct delivery){.data = message});
 }
 
 static const char *output_failure(struct bridge *b, uint32_t id, enum output_result rc) {
@@ -438,6 +445,16 @@ static void request_keyframe(struct bridge *b) {
     tr_capture_request_settle(b->video.cap);
 }
 
+static const char *read_displays(struct bridge *b, tr_display_t *list, int *count) {
+    struct wl_display *dpy = wl_display_connect(NULL);
+    if (dpy && !session_matches(&b->login, dpy)) {
+        wl_display_disconnect(dpy);
+        return "session_failed";
+    }
+    *count = tr_capture_list_connected(dpy, list, TR_MAX_DISPLAYS);
+    return NULL;
+}
+
 static const char *command(struct bridge *b, json_t *obj, uint32_t *last) {
     const char *type, *op, *name = NULL;
     if (!json_unpack(obj, "{s:s!}", "t", &type) && !strcmp(type, "reset")) {
@@ -531,13 +548,10 @@ static const char *command(struct bridge *b, json_t *obj, uint32_t *last) {
             return "protocol_failed";
         if (!stop_stream(b)) return "input_failed";
     } else if (strcmp(op, "status") || body) return "protocol_failed";
-    struct wl_display *dpy = wl_display_connect(NULL);
-    if (dpy && !session_matches(&b->login, dpy)) {
-        wl_display_disconnect(dpy);
-        return "session_failed";
-    }
     tr_display_t list[TR_MAX_DISPLAYS];
-    int n = tr_capture_list_connected(dpy, list, TR_MAX_DISPLAYS);
+    int n;
+    const char *failure = read_displays(b, list, &n);
+    if (failure) return failure;
     if (b->lease && !b->rollback && (!name || !strcmp(name, b->managed.name))) {
         struct output_info info;
         enum output_result rc = output_inspect(b->lease, &info);
@@ -588,9 +602,47 @@ static const char *command(struct bridge *b, json_t *obj, uint32_t *last) {
     return NULL;
 }
 
-static const char *handle_stream_error(struct bridge *b, const char *error) {
-    if (strcmp(error, "display_failed")) return error;
+static const char *handle_lease_failure(struct bridge *b, enum output_result rc) {
+    if (rc == OUTPUT_SESSION_FAILED) return "session_failed";
+    if (rc == OUTPUT_LOCKED) return "session_locked";
     if (!stop_stream(b)) return "input_failed";
+    if (rc == OUTPUT_EXPIRED) {
+        output_free(b->lease);
+        b->lease = NULL;
+        b->managed = (struct output_info){0};
+    }
+    notify_output_loss(b, rc);
+    return NULL;
+}
+
+static const char *handle_stream_error(struct bridge *b, const char *error) {
+    bool removed = !strcmp(error, "display_failed");
+    if (!b->session || (!removed && strcmp(error, "capture_failed") && strcmp(error, "encoder_failed")))
+        return error;
+
+    // A pinned screencopy can fail before its connection dispatches global_remove.
+    // Release input and discard queued media before checking the same compositor.
+    bool owned = viewing_owned(b);
+    char name[sizeof(b->session->display_id)];
+    strcpy(name, b->session->display_id);
+    if (!stop_stream(b)) return "input_failed";
+    if (owned) {
+        struct output_info info;
+        enum output_result rc = output_inspect(b->lease, &info);
+        if (rc != OUTPUT_OK) return handle_lease_failure(b, rc);
+    }
+    if (!removed) {
+        tr_display_t list[TR_MAX_DISPLAYS];
+        int n;
+        const char *failure = read_displays(b, list, &n);
+        if (failure) return failure;
+        if (n < 0) {
+            notify_output_loss(b, n == TR_DISPLAY_OVERFLOW ? OUTPUT_LIMIT : OUTPUT_READ_FAILED);
+            return NULL;
+        }
+        for (int i = 0; i < n; ++i)
+            if (!strcmp(name, list[i].id)) return error;
+    }
     deliver(b, (struct delivery){.data = "{\"t\":\"display_lost\"}"});
     return NULL;
 }
@@ -607,15 +659,9 @@ static const char *serve(struct bridge *b) {
             if (viewing_owned(b) && boot_ms() >= verify_at) {
                 struct output_info info;
                 enum output_result rc = output_inspect(b->lease, &info);
-                if (rc == OUTPUT_SESSION_FAILED) return "session_failed";
                 if (rc != OUTPUT_OK) {
-                    if (!stop_stream(b)) return "input_failed";
-                    if (rc == OUTPUT_EXPIRED) {
-                        output_free(b->lease);
-                        b->lease = NULL;
-                        b->managed = (struct output_info){0};
-                    }
-                    notify_output_loss(b, rc);
+                    const char *error = handle_lease_failure(b, rc);
+                    if (error) return error;
                     continue;
                 }
                 verify_at = boot_ms() + 500;
