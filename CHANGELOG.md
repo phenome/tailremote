@@ -3,6 +3,11 @@
 All notable changes to TailRemote are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
+## v2.4.2 (unreleased)
+
+### Highlights
+- **Tailcat links on macOS**: Open a Mac from any network with one link, without Tailscale on the viewing device. The window has a Tailcat tab, `tailremote status` shows the link, and `tailremote start --stable-link` keeps it across restarts. The app has its own ID, settings and update address, so it does not replace upstream's.
+
 ## v2.4.1 (unreleased)
 
 > Release of the [phenome/tailremote](https://github.com/phenome/tailremote) fork, Linux only.

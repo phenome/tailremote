@@ -7,7 +7,7 @@ This document covers building TailRemote from source, signing/notarizing macOS r
 ## Build from Source
 
 ### macOS
-Requires Xcode Command Line Tools (Swift 5.10+) on Apple Silicon (macOS 13.0+):
+Requires Xcode Command Line Tools (Swift 5.10+) on Apple Silicon (macOS 13.0+), and Go for the Tailcat helper:
 
 ```sh
 ./macos/install.sh
@@ -16,7 +16,11 @@ open ~/Applications/TailRemote.app
 
 This builds `TailRemote.app`, installs it to `~/Applications/TailRemote.app`, and symlinks the CLI to `/opt/homebrew/bin/tailremote`.
 
-Settings are persisted in `~/Library/Application Support/TailRemote/settings.json`.
+The helper is a signed file in `Contents/Helpers`. Set `TAILCAT_HELPER` to use one that is already built, also to let `swift test` run it.
+
+Without an Apple Development certificate, the build is signed ad hoc, and macOS asks for all permissions again after every build. Xcode creates one for any Apple account.
+
+Settings are persisted in `~/Library/Application Support/TailRemote Tailcat/settings.json`.
 
 ### Windows
 Requires CMake 3.24+ and Visual Studio 2022 Build Tools. See [windows/README.md](../windows/README.md) for full Windows setup and build instructions:
