@@ -34,11 +34,6 @@ func main() {
 }
 
 func run() error {
-	tty, err := os.OpenFile("/dev/tty", os.O_WRONLY, 0)
-	if err != nil {
-		return deliveryFailed
-	}
-	defer tty.Close()
 	log.SetOutput(io.Discard)
 	var display string
 	valid := regexp.MustCompile(`^[a-zA-Z0-9_.:][a-zA-Z0-9_.:-]{0,62}$`)
@@ -50,7 +45,21 @@ func run() error {
 		return nil
 	})
 	control := flag.Bool("control", false, "allow control of your entire session")
+	if preview != "true" {
+		flag.Usage = func() {
+			fmt.Fprintln(flag.CommandLine.Output(), "Usage: tailremote [--display OUTPUT] [--control]")
+			fmt.Fprintln(flag.CommandLine.Output(), "Choose any display and manage one temporary display in the browser.")
+			fmt.Fprintln(flag.CommandLine.Output(), "With --display, only that output is available and temporary displays are disabled.")
+			fmt.Fprintln(flag.CommandLine.Output(), "View only by default. For LAN or Tailscale, see tailremote-host --help.")
+			flag.PrintDefaults()
+		}
+	}
 	flag.Parse()
+	tty, err := os.OpenFile("/dev/tty", os.O_WRONLY, 0)
+	if err != nil {
+		return deliveryFailed
+	}
+	defer tty.Close()
 	if preview == "true" && display == "" {
 		return errors.New("The preview requires --display OUTPUT.")
 	}

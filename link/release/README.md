@@ -1,43 +1,69 @@
-# Build the Tailcat preview
+# Build and verify the Tailcat preview
 
-Run from a clean checkout of the desired commit on Linux x86-64 with Bash,
-Git, tar and Docker. The build exports committed source from HEAD. The lab
-reads the checkout. Keep both at the same revision throughout validation.
+Use a clean checkout of the **integrated** commit on Linux x86-64 with
+Bash, Git, tar and Docker. Build reads HEAD and the lab reads the checkout.
+Keep them at the same revision. Use the [combined image](../tests/lab/README.md)
+for both stages. Build downloads Go modules inside Docker. The package
+and archive checks run offline. The native launch check needs the desktop
+image’s runtime libraries and a pseudo-terminal from `script`.
 
 ```sh
+export LAB_IMAGE=phenome-tailremote-lab:combined
+export WEB_IMAGE="$LAB_IMAGE"
 link/release/build.sh
 link/release/validate.sh
 ```
 
-Both default to `~/devel/tailremote-releases/<full HEAD SHA>`. Each accepts
-an absolute directory argument. Build requires a new directory. To compare
-rebuilds, use a second directory and compare the archive and all viewer
-files, including dotfiles. The build fixes archive order, owners and mtime
-and uses the Go module checksums. Reuse the same Docker images for byte
-comparisons. Local preview image IDs are
+Both commands default to `~/devel/tailremote-releases/<full HEAD SHA>`
+and accept an absolute output directory. Build requires a new directory.
+Record the commit, image IDs, archive checksum and viewer file hashes.
+Compare a second build in another directory, including dotfiles. Archive
+order, owners and mtime are fixed. Rolling Arch packages can change bytes.
 
-- phenome-tailremote-web:local — `sha256:647210d3d53b736dbcbf7f03b039aae2fa966fa6258e513ad1cb5aff77109612`
-- phenome-tailremote-lab:6e6d — `sha256:41a3d40608ac023fb9be47732a3ded07f856fa99464ce5b3138eae0e5dcfdfb2`
+## Gates before publication
 
-For a fresh environment, build the [combined image](../tests/lab/README.md)
-and export both WEB_IMAGE and LAB_IMAGE with its tag. Rolling Arch packages
-may produce different bytes. Build downloads Go dependencies in Docker.
-Only the production capture target is packaged. The guard simulation, TLS
-keys, probe and private relay stay in the [disposable lab](../tests/lab/README.md).
+**Any failure blocks both artifacts.** Record results against the exact
+package and staged Pages root. Keep the ordinary source test suites too.
 
-Validation checks the archive and viewer, unpacks the archive and copies
-the candidate viewer next to the two binaries. With LAB_RELEASE pointing
-there and LAB_GUARD=1 it runs the default lab, tests/direct.cjs and
-tests/relay.cjs, each in a fresh isolated network. Chromium loads the exact
-project URL with private DNS and TLS. Record the commit, checksums and each
-result before publishing. **Any failure blocks both artifacts.** Check
-actual Omarchy login, capture, control and lock in a disposable graphical
-session separately. The Sway simulation cannot establish these.
+1. Check the checksum, archive inventory, no-argument launcher on PATH,
+   native CLI, source links, notices and viewer assets. Only production
+   executables belong in the archive. Keep fixture keys, probes, private
+   relay and simulated login in the lab.
+2. Validation extracts the candidate and copies its viewer beside the
+   binaries. It sets `LAB_RELEASE` and `LAB_GUARD=1` for separate isolated
+   default, direct, relay and chooser runs. The first three exercise the
+   legacy `host` and `tailremote-capture` pair. The chooser uses `tailremote`
+   and `tailremote-host`. Sway with simulated login and Hyprland IPC covers
+   neither actual Omarchy login nor the complete new sharing flow.
+3. In a disposable Hyprland desktop with a real local login, run the
+   extracted `./tailremote` and serve the exact staged viewer over HTTPS
+   at the project path. Check wrong, expired and reused invitations, idle
+   lock, loss of verification, no host service port and static-only Pages
+   requests. Confirm display choice precedes capture, pinned access stays
+   scoped and view-only input has no effect.
+4. Require moving pictures and actual permitted input on direct and forced
+   relay routes, including upgrade, fallback, switches and a stalled stream
+   during lock. Check stale frames, held keys and delayed input. Exercise
+   temporary creation, retry, resize, switching, removal and interrupted
+   setup. Compare output inventories across disconnect, connection loss,
+   lock, expiry and shutdown. Preserve unrelated and replacement displays.
+   Check cleanup errors locally. Verify capture, control and lock on a
+   disposable Omarchy session before claiming support.
+5. Exercise ordinary LAN and Tailscale sessions and pair the **published
+   previous preview** with the staged viewer. The rebuilt compatibility
+   pair alone cannot establish compatibility with those released bytes.
 
-After approval, make the exact source revision public first. Use the generated
-RELEASE.md as the prerelease body for the tag in [version.sh](version.sh).
-Upload only the tar.gz and SHA256SUMS. Publish only the contents of viewer/ including
-.nojekyll at the root of an orphan gh-pages branch. Verify the downloaded
-checksum, all static bytes, source link and application/wasm response at
-https://phenome.github.io/tailremote/. Keep the optional
-[public DERP smoke test](../README.md#public-derp-pairing-smoke-test) separate.
+## Publish together after approval
+
+Make the corresponding source revision public first. Use the new tag in
+[version.sh](version.sh) and generated RELEASE.md as the prerelease body.
+Leave the previous release and tag intact. Upload only the tested tar.gz
+and SHA256SUMS. Publish only the contents of viewer/ including .nojekyll
+at the root of the orphan gh-pages branch. Keep the runtime JS, WASM and
+web/ assets together at https://phenome.github.io/tailremote/.
+
+Download the published files into fresh isolation. Verify the checksum,
+source link, every static byte and the application/wasm response. Smoke-test
+the downloaded package and published viewer together, then remove the test
+environment. Keep the optional [public DERP smoke test](../README.md#public-derp-pairing-smoke-test)
+separate. Never record private links, codes or session payloads.

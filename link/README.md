@@ -2,8 +2,9 @@
 
 ## Native display chooser
 
-The development build now includes `tailremote`. Place the Linux CMake
-`tailremote` executable built with `-DTR_BUILD_CAPTURE=ON` next to it as
+Run `./tailremote` from the extracted [release](release/README.md).
+For a development build, place the Linux CMake
+`tailremote` executable built with `-DTR_BUILD_CAPTURE=ON` next to the Go launcher as
 `tailremote-host`. The native executable still accepts the usual LAN and
 Tailscale commands. Run the launcher in a private terminal as the desktop
 user. The link expires in five minutes. Send the code separately.
@@ -75,7 +76,7 @@ For a distributable preview, use the [Docker release build and validation](relea
 The raw development build below omits the release source pin and notices.
 
 Build inside a disposable Linux amd64 container with Go 1.27.4 or newer.
-From this directory run `./build.sh /out`. This produces `/out/host` and
+From this directory run `./build.sh /out`. This produces `/out/tailremote`, `/out/host` and
 `/out/viewer/`. Publish only the contents of the viewer directory at
 `https://phenome.github.io/tailremote/` with the WASM MIME type
 `application/wasm`. Keep the matching Go runtime JS and WASM together. Before

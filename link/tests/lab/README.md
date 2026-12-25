@@ -40,6 +40,8 @@ as in tests/viewer.cjs. Start your own host. The writable directory in
 `process.argv[2]` contains host, tailremote-capture, probe, fixture and viewer/.
 Set LAB_RELEASE to a local directory containing host and tailremote-capture
 to substitute those executables. Include viewer/ to substitute static files too.
+For tests/chooser.cjs, also include tailremote and tailremote-host. The
+release validation script always stages the packaged viewer for every suite.
 
 HEADLESS-1 is 640×480 with a moving fullscreen GTK window. Read
 `process.env.LAB_EVIDENCE + '/fixture-events.log'` inside the test.

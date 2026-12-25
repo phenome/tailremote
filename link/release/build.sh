@@ -23,7 +23,7 @@ git archive "$sha" README.md LICENSE link viewer web linux shared tailrtc | "${r
 "${run[@]}" "$web" bash src/link/release/web.sh "$sha"
 run+=(--network none)
 "${run[@]}" "$lab" bash src/link/release/package.sh "$sha" "$(git show -s --format=%ct "$sha")"
-"${run[@]}" "$web" bash src/link/release/check.sh "$sha"
+"${run[@]}" "$lab" bash src/link/release/check.sh "$sha"
 mkdir -p "$(dirname "$out")"
 mkdir "$out"
 "${run[@]}" "$web" bash -ec 'tar cf - viewer *.tar.gz SHA256SUMS RELEASE.md' | tar xf - -C "$out"

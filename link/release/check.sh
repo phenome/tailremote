@@ -4,16 +4,34 @@ set -euo pipefail
 cd /out
 source "$(dirname "$0")/version.sh"
 sha256sum -c SHA256SUMS
+# Require the two production pairs and their documentation in one directory.
+tar tzf "$name.tar.gz" | LC_ALL=C sort > /tmp/archive-list
+printf '%s\n' "$name"/{,LICENSE,NOTICES.txt,README.md,host,tailremote,tailremote-capture,tailremote-host} |
+  diff -u - /tmp/archive-list
 tar xzf "$name.tar.gz" -C /tmp
 cd "/tmp/$name"
 test -x tailremote && test -x tailremote-host && test -x host && test -x tailremote-capture || exit 1
+# Both callers disable networking. A valid no-argument launch reaches
+# relay discovery, while the previous preview rejects the missing pin.
+mkdir /tmp/bin
+ln -s "$PWD/tailremote" /tmp/bin/tailremote
+output=$(PATH="/tmp/bin:$PATH" timeout 10 script -qec 'exec tailremote' /dev/null </dev/null) && exit 1
+[[ $output == *"Cannot reach relay. Sharing stopped."* ]] ||
+  { echo 'Packaged tailremote failed the offline PATH launch' >&2; exit 1; }
+./tailremote --help > /tmp/launcher-help 2>&1
+grep -Fq "tailremote-host --help" /tmp/launcher-help
+output=$(timeout 10 script -qec "exec ./host" /dev/null </dev/null) && exit 1
+[[ $output == *"The preview requires --display OUTPUT."* ]] || exit 1
+./tailremote-host --help > /tmp/native-help
+grep -Fq 'tailremote-host up' /tmp/native-help
 cmp README.md /out/RELEASE.md
 grep -Fq "# TailRemote $version ·" README.md
 readme=${2:-/out/src/README.md}
 grep -Fq "[Download $version](https://github.com/phenome/tailremote/releases/tag/$version)" "$readme"
 for doc in README.md "$readme"; do
+  grep -Fxq "  ./tailremote" "$doc" || { echo "Missing ./tailremote quick start in $doc" >&2; exit 1; }
   grep -Fxq "  tar xzf $name.tar.gz &&" "$doc"
-  grep -Fxq "  cd $name" "$doc"
+  grep -Fxq "  cd $name &&" "$doc"
 done
 grep -F "https://github.com/phenome/tailremote/tree/$1" README.md
 cmp LICENSE /out/viewer/LICENSE.txt
@@ -21,6 +39,12 @@ cmp NOTICES.txt /out/viewer/NOTICES.txt
 grep -F 'github.com/tailscale/tailcat v0.8.0' NOTICES.txt
 cd /out/viewer
 test -s web/app.js && test -s web/panels.js && test -s web/style.css || exit 1
+# Compare the staged viewer with the same revision used for packaging.
+web=${3:-/out/src/web}
+for asset in "$web"/*.js "$web/style.css" "$web/icon.svg"; do
+  cmp "$asset" "web/${asset##*/}"
+done
+diff -r "$web/i18n" web/i18n
 grep -Fq '<template id="tailcatViewer">' index.html
 grep -F "https://github.com/phenome/tailremote/tree/$1" index.html
 diff -u <(printf '%s\n' .nojekyll LICENSE.txt NOTICES.txt desktop.js direct.js index.html pair.js style.css tailcat.wasm wasm_exec.js web) \
