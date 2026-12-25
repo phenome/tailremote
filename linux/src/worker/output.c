@@ -194,7 +194,8 @@ static enum output_result inventory(struct output_lease *l, struct output_info *
     if (json_unpack(match, "{s:I,s:I,s:I,s:F,s:b,s:{s:s}}", "id", &id, "width", &width,
                     "height", &height, "scale", &scale, "disabled", &disabled,
                     "hardwareDetails", "backend", &backend) ||
-        id < 0 || width < 0 || width > INT32_MAX || height < 0 || height > INT32_MAX)
+        id < 0 || width < 0 || width > INT32_MAX || height < 0 || height > INT32_MAX ||
+        scale < 0.1 || scale > 100)
         goto done;
     if (strcmp(backend, "headless") || (l->monitor >= 0 && id != l->monitor)) {
         l->removed = true;

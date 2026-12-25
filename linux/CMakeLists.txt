@@ -283,6 +283,14 @@ if(TR_BUILD_CAPTURE)
     add_capture_worker(tailremote-capture-sway tests/session_sway.c)
   endif()
   if(BUILD_TESTING)
+    # Guest-only. This test changes compositor outputs and locks the session.
+    add_executable(test_output EXCLUDE_FROM_ALL tests/test_output.c
+      src/worker/output.c src/worker/session.c src/util/tr_hypr.c)
+    target_include_directories(test_output PRIVATE include src)
+    target_compile_definitions(test_output PRIVATE _GNU_SOURCE)
+    target_compile_options(test_output PRIVATE -UNDEBUG -Wall -Wextra -Werror -ffunction-sections)
+    target_link_options(test_output PRIVATE -Wl,--gc-sections,--wrap=recv,--wrap=send,--wrap=getrandom)
+    target_link_libraries(test_output PRIVATE PkgConfig::WAYLAND_CLIENT PkgConfig::JANSSON PkgConfig::SYSTEMD)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_test(NAME test_capture_worker COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_capture_worker.py" $<TARGET_FILE:tailremote-capture>)

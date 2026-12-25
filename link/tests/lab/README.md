@@ -125,3 +125,22 @@ require('node:fs').writeFileSync(process.env.LAB_LOCK_FILE, 'locked')
 Remove the file to simulate unlocking for a fresh session. A revoked
 worker stays terminated. Run the standalone pipe and lock check with
 `LAB_GUARD=1 link/tests/lab/run.sh "$PWD" /lab/guard.cjs`.
+
+### Temporary display ownership
+
+The chooser lab checks pinned denial for all three management commands and
+a failed Hyprland inventory read on Sway. Real creation requires Hyprland.
+The optional CMake target `test_output` (with `TR_BUILD_CAPTURE=ON` and
+`BUILD_TESTING=ON`) exercises the lease against a disposable Hyprland guest.
+It is deliberately excluded from CTest because it changes outputs and locks
+the guest. Never run it on a workstation.
+
+The guest needs a real unlocked Wayland login, a lock helper at
+`/lab/guest-lock`, and pre-existing headless outputs named `TAILREMOTE`,
+`LAB-UNRELATED` and `TAILREMOTE-00000000000000000000000000000000`.
+Set `TR_DISPOSABLE_OUTPUT_GUEST=1` only inside that guest. Compare
+`hyprctl -j monitors all` before and after the test. Each original ID, name,
+mode, position and scale should survive unchanged. The only extra output
+is the deliberate same-name replacement recorded in `/tmp/replacement`.
+The test also covers repeat creation, portrait HiDPI, refused configuration,
+lost acknowledgements, failed removal, retry and cleanup under lock.

@@ -238,6 +238,7 @@ static const char *start_stream(struct bridge *b, const char *name) {
         struct pollfd fd = {v->wake, POLLIN, 0};
         if (boot_ms() >= deadline || poll(&fd, 1, 50) < 0) return "capture_failed";
     }
+    if (!deliver(b, (struct delivery){.data = ""})) return "session_failed";
     if (b->control) {
         struct wl_display *input_display = wl_display_connect(NULL);
         if (!input_display) return "input_failed";
@@ -366,22 +367,19 @@ static const char *mutate(struct bridge *b, uint32_t id, const char *op, json_t 
     if (create == (name != NULL) || (name && (!*name || strlen(name) > 63))) return "protocol_failed";
     if (b->pin) return output_failure(b, id, OUTPUT_DENIED);
     if (b->rollback) return output_failure(b, id, OUTPUT_UNKNOWN);
+    if (!create && !b->lease) return output_failure(b, id, OUTPUT_ABSENT);
+    if (!create && strcmp(name, b->managed.name)) return output_failure(b, id, OUTPUT_DENIED);
+    // A failed mode change returns the viewer to the chooser too. Fence
+    // the selected output even when validation fails before the IPC call.
+    if (!create && viewing_owned(b)) stop_stream(b);
     int scale = hidpi ? 2 : 1;
     if (!remove && (width < 640 || width > 7680 / scale || height < 480 || height > 4320 / scale))
         return output_failure(b, id, OUTPUT_INVALID);
-    if (!create && !b->lease) return output_failure(b, id, OUTPUT_ABSENT);
-    if (!create && strcmp(name, b->managed.name)) return output_failure(b, id, OUTPUT_DENIED);
-    if (!create && viewing_owned(b)) stop_stream(b);
     if (!deliver(b, (struct delivery){.data = ""})) return "session_failed";
     enum output_result rc;
+    bool fresh = create && !b->lease;
     if (create) {
-        bool fresh = !b->lease;
         rc = output_create(&b->lease, &b->owner, width, height, scale);
-        if (fresh && rc != OUTPUT_OK && b->lease) {
-            b->rollback = true;
-            if (output_cleanup(&b->lease) == OUTPUT_OK) b->rollback = false;
-            else fputs("Could not remove virtual display. Creation may have left an output.\n", stderr);
-        }
     } else if (remove) {
         rc = output_remove(&b->lease, name);
         if (rc == OUTPUT_OK) b->managed = (struct output_info){0};
@@ -395,6 +393,13 @@ static const char *mutate(struct bridge *b, uint32_t id, const char *op, json_t 
         if (rc == OUTPUT_OK) b->managed = info;
     }
     if (rc != OUTPUT_OK) {
+        // Include failures of the final readback. A partial creation must
+        // never become a manageable display on the next status refresh.
+        if (fresh && b->lease) {
+            b->rollback = output_cleanup(&b->lease) != OUTPUT_OK;
+            if (b->rollback)
+                fputs("Could not remove virtual display. Creation may have left an output.\n", stderr);
+        }
         bool lost = viewing_owned(b) && (rc == OUTPUT_EXPIRED || rc == OUTPUT_READ_FAILED || rc == OUTPUT_UNKNOWN);
         if (lost) stop_stream(b);
         const char *error = output_failure(b, id, rc);
@@ -529,12 +534,18 @@ static const char *command(struct bridge *b, json_t *obj, uint32_t *last) {
         }
         b->managed = info;
     }
-    if (!name || n < 0) {
+    if (name && n < 0) {
+        result(b, id, 503, json_pack("{s:s,s:s}", "code", "displays_failed",
+               "error", "Could not switch display. Could not read displays"));
+        return NULL;
+    }
+    if (!name) {
         reply(b, status_result(id, list, n, b));
         return NULL;
     }
     bool found = false;
     for (int i = 0; i < n; i++) if (!strcmp(name, list[i].id)) found = true;
+    if (!deliver(b, (struct delivery){.data = ""})) return "session_failed";
     const char *error = found && (!b->pin || !strcmp(name, b->pin))
                       ? start_stream(b, name) : "display_failed";
     if (!error && viewing_owned(b)) {
@@ -548,7 +559,7 @@ static const char *command(struct bridge *b, json_t *obj, uint32_t *last) {
     if (error) {
         stop_stream(b);
         if (!strcmp(error, "session_failed")) return error;
-        result(b, id, 404, json_pack("{s:s,s:s}", "code", error, "error", "Could not switch display"));
+        result(b, id, !strcmp(error, "display_failed") ? 404 : 503, json_pack("{s:s,s:s}", "code", error, "error", "Could not switch display"));
     } else {
         result(b, id, 200, json_pack("{s:s,s:s,s:I}", "sessionID", b->session->id, "displayID", name, "epoch", (json_int_t)b->epoch));
     }

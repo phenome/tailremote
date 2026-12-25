@@ -8,7 +8,7 @@ The development build now includes `tailremote`. Place the Linux CMake
 Tailscale commands. Run the launcher in a private terminal as the desktop
 user. The link expires in five minutes. Send the code separately.
 
-- `tailremote` permits all displays and reserves permission for one temporary
+- `tailremote` permits all displays and allows one temporary
   display. Use `tailremote --display DP-1` to restrict the invitation to one
   output and prohibit temporary displays.
 - `--control` grants keyboard and pointer access to the entire login session,
@@ -22,8 +22,17 @@ outputs. A vanished output clears the picture and returns you to the chooser.
 Use Stream for Standard (60 fps, 12 Mbps target) or Data Saver (30 fps,
 3 Mbps target), desktop fit or actual pixels, and a playback statistics
 overlay. Actual frame rate depends on content, hardware and transport.
-Touch viewers retain local pinch zoom. Clipboard, audio, files, host
-administration and virtual display operations are unavailable in this build.
+Touch viewers retain local pinch zoom. Clipboard, audio, host
+administration and file transfer are unavailable in this build.
+
+On Hyprland, **Add virtual display** creates and opens a temporary output.
+Use Displays to match the viewer size, change scaling or remove the output.
+Switching displays or routes keeps it available. The host verifies ownership
+before changing it and tries to remove it when sharing ends. If creation has
+an unknown outcome or removal fails, check the host's monitor list. A forced
+kill, lost compositor or ambiguous acknowledgement can leave an output behind.
+A same-name replacement is never adopted. Hyprland's name-based commands
+cannot exclude a concurrent replacement during the command itself.
 
 Disconnect, lock, failed session verification, a heartbeat timeout or the
 one-hour limit ends the grant. Use a new invitation to reconnect. The
@@ -38,6 +47,10 @@ RPC at a time with increasing positive 32-bit IDs. `status` lists only permitted
 outputs. `select` takes `displayID` and returns the pipe-local session ID
 `desktop` and a new epoch. `stream` takes that session ID, epoch and a
 `dataSaver` boolean. `stats` and `stop` take the session ID and epoch.
+Unpinned sessions allow `create` with logical integer `width`, `height` and
+boolean `hiDPI`, `mode` with those fields and `displayID`, and `remove` with
+`displayID`. The minimum is 640 × 480 logical and the maximum is 7680 × 4320
+physical pixels. Repeated creation returns the same verified display.
 Only the trusted launcher can reset the route. The native host retains
 the last response for reconciliation during a route change.
 

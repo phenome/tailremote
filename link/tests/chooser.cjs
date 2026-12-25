@@ -260,8 +260,9 @@ async function main() {
       const socket = process.env.XDG_RUNTIME_DIR + '/' + process.env.WAYLAND_DISPLAY
       fs.renameSync(socket, socket + '.held')
       try {
+        await page.waitForFunction(() => records.some(r => r.body?.code === 'displays_failed'))
         await page.getByText('Could not read displays', {exact:true}).waitFor()
-        assert.equal(await rows.count(), 0)
+        await rows.first().waitFor({state:'detached'})
       } finally { fs.renameSync(socket + '.held', socket) }
       execFileSync('swaymsg', ['create_output'])
       await rows.nth(1).waitFor()
@@ -396,7 +397,25 @@ async function main() {
       assert.deepEqual(result.body.displays.map(d => d.id), ['HEADLESS-2'])
       assert.equal(result.body.virtualDisplays, false)
       assert.equal(await page.locator('dialog a, .addVirtualRow, .rowIconBtn').count(), 0)
-      await page.evaluate(() => transport.send('{"t":"rpc","id":2,"op":"status","op":"create"}'))
+      for (const op of ['create', 'mode', 'remove']) {
+        await page.evaluate(op => {
+          const send = transport.send
+          transport.send = message => {
+            const cmd = JSON.parse(message)
+            if (cmd.op !== 'select') return send(message)
+            transport.send = send
+            cmd.op = op
+            cmd.body = op === 'remove' ? {} : {width:800,height:600,hiDPI:false}
+            if (op !== 'create') cmd.body.displayID = 'HEADLESS-2'
+            return send(JSON.stringify(cmd))
+          }
+        }, op)
+        await rows.first().locator('button').click()
+        await page.waitForFunction(count => records.filter(r => r.body?.code === 'output_denied').length === count,
+          ['create', 'mode', 'remove'].indexOf(op) + 1)
+        await page.getByText('Virtual display access denied', {exact:true}).waitFor()
+      }
+      await page.evaluate(() => transport.send('{"t":"rpc","id":99,"op":"status","op":"create"}'))
       await page.getByText('Invalid desktop command. Sharing stopped.').waitFor()
     })
     await trial(browser, '--display HEADLESS-99', async (page, rows) => {

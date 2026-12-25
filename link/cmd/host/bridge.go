@@ -51,15 +51,16 @@ func bridgeCommand(msg string, control bool) (string, uint32, string) {
 			}
 		case "create", "mode":
 			var body struct {
-				Display *string `json:"displayID"`
-				Width   *int64  `json:"width"`
-				Height  *int64  `json:"height"`
-				HiDPI   *bool   `json:"hiDPI"`
+				Display jsontext.Value `json:"displayID"`
+				Width   *int64         `json:"width"`
+				Height  *int64         `json:"height"`
+				HiDPI   *bool          `json:"hiDPI"`
 			}
+			var name string
 			if json.Unmarshal(req.Body, &body, json.RejectUnknownMembers(true)) != nil ||
 				body.Width == nil || body.Height == nil || body.HiDPI == nil ||
 				(body.Display != nil) != (req.Op == "mode") ||
-				body.Display != nil && (*body.Display == "" || len(*body.Display) > 63 || strings.ContainsRune(*body.Display, 0)) {
+				body.Display != nil && (json.Unmarshal(body.Display, &name) != nil || name == "" || len(name) > 63 || strings.ContainsRune(name, 0)) {
 				return "", 0, bad
 			}
 		case "stream", "stats", "stop":
