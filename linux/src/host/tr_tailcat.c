@@ -9,6 +9,7 @@
 #include <spawn.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/statvfs.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -96,10 +97,17 @@ static bool load_key(tr_host_t *host) {
 static int open_helper(void) {
     int out = open("/var/tmp", O_TMPFILE | O_WRONLY | O_CLOEXEC, 0700);
     if (out < 0) return -1;
+    /* Retries must not fill an almost full disk again and again. */
+    struct statvfs disk;
+    ssize_t n = fstatvfs(out, &disk);
+    if (n == 0 && (uint64_t)disk.f_bavail * disk.f_frsize < tr_tailcat_helper_size) {
+        errno = ENOSPC;
+        n = -1;
+    }
     uint64_t at = 0;
-    ssize_t n = 0;
-    while (at < tr_tailcat_helper_size && (n = write(out, tr_tailcat_helper + at, tr_tailcat_helper_size - at)) >= 0) {
-        at += (uint64_t)n;
+    while (n >= 0 && at < tr_tailcat_helper_size) {
+        n = write(out, tr_tailcat_helper + at, tr_tailcat_helper_size - at);
+        if (n > 0) at += (uint64_t)n;
     }
     int fd = -1;
     if (n >= 0) {
