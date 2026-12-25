@@ -120,6 +120,9 @@ install -dm755 "${STAGE_DIR}/usr/share/icons/hicolor/scalable/apps"
 ln -s /usr/share/tailremote/web/icon.svg \
     "${STAGE_DIR}/usr/share/icons/hicolor/scalable/apps/tailremote.svg"
 
+install -Dm644 "${SOURCE_DIR}/linux/packaging/tailremote-symbolic.svg" \
+    "${STAGE_DIR}/usr/share/icons/hicolor/symbolic/apps/tailremote-symbolic.svg"
+
 install -dm755 "${STAGE_DIR}/usr/share/doc/tailremote"
 cat > "${STAGE_DIR}/usr/share/doc/tailremote/copyright" <<'EOF'
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/

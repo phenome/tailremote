@@ -172,19 +172,25 @@ bool tr_host_generate_random_hex(char *out, size_t nbytes) {
     return true;
 }
 
-static bool host_any_session_connected_locked(const tr_host_t *host) {
-    if (!host || host->stopping) return false;
+static int host_connected_sessions_locked(const tr_host_t *host) {
+    if (!host || host->stopping) return 0;
+    int count = 0;
     for (int i = 0; i < TR_MAX_SESSIONS; ++i) {
-        if (host->sessions[i] && atomic_load(&host->sessions[i]->connected)) {
-            return true;
-        }
+        if (host->sessions[i] && atomic_load(&host->sessions[i]->connected)) count++;
     }
-    return false;
+    return count;
+}
+
+int tr_host_viewer_count(tr_host_t *host) {
+    pthread_mutex_lock(&host->mu);
+    int count = host_connected_sessions_locked(host);
+    pthread_mutex_unlock(&host->mu);
+    return count;
 }
 
 void tr_host_refresh_idle_inhibit_locked(tr_host_t *host) {
     if (!host) return;
-    bool any_connected = host_any_session_connected_locked(host);
+    bool any_connected = host_connected_sessions_locked(host) > 0;
     if (host->input) {
         tr_input_set_idle_inhibit(host->input, any_connected);
     }
@@ -194,7 +200,7 @@ void tr_host_sync_sleep_inhibit(tr_host_t *host) {
     if (!host) return;
     pthread_mutex_lock(&host->sleep_inhibit_mu);
     pthread_mutex_lock(&host->mu);
-    bool any_connected = host_any_session_connected_locked(host);
+    bool any_connected = host_connected_sessions_locked(host) > 0;
     pthread_mutex_unlock(&host->mu);
     tr_sleep_inhibit_set(&host->sleep_inhibit, any_connected);
     pthread_mutex_unlock(&host->sleep_inhibit_mu);

@@ -9,6 +9,7 @@ Each release section is the single source of truth for GitHub Release notes (ext
 
 ### Highlights
 - **Tailcat links**: Open a Linux desktop from any network with one link, without Tailscale on the viewing device. The Hub has a Tailcat tab, `tailremote status` shows the link, and `tailremote up --stable-link` keeps it across restarts.
+- **Tray icon on Linux**: Shows that the host is running and whether someone is connected, opens the Hub, and quits the host.
 
 ## v2.4.0 (2026-12-21)
 

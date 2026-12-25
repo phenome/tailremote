@@ -56,6 +56,8 @@ package() {
     install -dm755 "${pkgdir}/usr/share/icons/hicolor/scalable/apps"
     ln -s /usr/share/tailremote/web/icon.svg \
         "${pkgdir}/usr/share/icons/hicolor/scalable/apps/tailremote.svg"
+    install -Dm644 "${root}/linux/packaging/tailremote-symbolic.svg" \
+        "${pkgdir}/usr/share/icons/hicolor/symbolic/apps/tailremote-symbolic.svg"
     install -dm755 "${pkgdir}/usr/share/licenses/${pkgname}"
     ln -sf /usr/share/licenses/spdx/AGPL-3.0-only.txt \
         "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"

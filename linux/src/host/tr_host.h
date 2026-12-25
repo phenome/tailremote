@@ -31,6 +31,8 @@ void tr_host_destroy(tr_host_t *host);
 uint16_t tr_host_http_port(const tr_host_t *host);
 const char *tr_host_url(const tr_host_t *host);
 const char *tr_host_direct_token(const tr_host_t *host);
+/* How many viewers are connected now. */
+int tr_host_viewer_count(tr_host_t *host);
 /* The Tailcat link, or why there is none. */
 void tr_host_tailcat_status(tr_host_t *host, char *out, size_t cap);
 

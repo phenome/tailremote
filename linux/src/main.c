@@ -7,6 +7,7 @@
 #include "tr_service.h"
 #include "tr_settings.h"
 #include "tr_tailscale.h"
+#include "tr_tray.h"
 #include "util/tr_diag.h"
 #include "util/tr_hypr.h"
 
@@ -22,7 +23,6 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
-#include <time.h>
 #include <unistd.h>
 
 #ifndef TAILREMOTE_VERSION
@@ -595,7 +595,7 @@ static int cmd_up(int argc, char **argv) {
     printf("Press Ctrl+C to stop.\n");
     fflush(stdout);
 
-    struct timespec ts = { .tv_sec = 0, .tv_nsec = 200000000L };
+    tr_tray_t *tray = tr_tray_open(tr_host_http_port(host), &g_stop);
     char tailcat[512], shown[512] = {0};
     while (!g_stop) {
         tr_host_tailcat_status(host, tailcat, sizeof(tailcat));
@@ -609,8 +609,9 @@ static int cmd_up(int argc, char **argv) {
             fflush(stdout);
             memcpy(shown, tailcat, sizeof(shown));
         }
-        nanosleep(&ts, NULL);
+        tr_tray_wait(tray, tr_host_viewer_count(host), 200);
     }
+    tr_tray_close(tray);
 
     printf("\nShutting down TailRemote...\n");
     tr_host_destroy(host);

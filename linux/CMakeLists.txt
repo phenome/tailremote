@@ -180,6 +180,7 @@ set(TR_LINUX_SOURCES
   src/tr_audio_pipewire.c
   src/tr_omarchy.c
   src/tr_service.c
+  src/tr_tray.c
   src/panel/tr_panel_state.c
   src/panel/tr_panel_peers.c
   src/panel/tr_panel_theme.c
@@ -310,6 +311,21 @@ if(BUILD_TESTING)
     $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
   )
   add_test(NAME test_service COMMAND test_service)
+
+  if(SYSTEMD_FOUND)
+    add_executable(test_tray
+      tests/test_tray.c
+      src/tr_tray.c
+    )
+    target_include_directories(test_tray PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/include"
+      "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    )
+    target_compile_definitions(test_tray PRIVATE _GNU_SOURCE TAILREMOTE_HAS_SDBUS=1)
+    target_compile_options(test_tray PRIVATE -Wall -Wextra -Werror)
+    target_link_libraries(test_tray PRIVATE PkgConfig::SYSTEMD)
+    add_test(NAME test_tray COMMAND test_tray)
+  endif()
 
   add_executable(test_update_check
     tests/test_update_check.c
