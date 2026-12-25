@@ -185,6 +185,65 @@ final class TailcatTests: XCTestCase {
         try await wait("LAN reason") { host.directError != nil }
     }
 
+    // MARK: - Command line
+
+    /// Runs `tailremote start` against this test's host.
+    private func startCommand(_ args: [String] = [], running: [pid_t] = [], seconds: Double = 0.6, open: @escaping @Sendable () -> Void = {}) async -> Int32 {
+        await withCheckedContinuation { done in
+            Thread.detachNewThread { done.resume(returning: TailRemoteCLI.runStart(args: args, running: running, seconds: seconds, open: open)) }
+        }
+    }
+
+    func testStartSucceedsOnlyWithAWorkingLink() async throws {
+        let server = server!, run = Task { try await server.run() }
+        try await server.waitUntilListening()
+        let listening = await server.listeningPort
+        TailRemoteCLI.origin = "http://127.0.0.1:\(listening!)"
+        defer { TailRemoteCLI.origin = "http://127.0.0.1:17581" }
+        try write("exec cat")
+        host.tailcat.start(port: port)
+        var code = await startCommand()
+        XCTAssertEqual(code, 1, "no link before the deadline")
+        try write("echo '!Tailcat relay unreachable'; exec cat")
+        reopen()
+        code = await startCommand()
+        XCTAssertEqual(code, 1, "no link and no other way in")
+        host.networkError = "no Tailscale"
+        try write(Self.script)
+        reopen()
+        code = await startCommand(["--stable-link"], seconds: 5)
+        XCTAssertEqual(code, 0)
+        XCTAssertTrue(host.tailcat.stable)
+        code = await startCommand(["--stabel-link"])
+        XCTAssertEqual(code, 1)
+        XCTAssertTrue(host.tailcat.stable)
+
+        // Another program on our port is neither started over nor "not running".
+        LocalKeyStore.remove(at: LocalKeyStore.defaultURL, matching: server.localKey)
+        code = await startCommand { XCTFail("opened") }
+        XCTAssertEqual(code, 1)
+        await server.stop()
+        _ = try? await run.value
+    }
+
+    func testStartWaitsForAnAppWhichIsQuitting() async throws {
+        TailRemoteCLI.origin = "http://127.0.0.1:\(try await freePort())"
+        defer { TailRemoteCLI.origin = "http://127.0.0.1:17581" }
+        let old = Process(), opened = expectation(description: "opened")
+        old.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        old.arguments = ["0.7"]
+        try old.run()
+        let pid = old.processIdentifier
+        XCTAssertFalse(TailRemoteCLI.waitForExit([pid], seconds: 0.1))
+        let code = await startCommand(running: [pid], seconds: 1.5) {
+            XCTAssertFalse(TailRemoteCLI.isAlive(pid), "opened while the old one was quitting")
+            opened.fulfill()
+        }
+        XCTAssertEqual(code, 1, "the stand-in never answers")
+        await fulfillment(of: [opened], timeout: 1)
+        XCTAssertTrue(TailRemoteCLI.waitForExit([pid], seconds: 1))
+    }
+
     // MARK: - Link
 
     func testRotateReplacesBothLinksAndRejectsLateOffers() async throws {

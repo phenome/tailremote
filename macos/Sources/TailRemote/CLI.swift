@@ -3,6 +3,7 @@ import Foundation
 
 enum TailRemoteCLI {
     static let portTakenMsg = "Another program, perhaps another TailRemote, uses port 17581. Quit it and open this one."
+    static var origin = "http://127.0.0.1:17581"
     private static let notRunningMsg = "TailRemote is not running. Run `tailremote start` first."
 
     static func shouldHandle(_ args: [String]) -> Bool {
@@ -86,19 +87,43 @@ enum TailRemoteCLI {
 
     // MARK: - Commands
 
+    /// Other processes of this app, which may be starting or quitting.
+    private static func otherInstances() -> [NSRunningApplication] {
+        NSRunningApplication.runningApplications(withBundleIdentifier: InstalledAppBundle.expectedBundleIdentifier)
+            .filter { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }
+    }
+
+    static func isAlive(_ pid: pid_t) -> Bool { kill(pid, 0) == 0 || errno == EPERM }
+
+    static func waitForExit(_ pids: [pid_t], seconds: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while pids.contains(where: isAlive) {
+            if Date() >= deadline { return false }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        return true
+    }
+
     @inline(never)
-    private static func runStart(args: [String]) -> Int32 {
+    static func runStart(
+        args: [String],
+        running: [pid_t] = otherInstances().map(\.processIdentifier),
+        seconds: TimeInterval = 15,
+        open: () throws -> Void = { _ = try runOpen(["-g", "-a", resolveAppBundleURL().path, "--args", "--headless"]) }
+    ) -> Int32 {
         // A mistyped option must not delete a stable link.
         if let unknown = args.first(where: { $0 != "--headless" && $0 != "--stable-link" }) {
             return fail("Unknown option: " + unknown)
         }
         let stable = args.contains("--stable-link")
-        var lastStatus: NSDictionary?
-        for attempt in 0..<60 {
-            if let status = fetchStatus() {
-                lastStatus = status
+        let deadline = Date().addingTimeInterval(seconds)
+        var opened = false
+        var status: NSDictionary?, failure: String?
+        repeat {
+            (status, failure) = fetchStatus()
+            if let status {
                 let tailcat = dictVal(status, "tailcat")
-                if tailcat != nil, boolVal(tailcat, "stable") != stable {
+                if boolVal(tailcat, "stable") != stable {
                     let body = Data((stable ? "{\"stable\":true}" : "{\"stable\":false}").utf8)
                     let result = localRequest(method: "POST", path: "/api/tailcat", body: body)
                     guard case .response(200, _) = result else {
@@ -107,42 +132,46 @@ enum TailRemoteCLI {
                     continue
                 }
                 if str(status, "url") ?? str(status, "networkError") != nil,
-                   tailcat == nil || str(tailcat, "url") ?? str(tailcat, "error") != nil {
-                    return emitStatus(status, includePeers: false)
-                }
-            } else if attempt == 0 {
-                if portTaken() { return fail(portTakenMsg) }
-                do {
-                    _ = try runOpen(["-g", "-a", resolveAppBundleURL().path, "--args", "--headless"])
-                } catch {
+                   str(tailcat, "url") ?? str(tailcat, "error") != nil { break }
+            } else if !opened, !running.contains(where: isAlive) { // one that is quitting must be gone first
+                if let failure { return fail(failure) }
+                do { try open() } catch {
                     return fail("Could not launch TailRemote: " + error.localizedDescription)
                 }
+                opened = true
             }
             Thread.sleep(forTimeInterval: 0.25)
+        } while Date() < deadline
+        guard let status else {
+            return fail(failure ?? "Timed out waiting for TailRemote host on 127.0.0.1:17581.")
         }
-        if let lastStatus {
-            return emitStatus(lastStatus, includePeers: false)
-        }
-        return failC("Timed out waiting for TailRemote host on 127.0.0.1:17581.")
+        let code = emitStatus(status, includePeers: false)
+        let tailcat = dictVal(status, "tailcat")
+        if str(tailcat, "url") != nil { return code }
+        guard let error = str(tailcat, "error") else { return fail("TailRemote runs, but Tailcat has no link yet") }
+        let otherWay = str(status, "url") != nil || boolVal(dictVal(status, "direct"), "listening")
+        return otherWay && !stable ? code : fail("TailRemote runs, but has no link: " + error)
     }
 
     @inline(never)
     private static func runStop() -> Int32 {
-        let running = NSRunningApplication.runningApplications(withBundleIdentifier: InstalledAppBundle.expectedBundleIdentifier)
-        let myPID = ProcessInfo.processInfo.processIdentifier
-        var stopped = 0
-        for app in running where app.processIdentifier != myPID {
-            if app.terminate() { stopped += 1 }
+        let running = otherInstances()
+        guard !running.isEmpty else {
+            puts("TailRemote is not running.")
+            return 0
         }
-        puts(stopped > 0 ? "Stopped TailRemote." : "TailRemote is not running.")
+        running.forEach { $0.terminate() }
+        guard waitForExit(running.map(\.processIdentifier), seconds: 10) else {
+            return fail("TailRemote has not quit after 10 seconds. Quit it from its menu.")
+        }
+        puts("Stopped TailRemote.")
         return 0
     }
 
     @inline(never)
     private static func runURL() -> Int32 {
-        guard let status = fetchStatus() else {
-            return fail(notRunningMsg)
-        }
+        let (current, failure) = fetchStatus()
+        guard let status = current else { return fail(failure ?? notRunningMsg) }
         guard let url = rawStr(status, "url"), !url.isEmpty else {
             return fail(rawStr(status, "networkError") ?? "Tailscale HTTPS URL is not ready yet.")
         }
@@ -152,8 +181,9 @@ enum TailRemoteCLI {
 
     @inline(never)
     private static func runStatus() -> Int32 {
-        guard let status = fetchStatus() else {
-            if portTaken() { return fail(portTakenMsg) }
+        let (current, failure) = fetchStatus()
+        guard let status = current else {
+            if let failure { return fail(failure) }
             fputs("Status:   Not running\n", stderr)
             emitPeers(stream: stderr)
             fputs("\nAction required:\n  - TailRemote is not running. Run `tailremote start`.\n", stderr)
@@ -264,14 +294,10 @@ enum TailRemoteCLI {
             return 0
 
         case "remove":
-            var virtualID: String?
-            if let status = fetchStatus() {
-                for d in dictsVal(status, "displays") where boolVal(d, "isVirtual") {
-                    virtualID = rawStr(d, "id")
-                    break
-                }
-            }
-            guard let id = virtualID else {
+            let (current, failure) = fetchStatus()
+            guard let status = current else { return fail(failure ?? notRunningMsg) }
+            guard let display = dictsVal(status, "displays").first(where: { boolVal($0, "isVirtual") }),
+                  let id = rawStr(display, "id") else {
                 return failC("No virtual display is active.")
             }
             let result = localRequest(method: "DELETE", path: "/api/displays/" + id, body: nil)
@@ -510,9 +536,7 @@ enum TailRemoteCLI {
         } else {
             puts("Direct:   disabled")
         }
-        outKV("Tailcat:  ", tailcat == nil
-            ? "Restart TailRemote to enable Tailcat"
-            : (tailcatURL ?? str(tailcat, "error") ?? "Starting…"))
+        outKV("Tailcat:  ", tailcatURL ?? str(tailcat, "error") ?? "Starting…")
         if displays.isEmpty {
             puts("Displays: none")
         } else {
@@ -685,22 +709,22 @@ enum TailRemoteCLI {
         return failC(fallback)
     }
 
+    /// Neither a status nor a failure means that nothing runs on our port.
     @inline(never)
-    private static func fetchStatus() -> NSDictionary? {
-        guard case .response(let code, let data) = localRequest(method: "GET", path: "/api/status", body: nil),
-              code == 200 else { return nil }
-        return parseJSON(data)
-    }
-
-    /// Something answers on our port, but does not accept our local key.
-    private static func portTaken() -> Bool {
-        guard case .response(let code, _) = localRequest(method: "GET", path: "/api/status", body: nil) else { return false }
-        return code != 200
+    private static func fetchStatus() -> (status: NSDictionary?, failure: String?) {
+        switch localRequest(method: "GET", path: "/api/status", body: nil) {
+        case .notRunning: return (nil, nil)
+        case .transportError(let message): return (nil, "TailRemote does not answer: " + message)
+        case .response(let code, let data):
+            // Another program does not accept our local key.
+            guard code == 200, let status = parseJSON(data) else { return (nil, portTakenMsg) }
+            return (status, nil)
+        }
     }
 
     @inline(never)
     private static func localRequest(method: UnsafePointer<CChar>, path: String, body: Data?, timeout: TimeInterval = 5) -> LocalRequestResult {
-        guard let url = URL(string: "http://127.0.0.1:17581" + path) else { return .transportError("Invalid local API URL.") }
+        guard let url = URL(string: origin + path) else { return .transportError("Invalid local API URL.") }
         let methodStr = String(cString: method)
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         req.httpMethod = methodStr
@@ -708,7 +732,7 @@ enum TailRemoteCLI {
             req.setValue(localKey, forHTTPHeaderField: LocalKeyStore.headerName)
         }
         if methodStr != "GET" && methodStr != "HEAD" {
-            req.setValue("http://127.0.0.1:17581", forHTTPHeaderField: "Origin")
+            req.setValue(origin, forHTTPHeaderField: "Origin")
         }
         if let body {
             req.httpBody = body
