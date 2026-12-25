@@ -299,9 +299,11 @@ if(TR_BUILD_CAPTURE)
     add_executable(test_private_file tests/test_private_file.c src/host/private_file.c src/host/private_bytes.c src/host/private_aux.c)
     target_include_directories(test_private_file PRIVATE src/host)
     target_compile_options(test_private_file PRIVATE -UNDEBUG -Wall -Wextra -Werror)
-    target_compile_definitions(test_private_file PRIVATE _GNU_SOURCE)
+    # One maximum file plus a three-byte upload and one download chunk.
+    target_compile_definitions(test_private_file PRIVATE _GNU_SOURCE PRIVATE_TOTAL_BYTES=67117059)
     target_link_libraries(test_private_file PRIVATE PkgConfig::JANSSON pthread OpenSSL::Crypto)
     add_test(NAME private_file COMMAND test_private_file)
+    add_test(NAME private_file_budget COMMAND test_private_file budget)
     add_executable(test_private_bytes tests/test_private_bytes.c src/host/private_bytes.c)
     add_test(NAME private_bytes COMMAND test_private_bytes)
 

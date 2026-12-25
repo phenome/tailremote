@@ -75,13 +75,16 @@ static const struct { const char *code, *text; } errors[] = {
     [EXPIRED] = {"expired", "Offer expired"},
     [UNAVAILABLE] = {"unavailable", "File sharing unavailable"},
 };
-enum { MAX_FILE = 64 << 20, MAX_TOTAL = 512 << 20, MAX_NAME = 180 };
+#ifndef PRIVATE_TOTAL_BYTES
+#define PRIVATE_TOTAL_BYTES (512 << 20)
+#endif
+enum { MAX_FILE = 64 << 20, MAX_NAME = 180 };
 static struct receipt {
     uint32_t id;
     enum result result;
     char name[200];
 } receipts[HISTORY];
-static unsigned cursor, reserved, jobs;
+static unsigned cursor, transferred, jobs;
 static struct {
     struct request req;
     struct private_bytes bytes;
@@ -113,10 +116,13 @@ static void finish(enum result result) {
     memset(&tx, 0, sizeof(tx));
 }
 
-static void reply(const char *op, json_t *body) {
-    if (!send_reply(&tx.req, op, body))
+static bool reply(const char *op, json_t *body) {
+    if (!send_reply(&tx.req, op, body)) {
         finish(tx.req.id == inbox.cancel ? CANCELED : INTERRUPTED);
-    else tx.deadline = millis() + TIMEOUT_MS;
+        return false;
+    }
+    tx.deadline = millis() + TIMEOUT_MS;
+    return true;
 }
 
 static bool safe_name(const char *name) {
@@ -256,7 +262,7 @@ static void download(void) {
     if (pread(tx.source->fd, bytes, n, tx.bytes.next) != (ssize_t)n) { finish(READ); return; }
     status = inspect(tx.source);
     if (status != OK) { finish(status); return; }
-    reply("chunk", private_bytes_chunk(&tx.bytes, bytes, n));
+    if (reply("chunk", private_bytes_chunk(&tx.bytes, bytes, n))) transferred += n;
 }
 
 static int subdir(int parent, const char *name, bool create) {
@@ -324,16 +330,16 @@ static void begin(struct request *r) {
         size = tx.source->original.st_size;
     } else if (json_unpack(r->body, "{s:s,s:I!}", "name", &name, "size", &size) ||
         !safe_name(name) || size < 0) { finish(INVALID); return; }
-    if (size > MAX_FILE || size > MAX_TOTAL - reserved) { finish(LARGE); return; }
+    // The single active transfer reserves its entire size until finish.
+    // Only received or queued payload bytes survive in the session budget.
+    if (size > MAX_FILE || size > PRIVATE_TOTAL_BYTES - transferred) { finish(LARGE); return; }
     if (jobs >= 256) { finish(UNAVAILABLE); return; }
     ++jobs;
-    reserved += size;
     tx.bytes.size = size;
     strcpy(tx.name, name);
     if (!live()) { finish(INTERRUPTED); return; }
     if (tx.source) {
-        reply("ready", json_pack("{s:I}", "size", size));
-        if (tx.req.id) download();
+        if (reply("ready", json_pack("{s:I}", "size", size))) download();
         return;
     }
     tx.dir = destination(true);
@@ -373,6 +379,7 @@ static void handle(struct request *r) {
         uint8_t chunk[PRIVATE_CHUNK];
         size_t n = private_bytes_take(&tx.bytes, r->body, chunk);
         if (!n) { finish(INVALID); return; }
+        transferred += n;
         if (!live() || write(tx.fd, chunk, n) != (ssize_t)n) { finish(WRITE); return; }
         reply("ack", private_bytes_accept(&tx.bytes));
     } else if (!strcmp(r->op, "end") && empty && private_bytes_complete(&tx.bytes)) {

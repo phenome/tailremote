@@ -138,8 +138,9 @@ destination. **Download started** only confirms handoff to the browser.
 - Use simple UTF-8 filenames up to 180 bytes without slashes, backslashes,
   colons or control characters. Allow 64 MiB per file and 512 MiB across
   both directions per session, up to 256 accepted attempts. Canceled and
-  failed attempts can consume budget. One transfer runs at a time with up
-  to 16 waiting or unsaved items. Save earlier downloads to free the
+  failed transfers count toward the attempt limit. Only bytes transferred
+  count toward the session total. One transfer runs at a time with up to
+  16 waiting or unsaved items. Save earlier downloads to free the
   viewer's 64 MiB download buffer.
 - Watch progress and click **Cancel** while queued or transferring. Once
   final saving starts cancellation may be disabled. A canceled upload

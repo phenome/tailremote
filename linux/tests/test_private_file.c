@@ -38,8 +38,13 @@ static json_t *expect(unsigned id, const char *op) {
 
 static void outcome(unsigned id, const char *error) {
     json_t *b = expect(id, "done");
-    if (error) assert(!strcmp(json_string_value(json_object_get(b, "error")), error));
-    else assert(json_is_true(json_object_get(b, "ok")));
+    if (error) {
+        const char *actual = json_string_value(json_object_get(b, "error"));
+        if (!actual || strcmp(actual, error)) {
+            fprintf(stderr, "request %u: expected %s, got %s\n", id, error, actual ? actual : "success");
+            abort();
+        }
+    } else assert(json_is_true(json_object_get(b, "ok")));
     json_decref(b);
 }
 
@@ -59,7 +64,83 @@ static void select_file(int fd, char *name, bool change) {
     assert(private_offers(fd, 3, args));
 }
 
-int main(void) {
+static void cancel_transfer(unsigned id) {
+    assert(send_cmd(id, "cancel", json_object()));
+    outcome(id, "Canceled");
+}
+
+static void start_download(unsigned id, size_t index) {
+    assert(send_cmd(id - 1, "offers", json_object()));
+    json_t *list = expect(id - 1, "done");
+    json_t *item = json_array_get(json_object_get(json_object_get(list, "value"), "offers"), index);
+    const char *token = json_string_value(json_object_get(item, "token"));
+    assert(token && send_cmd(id, "get", json_pack("{s:s}", "token", token)));
+    json_decref(list);
+    json_decref(expect(id, "ready"));
+}
+
+static void budget(void) {
+    const int large = 64 << 20;
+    int fd = open("large", O_RDONLY | O_CREAT, 0600);
+    assert(fd >= 0 && !truncate("large", large));
+    select_file(fd, "large", false);
+    for (unsigned id = 1; id <= 8; id++) {
+        upload(id, "cancel", large);
+        json_decref(expect(id, "ready"));
+        cancel_transfer(id);
+    }
+    assert(!rename("Downloads/TailRemote", "saved"));
+    assert(!symlink("../saved", "Downloads/TailRemote"));
+    for (unsigned id = 9; id <= 16; id++) {
+        upload(id, "failed", large);
+        outcome(id, "Could not save file");
+    }
+    assert(!unlink("Downloads/TailRemote") && !rename("saved", "Downloads/TailRemote"));
+
+    upload(17, "interrupted", large);
+    json_decref(expect(17, "ready"));
+    assert(send_cmd(17, "chunk", json_pack("{s:i,s:s}", "offset", 0, "data", "YWJj")));
+    json_decref(expect(17, "ack"));
+    private_reset(&aux, false);
+    private_present(&aux, ++epoch);
+    start_download(19, 2);
+    json_decref(expect(19, "chunk"));
+    cancel_transfer(19); // The 8192 bytes already sent count even without an ack.
+
+    upload(20, "boundary", large);
+    json_decref(expect(20, "ready"));
+    cancel_transfer(20);
+    upload(21, "small", 1);
+    json_decref(expect(21, "ready"));
+    assert(send_cmd(21, "chunk", json_pack("{s:i,s:s}", "offset", 0, "data", "YQ==")));
+    json_decref(expect(21, "ack"));
+    assert(send_cmd(21, "end", json_object()));
+    outcome(21, NULL);
+#ifdef PRIVATE_TOTAL_BYTES
+    // Fixture budget is 64 MiB + 8195. One more byte now puts 64 MiB out of reach.
+    upload(22, "over", large);
+    outcome(22, "File too large");
+#endif
+    start_download(24, 0);
+    json_decref(expect(24, "chunk"));
+    assert(send_cmd(24, "ack", json_pack("{s:i}", "next", 8)));
+    json_decref(expect(24, "end"));
+    assert(send_cmd(24, "finish", json_object()));
+    outcome(24, NULL);
+
+    // 21 accepted starts so far, including failed opens and canceled work.
+    for (unsigned id = 25; id <= 259; id++) {
+        upload(id, "empty", 0);
+        json_decref(expect(id, "ready"));
+        cancel_transfer(id);
+    }
+    upload(260, "exhausted", 0);
+    outcome(260, "File sharing unavailable");
+    private_reset(&aux, true);
+    assert(!unlink("large") && !unlink("chosen") && !unlink("Downloads/TailRemote/small"));
+}
+
+int main(int argc, char **argv) {
     char home[] = "/tmp/tr-files-XXXXXX";
     assert(mkdtemp(home) && !setenv("HOME", home, 1) && !chdir(home));
     int source = open("chosen", O_CREAT | O_WRONLY, 0600);
@@ -80,6 +161,11 @@ int main(void) {
     private_reset(&aux, true);
     assert(private_init(&aux, &revoked, PRIVATE_FILE));
     private_present(&aux, epoch);
+    if (argc == 2 && !strcmp(argv[1], "budget")) {
+        budget();
+        assert(!rmdir("Downloads/TailRemote") && !rmdir("Downloads") && !chdir("/") && !rmdir(home));
+        return 0;
+    }
     assert(!send_cmd(1, "commit", json_object()));
     upload(1, "猫", 3);
     json_decref(expect(1, "ready"));
