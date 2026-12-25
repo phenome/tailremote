@@ -17,7 +17,7 @@ function processes(name) {
 }
 
 async function transportFaults(browser, link) {
-  for (const fault of ['write', 'read']) {
+  for (const fault of ['write', 'read', 'owned']) {
     const page = await browser.newPage()
     await page.goto(link)
     await page.waitForSelector('#code:visible')
@@ -28,7 +28,17 @@ async function transportFaults(browser, link) {
           record('{"t":"bridge","v":2,"control":false,"pinned":false}')
         })
         return {
-          send() {
+          send(message) {
+            if (fault === 'owned') {
+              const {id, op} = JSON.parse(message)
+              const display = {id:'temporary', name:'Temporary', width:800, height:600, pixelWidth:800, isVirtual:true}
+              const reply = op === 'select'
+                ? {status:409, body:{code:'output_expired', error:'Virtual display disconnected'}}
+                : {status:200, body:{platform:'linux', displays:[display]}}
+              queueMicrotask(() => record(JSON.stringify({t:'result', id, ...reply})))
+              window.loseDisplay = () => record(JSON.stringify({t:'display_lost', error:'Could not read displays'}))
+              return true
+            }
             if (fault === 'write') return false
             queueMicrotask(() => close('lost'))
             return true
@@ -39,6 +49,14 @@ async function transportFaults(browser, link) {
     }, fault)
     await page.fill('#code', 'test')
     await page.click('#connect')
+    if (fault === 'owned') {
+      await page.locator('.displayRowMain').click({timeout:5000})
+      await page.getByText('Could not switch display. Virtual display disconnected', {exact:true}).waitFor({timeout:3000})
+      await page.evaluate(() => loseDisplay())
+      await page.getByText('Could not switch display. Could not read displays', {exact:true}).waitFor({timeout:3000})
+      await page.close()
+      continue
+    }
     await page.getByText('Desktop ' + fault + ' failed. Sharing stopped.').waitFor({timeout:5000})
     assert.equal(await page.locator('#viewer').count(), 0)
     await page.close()
@@ -476,7 +494,7 @@ async function main() {
         await rows.first().locator('button').click()
         await page.waitForFunction(count => records.filter(r => r.body?.code === 'output_denied').length === count,
           ['create', 'mode', 'remove'].indexOf(op) + 1)
-        await page.getByText('Virtual display access denied', {exact:true}).waitFor()
+        await page.getByText('Could not switch display. Virtual display access denied', {exact:true}).waitFor()
       }
       await page.evaluate(() => transport.send('{"t":"rpc","id":99,"op":"status","op":"create"}'))
       await page.getByText('Invalid desktop command. Sharing stopped.').waitFor()

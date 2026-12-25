@@ -329,6 +329,12 @@ static bool viewing_owned(struct bridge *b) {
            !strcmp(b->managed.name, b->session->display_id);
 }
 
+static void notify_output_loss(struct bridge *b, enum output_result rc) {
+    deliver(b, (struct delivery){.data = rc == OUTPUT_EXPIRED
+        ? "{\"t\":\"display_lost\",\"error\":\"Virtual display disconnected\"}"
+        : "{\"t\":\"display_lost\",\"error\":\"Could not read displays\"}"});
+}
+
 static const char *output_failure(struct bridge *b, uint32_t id, enum output_result rc) {
     int status = 409;
     const char *code, *message;
@@ -410,7 +416,8 @@ static const char *mutate(struct bridge *b, uint32_t id, const char *op, json_t 
         bool lost = viewing_owned(b) && (rc == OUTPUT_EXPIRED || rc == OUTPUT_READ_FAILED || rc == OUTPUT_UNKNOWN);
         if (lost && !stop_stream(b)) return "input_failed";
         const char *error = output_failure(b, id, rc);
-        return lost ? "display_failed" : error;
+        if (lost && !error) notify_output_loss(b, rc);
+        return error;
     }
     if (remove) result(b, id, 200, json_object());
     else {
@@ -538,7 +545,8 @@ static const char *command(struct bridge *b, json_t *obj, uint32_t *last) {
             bool lost = viewing_owned(b);
             if (lost && !stop_stream(b)) return "input_failed";
             const char *error = output_failure(b, id, rc);
-            return lost ? "display_failed" : error;
+            if (lost && !error) notify_output_loss(b, rc);
+            return error;
         }
         b->managed = info;
     }
@@ -602,9 +610,7 @@ static const char *serve(struct bridge *b) {
                         b->lease = NULL;
                         b->managed = (struct output_info){0};
                     }
-                    deliver(b, (struct delivery){.data = rc == OUTPUT_EXPIRED
-                        ? "{\"t\":\"display_lost\",\"error\":\"Virtual display disconnected\"}"
-                        : "{\"t\":\"display_lost\",\"error\":\"Could not read displays\"}"});
+                    notify_output_loss(b, rc);
                     continue;
                 }
                 verify_at = boot_ms() + 500;

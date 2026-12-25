@@ -51,6 +51,17 @@ const DEFAULTS = {
   hdr: false,
 };
 
+function viewerInput(options) {
+  return installInput({ touchCursor: $('touchCursor'), softKeyboard: $('softKeyboard'), ...options });
+}
+
+function viewerSwitcher(options) {
+  return installDisplaySwitcher({
+    container: $('displaySwitcher'), items: $('displaySwitcherItems'),
+    moreButton: $('displayMoreButton'), ...options,
+  });
+}
+
 const privateTemplate = $('tailcatViewer');
 if (!privateTemplate) startViewer();
 
@@ -92,8 +103,8 @@ export function openPrivateViewer(send, fail, disconnect, grant, upgrade) {
   const prefs = { touch: 'mouse', dataSaver: false, hud: false };
   let input, host;
   const media = privateVideo(video, send, fail, grant.control, () => input?.releaseAll(false));
-  input = installInput({
-    stage, zoom, touchViewer, touchCursor: $('touchCursor'), softKeyboard: $('softKeyboard'),
+  input = viewerInput({
+    stage, zoom, touchViewer,
     getHost: () => host, mode: () => prefs.touch, getSwapCtrlCmd: () => false,
     // Linux repeats held keys. Ignore repeats before tracking a down, even after a route reset.
     acceptKey: (code, repeat) => !repeat && window.supportsPrivateKey(code),
@@ -114,9 +125,8 @@ export function openPrivateViewer(send, fail, disconnect, grant, upgrade) {
   video.addEventListener('playing', upgrade, { once: true });
   let current, readout, disposeModes, mutating = false;
   const hud = $('statsHud');
-  const switcher = installDisplaySwitcher({
-    toolbar, container: $('displaySwitcher'), items: $('displaySwitcherItems'),
-    moreButton: $('displayMoreButton'), getHost: () => host, getDisplay: () => selected,
+  const switcher = viewerSwitcher({
+    toolbar, getHost: () => host, getDisplay: () => selected,
     onSelectDisplay: selectDisplay, onOpenPanel: openDisplays, onClosePanel: closePanel,
     restoreStageFocus: () => stage.focus(), getMoreLabel: () => 'Displays',
   });
@@ -131,6 +141,10 @@ export function openPrivateViewer(send, fail, disconnect, grant, upgrade) {
     if (panel.open && panel.dataset.kind === 'display') return closePanel();
     title.textContent = 'Displays';
     refresh();
+  }
+  function switchFailed(cause) {
+    const message = 'Could not switch display';
+    chooser(!cause || cause.startsWith(message) ? cause || message : message + '. ' + cause);
   }
   function chooser(message) {
     media.clear();
@@ -227,7 +241,7 @@ export function openPrivateViewer(send, fail, disconnect, grant, upgrade) {
       mobile.refreshTouchMode();
       $('stage').focus();
     } catch (error) {
-      if (root.isConnected) chooser(error.message);
+      if (root.isConnected) switchFailed(error.message);
     } finally { switching = false; }
   }
   async function refresh(message) {
@@ -244,7 +258,9 @@ export function openPrivateViewer(send, fail, disconnect, grant, upgrade) {
     } catch (error) {
       if (!root.isConnected || generation !== refreshID) return;
       disposeModes?.();
-      showDisplayChooser(panel, [], error.message);
+      const failure = message && !message.includes(error.message)
+        ? message + '. ' + error.message : message || error.message;
+      showDisplayChooser(panel, [], failure);
     }
     if (root.isConnected && !switching) timer = setTimeout(() => refresh(message), 3000);
   }
@@ -265,7 +281,7 @@ export function openPrivateViewer(send, fail, disconnect, grant, upgrade) {
     route: synchronize,
     receive(msg) {
       if (msg.t === 'display_lost') {
-        if (!switching) chooser(msg.error || 'Could not switch display');
+        if (!switching) switchFailed(msg.error);
         return;
       }
       if (msg.t !== 'sync') return transport.receive(msg);
@@ -274,7 +290,7 @@ export function openPrivateViewer(send, fail, disconnect, grant, upgrade) {
       clearTimeout(syncTimer);
       transport.resume(msg);
       if (!switching && selected) {
-        if (selected.id !== msg.displayID) return chooser('Could not switch display');
+        if (selected.id !== msg.displayID) return switchFailed();
         current.epoch = msg.epoch;
         media.start(msg);
       }
@@ -836,12 +852,10 @@ function startViewer() {
     getHostName: () => host?.name || 'host',
     restoreStageFocus,
   });
-  input = installInput({
+  input = viewerInput({
     zoom,
     touchViewer,
     stage,
-    touchCursor: $('touchCursor'),
-    softKeyboard: $('softKeyboard'),
     mode: () => (prefs?.touch === 'direct' ? 'direct' : 'mouse'),
     getHost,
     getSwapCtrlCmd,
@@ -887,11 +901,8 @@ function startViewer() {
     showToast: (msg, ms) => transfer.showToast(msg, ms),
     restoreStageFocus,
   });
-  displaySwitcher = installDisplaySwitcher({
+  displaySwitcher = viewerSwitcher({
     toolbar,
-    container: $('displaySwitcher'),
-    items: $('displaySwitcherItems'),
-    moreButton: $('displayMoreButton'),
     getHost,
     getDisplay,
     phoneViewer,
