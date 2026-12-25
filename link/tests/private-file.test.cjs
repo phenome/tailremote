@@ -232,3 +232,45 @@ test('cancel active download and reset while the picker is open fence old work',
   await handle.setFiles({name:'old',buffer:Buffer.alloc(0),mimeType:'text/plain'})
   assert.deepEqual(await page.evaluate(() => sent.map(m=>m.op)),['offers','get','cancel','offers'])
 })
+
+test('an old listing and an offer expiring in the queue both retain the host diagnosis', async t => {
+  const page = await viewer(t)
+  await page.clock.install()
+  await button(page,'Files').click()
+  await page.evaluate(() => reply('done',{ok:true,value:{offers:['a','b','c'].map(name =>
+    ({name,size:0,token:name.repeat(32)}))}}))
+  await page.clock.fastForward(55000)
+  await button(page,'Download').first().click()
+  await button(page,'Download').first().click()
+  await page.clock.fastForward(6000)
+  await button(page,'Download').click()
+  assert.equal(await page.evaluate(() => sent.length),2)
+  await page.clock.fastForward(4001)
+  assert.equal(await page.getByText('Transfer interrupted',{exact:true}).count(),1)
+  for (const token of ['b','c']) {
+    assert.equal(await page.evaluate(() => sent.at(-1).body.token),token.repeat(32))
+    await page.evaluate(() => reply('done',{ok:false,code:'expired',error:'Offer expired'}))
+  }
+  assert.equal(await page.getByText('Offer expired',{exact:true}).count(),2)
+})
+
+test('receipt checks retain host offer expiry and leave a lost upload outcome unknown', async t => {
+  const page = await viewer(t)
+  await page.clock.install()
+  await button(page,'Files').click()
+  await page.evaluate(() => reply('done',{ok:true,value:{offers:[{name:'a',size:0,token:'a'.repeat(32)}]}}))
+  await button(page,'Download').click()
+  await page.evaluate(async () => {
+    await reply('ready',{size:0})
+    await reply('end',{})
+  })
+  await page.clock.fastForward(10001)
+  await page.evaluate(() => reply('done',{ok:false,code:'expired',error:'Offer expired'}))
+  assert.match(await queue(page).innerText(),/Offer expired/)
+  await page.locator('input[type=file]').setInputFiles({name:'empty',buffer:Buffer.alloc(0)})
+  await page.evaluate(() => reply('ready',{size:0}))
+  await page.clock.fastForward(10001)
+  await page.clock.fastForward(10001)
+  assert.match(await queue(page).innerText(),/Save status unknown/)
+  assert.deepEqual(await page.evaluate(() => sent.map(m=>m.op)),['offers','get','finish','check','put','end','check'])
+})

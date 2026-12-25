@@ -49,7 +49,7 @@ export function bytePump({api, lane, epoch, id, size, limit = size, read, write,
   }
   function touch() {
     clearTimeout(idle);
-    idle = setTimeout(() => stop(Object.assign(Error('Request expired'), {code:'expired'})), 10000);
+    idle = setTimeout(() => stop(Object.assign(Error('Request expired'), {code:'timeout'})), 10000);
   }
   function send(op, body, waitFor) {
     phase = 'sending';
@@ -156,7 +156,7 @@ export function checkTransfer({api, lane, epoch, id, complete, fail}) {
   }
   timer = setTimeout(() => {
     reset();
-    if (epoch === api.epoch()) fail(Object.assign(Error('Request expired'), {code:'expired'}));
+    if (epoch === api.epoch()) fail(Object.assign(Error('Request expired'), {code:'timeout'}));
   }, 10000);
   request();
   return {

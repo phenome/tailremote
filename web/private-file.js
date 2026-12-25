@@ -198,7 +198,7 @@ export function privateFile(api) {
     job.meta.textContent = job.token ? 'Checking download…' : 'Checking save…';
     if (live()) job.pump = checkTransfer({api, lane:'file', epoch, id:job.id,
       complete: value => job.token ? ready(job) : saved(job, value),
-      fail: error => finish(job, ['expired','invalid'].includes(error.code) ? (job.token ? interrupted : unknown) : error.message),
+      fail: error => finish(job, ['timeout','invalid'].includes(error.code) ? (job.token ? interrupted : unknown) : error.message),
     });
   }
   const transport = {...api, send(lane, generation, id, op, body) {
@@ -238,8 +238,8 @@ export function privateFile(api) {
       },
       complete: value => file ? saved(job, value) : ready(job),
       fail(error) {
-        if (job.committing && ['expired','invalid'].includes(error.code)) reconcile(job);
-        else finish(job, error.code === 'expired' ? interrupted :
+        if (job.committing && ['timeout','invalid'].includes(error.code)) reconcile(job);
+        else finish(job, error.code === 'timeout' ? interrupted :
           typeof error.code === 'string' ? error.message : 'Could not read file');
       },
     });

@@ -168,7 +168,7 @@ export function privateClip(api) {
         },
         progress:options.keepAlive,
         complete: () => settle(true, 'Copied to host clipboard'),
-        fail: e => settle(false, e.code === 'expired' ? 'Clipboard request expired' :
+        fail: e => settle(false, e.code === 'timeout' ? 'Clipboard request expired' :
           e.code && e.code !== 'invalid' ? e.message : put ? writeFailed : readFailed),
       });
       const abort = () => pump.cancel();
@@ -278,7 +278,7 @@ export function privateClip(api) {
           receipt: () => id,
           ...checkTransfer({api,lane:'clip',epoch,id,
             complete: () => report('Copied to host clipboard'),
-            fail: e => report(e.code === 'expired' ? 'Clipboard request expired' : e.message),
+            fail: e => report(e.code === 'timeout' ? 'Clipboard request expired' : e.message),
           }),
         };
       }
