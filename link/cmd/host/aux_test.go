@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"flag"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/phenome/tailremote/link/internal/wire"
+	"golang.org/x/sys/unix"
 )
 
 func TestPrivateGrants(t *testing.T) {
@@ -81,7 +83,14 @@ type auxRelay struct {
 	records chan string
 }
 
-func (r *auxRelay) Send(m wire.Record) error { r.records <- string(m.Body); return nil }
+func (r *auxRelay) Send(m wire.Record) error {
+	if string(m.Body) == soundReply {
+		// Keep the route live but hold the writer past the packet lifetime.
+		time.Sleep(250 * time.Millisecond)
+	}
+	r.records <- string(m.Body)
+	return nil
+}
 
 const (
 	statusRequest    = `{"t":"rpc","id":1,"op":"status"}`
@@ -107,6 +116,18 @@ func runAuxWorker() {
 		}
 		if step[1] != "" {
 			wire.Control(step[1]).Write(os.Stdout)
+			if step[1] == soundReply {
+				for seq := 1; seq <= 2; seq++ {
+					var ts unix.Timespec
+					if unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts) != nil {
+						os.Exit(1)
+					}
+					wire.Control(fmt.Sprintf(`{"t":"aux","lane":"audio","epoch":7,"id":1,"op":"packet","body":{"seq":%d,"ptsUs":%d,"data":"AA=="}}`, seq, ts.Nano()/1000)).Write(os.Stdout)
+					if seq == 1 {
+						time.Sleep(350 * time.Millisecond)
+					}
+				}
+			}
 		}
 	}
 	io.Copy(io.Discard, os.Stdin)
@@ -150,6 +171,7 @@ func TestAuxSession(t *testing.T) {
 	expect("Clipboard not permitted")
 	send(soundRequest)
 	expect(soundReply)
+	expect(`"seq":2`) // the first queued packet expired on this subscription
 	send("")
 	send(soundRequest) // stale
 	send(`{"t":"sync","nonce":1}`)

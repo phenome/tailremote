@@ -18,7 +18,13 @@ tr_audio_t *tr_audio_create(tr_audio_pkt_cb on_opus_pkt, void *userdata);
 int tr_audio_start(tr_audio_t *audio);
 /* Private sessions require a pinned default Audio/Sink and explicit failure. */
 typedef bool (*tr_audio_allowed_cb)(void *arg);
-int tr_audio_start_monitor(tr_audio_t *audio, tr_audio_allowed_cb allowed, void *arg);
+enum tr_monitor_result {
+    TR_MONITOR_STARTED = 0,
+    TR_MONITOR_FAILED = -1,
+    TR_MONITOR_UNAVAILABLE = -2,
+    TR_MONITOR_CANCELLED = -3,
+};
+enum tr_monitor_result tr_audio_start_monitor(tr_audio_t *audio, tr_audio_allowed_cb allowed, void *arg);
 int tr_audio_failed(const tr_audio_t *audio);
 void tr_audio_stop(tr_audio_t *audio);
 void tr_audio_destroy(tr_audio_t *audio);

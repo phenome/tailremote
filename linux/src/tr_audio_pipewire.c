@@ -48,6 +48,23 @@ struct tr_audio {
 
 #include "tr_audio_monitor.h"
 
+/* Consumes the loop lock on both partial startup and normal shutdown. */
+static void release_loop(struct tr_audio *audio, bool started) {
+    if (audio->stream) {
+        if (audio->running) pw_stream_disconnect(audio->stream);
+        pw_stream_destroy(audio->stream);
+    }
+    if (audio->core) pw_core_disconnect(audio->core);
+    if (audio->context) pw_context_destroy(audio->context);
+    pw_thread_loop_unlock(audio->loop);
+    if (started) pw_thread_loop_stop(audio->loop);
+    pw_thread_loop_destroy(audio->loop);
+    audio->stream = NULL;
+    audio->core = NULL;
+    audio->context = NULL;
+    audio->loop = NULL;
+}
+
 static pthread_once_t g_pw_init_once = PTHREAD_ONCE_INIT;
 
 static void init_pipewire_once(void) {
@@ -205,12 +222,15 @@ static int start(tr_audio_t *audio, tr_audio_allowed_cb allowed, void *arg) {
         NULL);
 
     bool started = false;
+    enum tr_monitor_result failure = TR_MONITOR_FAILED;
     if (!props) goto fail;
     if (monitor) {
         audio->context = pw_context_new(pw_thread_loop_get_loop(audio->loop), NULL, 0);
         if (audio->context) audio->core = pw_context_connect(audio->context, NULL, 0);
         started = audio->core && pw_thread_loop_start(audio->loop) >= 0;
-        if (!started || !pin_monitor(audio, props)) {
+        enum tr_monitor_result pin = started ? pin_monitor(audio, props) : TR_MONITOR_FAILED;
+        if (pin != TR_MONITOR_STARTED) {
+            failure = pin;
             pw_properties_free(props);
             goto fail;
         }
@@ -242,7 +262,10 @@ static int start(tr_audio_t *audio, tr_audio_allowed_cb allowed, void *arg) {
                                PW_STREAM_FLAG_RT_PROCESS |
                                (monitor ? PW_STREAM_FLAG_DONT_RECONNECT : 0));
 
-    if (monitor && !allowed(arg)) goto fail;
+    if (monitor && !allowed(arg)) {
+        failure = TR_MONITOR_CANCELLED;
+        goto fail;
+    }
     int rc = pw_stream_connect(audio->stream,
                                PW_DIRECTION_INPUT,
                                PW_ID_ANY,
@@ -255,19 +278,10 @@ static int start(tr_audio_t *audio, tr_audio_allowed_cb allowed, void *arg) {
     return 0;
 
 fail:
-    if (audio->stream) pw_stream_destroy(audio->stream);
-    if (audio->core) pw_core_disconnect(audio->core);
-    if (audio->context) pw_context_destroy(audio->context);
-    pw_thread_loop_unlock(audio->loop);
-    if (started) pw_thread_loop_stop(audio->loop);
-    pw_thread_loop_destroy(audio->loop);
-    audio->stream = NULL;
-    audio->core = NULL;
-    audio->context = NULL;
-    audio->loop = NULL;
-    return monitor ? -1 : 0;
+    release_loop(audio, started);
+    return monitor ? failure : 0;
 #else
-    if (monitor) return -1;
+    if (monitor) return TR_MONITOR_UNAVAILABLE;
     audio->running = true;
     return 0;
 #endif
@@ -277,8 +291,8 @@ int tr_audio_start(tr_audio_t *audio) {
     return start(audio, NULL, NULL);
 }
 
-int tr_audio_start_monitor(tr_audio_t *audio, tr_audio_allowed_cb allowed, void *arg) {
-    return allowed ? start(audio, allowed, arg) : -1;
+enum tr_monitor_result tr_audio_start_monitor(tr_audio_t *audio, tr_audio_allowed_cb allowed, void *arg) {
+    return allowed ? start(audio, allowed, arg) : TR_MONITOR_FAILED;
 }
 
 void tr_audio_stop(tr_audio_t *audio) {
@@ -289,19 +303,7 @@ void tr_audio_stop(tr_audio_t *audio) {
 #ifdef TAILREMOTE_HAS_PIPEWIRE
     if (audio->loop) {
         pw_thread_loop_lock(audio->loop);
-        if (audio->stream) {
-            pw_stream_disconnect(audio->stream);
-            pw_stream_destroy(audio->stream);
-            audio->stream = NULL;
-        }
-        if (audio->core) pw_core_disconnect(audio->core);
-        if (audio->context) pw_context_destroy(audio->context);
-        audio->core = NULL;
-        audio->context = NULL;
-        pw_thread_loop_unlock(audio->loop);
-        pw_thread_loop_stop(audio->loop);
-        pw_thread_loop_destroy(audio->loop);
-        audio->loop = NULL;
+        release_loop(audio, true);
     }
 #endif
 

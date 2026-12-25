@@ -13,6 +13,7 @@ import (
 	strict "github.com/go-json-experiment/json"
 	"github.com/phenome/tailremote/link/internal/direct"
 	"github.com/phenome/tailremote/link/internal/wire"
+	"golang.org/x/sys/unix"
 	"golang.org/x/time/rate"
 )
 
@@ -35,6 +36,17 @@ func session(parent context.Context, c net.Conn, display string, g grants) error
 		return errors.New("Pairing response write failed.")
 	}
 	return desktop(ctx, direct.Open(ctx, c, control, protocol.bridge), display, g)
+}
+
+// The adjacent Linux worker timestamps sound on CLOCK_MONOTONIC. Check at
+// dequeue so the 120 ms lifetime includes the native queue and worker pipe.
+func freshAudio(ptsUs int64) bool {
+	var ts unix.Timespec
+	if unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts) != nil {
+		return false
+	}
+	age := ts.Nano()/1000 - ptsUs
+	return age >= -40000 && age < 120000
 }
 
 func desktop(parent context.Context, path stream, display string, g grants) error {
@@ -245,11 +257,14 @@ func desktop(parent context.Context, path stream, display string, g grants) erro
 				Epoch uint32 `json:"epoch"`
 				ID    uint32 `json:"id"`
 				Op    string `json:"op"`
+				Body  struct {
+					PTS int64 `json:"ptsUs"`
+				} `json:"body"`
 			}
 			if strict.Unmarshal(r.Body, &a) != nil {
 				return fail("protocol_failed")
 			}
-			if a.Epoch == presented && (a.Op != "packet" || a.ID == audioID) {
+			if a.Epoch == presented && (a.Op != "packet" || a.ID == audioID && freshAudio(a.Body.PTS)) {
 				write(r)
 			}
 		case r := <-frames:

@@ -24,6 +24,7 @@ struct ring {
     struct packet slots[SLOTS];
     atomic_uint head, tail;
     uint32_t seq;
+    int64_t offset_us;
 };
 
 struct subscription {
@@ -57,7 +58,7 @@ static void wait_for_work(int ms) {
 }
 
 /* Single PipeWire producer. Never wait for the network or allocate here.
- * Count dropped packets too so the viewer can re-anchor after an overrun. */
+ * Count dropped packets too so the viewer can detect an overrun. */
 static void capture(const uint8_t *bytes, size_t len, int64_t pts, void *data) {
     struct ring *r = data;
     unsigned head = atomic_load_explicit(&r->head, memory_order_relaxed);
@@ -65,8 +66,12 @@ static void capture(const uint8_t *bytes, size_t len, int64_t pts, void *data) {
     if (!len || len > MAX_OPUS || head - atomic_load(&r->tail) >= SLOTS) return;
     struct packet *p = &r->slots[head % SLOTS];
     p->seq = seq;
-    p->pts = pts;
     p->captured = now_ms();
+    // Sample time stops during a monitor pause. Keep the 20 ms cadence
+    // through ordinary callback jitter, but realign after a discontinuity.
+    int64_t drift = p->captured * 1000 - (pts + r->offset_us);
+    if (drift > 40000 || drift < -40000) r->offset_us += drift;
+    p->pts = pts + r->offset_us;
     p->len = len;
     memcpy(p->bytes, bytes, len);
     atomic_store(&r->head, head + 1);
@@ -89,7 +94,13 @@ static json_t *result(const char *code, const char *message) {
     return json_pack("{s:b,s:s,s:s}", "ok", 0, "code", code, "error", message);
 }
 
-static void finish(struct subscription s, bool failed) {
+static json_t *completion(enum tr_monitor_result outcome) {
+    if (sound.cancel || outcome == TR_MONITOR_CANCELLED) return result(NULL, NULL);
+    if (outcome == TR_MONITOR_UNAVAILABLE) return result("unavailable", "Sound unavailable");
+    return result("capture_failed", "Could not capture sound");
+}
+
+static void finish(struct subscription s, enum tr_monitor_result outcome) {
     for (;;) {
         pthread_mutex_lock(&sound.lock);
         if (sound.current.id != s.id) {
@@ -97,10 +108,7 @@ static void finish(struct subscription s, bool failed) {
             return;
         }
         bool sent = !private_live(s.aux, s.epoch) ||
-            private_send(s.aux, "audio", s.epoch, s.id, "done",
-                         sound.cancel ? result(NULL, NULL) :
-                         failed ? result("capture_failed", "Could not capture sound") :
-                                 result("unavailable", "Sound unavailable"));
+            private_send(s.aux, "audio", s.epoch, s.id, "done", completion(outcome));
         if (sent) sound.current = (struct subscription){0};
         pthread_mutex_unlock(&sound.lock);
         if (sent) return;
@@ -113,7 +121,11 @@ static void stream(struct subscription s) {
     int64_t deadline = now_ms() + 5000;
     bool ready = false;
     tr_audio_t *audio = tr_audio_create(capture, &r);
-    if (audio && active(s) && tr_audio_start_monitor(audio, permitted, &s) == 0) {
+    enum tr_monitor_result outcome = active(s) ?
+        tr_audio_start_monitor(audio, permitted, &s) : TR_MONITOR_CANCELLED;
+    if (outcome == TR_MONITOR_STARTED) {
+        // Both initial starvation and loss of an active stream are failures.
+        outcome = TR_MONITOR_FAILED;
         while (active(s) && !tr_audio_failed(audio) && now_ms() < deadline) {
             unsigned tail = atomic_load_explicit(&r.tail, memory_order_relaxed);
             if (tail == atomic_load(&r.head)) {
@@ -136,9 +148,8 @@ static void stream(struct subscription s) {
             atomic_store(&r.tail, tail + 1);
         }
     }
-    bool failed = ready || (audio && tr_audio_failed(audio));
     tr_audio_destroy(audio);
-    finish(s, failed);
+    finish(s, outcome);
 }
 
 static void *run(void *unused) {
@@ -182,7 +193,7 @@ static void receive(struct private_aux *aux, const char *lane, uint32_t epoch,
                 sound.current = (struct subscription){aux, epoch, id};
                 sound.cancel = false;
                 notify();
-            } else error = result("unavailable", "Sound unavailable");
+            } else error = result("capture_failed", "Could not capture sound");
         }
     }
     pthread_mutex_unlock(&sound.lock);

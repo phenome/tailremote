@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { privateAudio } from '../web/private-audio.js';
 
 function viewer(t, { supported = true, granted = true, resume = async () => {} } = {}) {
-  const sent = [];
+  const sent = [], starts = [], outputs = [];
+  let now = 0;
   let epoch = 1, id = 0, accepts = true;
   const status = { setAttribute() {}, remove() {} };
   const button = { setAttribute() {}, after() {} };
@@ -11,11 +12,27 @@ function viewer(t, { supported = true, granted = true, resume = async () => {} }
     document: { createElement: () => status },
     AudioContext: class {
       state = 'running';
+      get currentTime() { return now; }
+      createBuffer() { return { getChannelData() { return new Float32Array(960); } }; }
+      createBufferSource() {
+        return { connect() {}, disconnect() {}, stop() {}, start(at) { starts.push(at); } };
+      }
       resume = resume;
       async close() { this.state = 'closed'; }
     },
-    EncodedAudioChunk: class {},
-    AudioDecoder: class { static async isConfigSupported() { return { supported: true }; } },
+    EncodedAudioChunk: class { constructor({ timestamp }) { this.timestamp = timestamp; } },
+    AudioDecoder: class {
+      static async isConfigSupported() { return { supported: true }; }
+      constructor({ output }) { this.output = output; }
+      configure() {}
+      close() {}
+      decode({ timestamp }) {
+        outputs.push(() => this.output({
+          timestamp, numberOfFrames: 960, numberOfChannels: 2, sampleRate: 48000,
+          copyTo() {}, close() {},
+        }));
+      }
+    },
   };
   for (const [name, value] of Object.entries(globals)) {
     const previous = Object.getOwnPropertyDescriptor(globalThis, name);
@@ -32,7 +49,11 @@ function viewer(t, { supported = true, granted = true, resume = async () => {} }
   });
   t.after(() => track.close());
   return {
-    track, button, status, sent,
+    track, button, status, sent, starts, outputs,
+    time(value) { now = value; },
+    packet(seq, ptsUs = seq * 20000) {
+      track.receive({ lane: 'audio', epoch, id, op: 'packet', body: { seq, ptsUs, data: 'AA==' } });
+    },
     present: () => track.presented(epoch),
     block: value => { accepts = !value; },
     reset() { epoch++; track.reset('route'); },
@@ -103,4 +124,73 @@ test('an AudioContext constructor failure leaves sound retryable', async t => {
   Object.defineProperty(globalThis, 'AudioContext', { value: class { constructor() { throw Error(); } } });
   await v.button.onclick();
   assert.equal(v.status.textContent, 'Sound unavailable');
+});
+
+test('a stalled decoder and gapped backlog expire without renewing sound', async t => {
+  const v = viewer(t);
+  v.present();
+  await v.button.onclick();
+  v.track.receive({ lane: 'audio', epoch: 1, id: 1, op: 'ready' });
+  v.packet(1);
+  v.outputs.shift()();
+  v.packet(2);
+  v.time(.4);
+  v.outputs.shift()();
+  for (const seq of [3, 7, 8, 14]) {
+    v.packet(seq);
+    v.outputs.shift()?.();
+  }
+  assert.deepEqual(v.starts, [.06]);
+  v.packet(21);
+  v.outputs.shift()();
+  assert.equal(v.starts.length, 2);
+  assert(Math.abs(v.starts[1] - .46) < .001);
+  assert.equal(v.sent.length, 1);
+  v.packet(22);
+  await v.button.onclick();
+  v.outputs.shift()();
+  assert.equal(v.starts.length, 2);
+});
+
+test('first decode delay and decoder resets preserve the packet clock until route reset', async t => {
+  const v = viewer(t);
+  v.present();
+  await v.button.onclick();
+  v.track.receive({ lane: 'audio', epoch: 1, id: 1, op: 'ready' });
+  v.packet(1);
+  v.time(.3);
+  v.outputs.shift()();
+  assert.deepEqual(v.starts, []);
+  for (let seq = 16; seq <= 20; seq++) v.packet(seq);
+  v.time(.6);
+  for (const output of v.outputs.splice(0)) output();
+  v.packet(22);
+  v.outputs.shift()?.();
+  assert.deepEqual(v.starts, []);
+  v.packet(31);
+  const stale = v.outputs.shift();
+  v.reset();
+  v.present();
+  stale();
+  assert.deepEqual(v.starts, []);
+  v.track.receive({ lane: 'audio', epoch: 2, id: 2, op: 'ready' });
+  v.packet(1);
+  v.outputs.shift()();
+  assert.equal(v.starts.length, 1);
+  assert(Math.abs(v.starts[0] - .66) < .001);
+});
+
+test('only missing support or a missing output reports unavailable on start', async t => {
+  const v = viewer(t);
+  v.present();
+  for (const [code, message] of [
+    ['denied', 'Sound not permitted'],
+    ['unavailable', 'Sound unavailable'],
+    ['capture_failed', 'Could not capture sound'],
+    ['busy', 'Could not capture sound'],
+  ]) {
+    await v.button.onclick();
+    v.done(v.sent.at(-1)[2], code);
+    assert.equal(v.status.textContent, message);
+  }
 });

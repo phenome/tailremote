@@ -32,7 +32,6 @@ export function privateAudio(api) {
     }
     s.nodes.clear();
     s.pending = 0;
-    s.anchor = null;
   }
 
   function live(s) {
@@ -108,9 +107,9 @@ export function privateAudio(api) {
       if (frame.numberOfFrames !== 960 || frame.numberOfChannels !== 2 || frame.sampleRate !== 48000)
         return mute(unavailable);
       const now = context.currentTime;
-      if (s.anchor == null) s.anchor = now + .06 - frame.timestamp / 1e6;
       let when = s.anchor + frame.timestamp / 1e6;
-      if (when < now || when > now + .1) {
+      if (when < now) return;
+      if (when > now + .1) {
         flush(s);
         s.anchor = now + .06 - frame.timestamp / 1e6;
         when = now + .06;
@@ -137,6 +136,11 @@ export function privateAudio(api) {
         !Number.isSafeInteger(ptsUs) || ptsUs < 0 || typeof data !== 'string' ||
         !data.length || data.length > 1600) return mute(unavailable);
     if (seq <= s.seq || ptsUs <= s.pts) return;
+    // Keep the subscription clock across decoder resets. A sequence gap
+    // may be followed by more of the same backlog.
+    const now = context.currentTime;
+    s.anchor ??= now + .06 - ptsUs / 1e6;
+    if (s.anchor + ptsUs / 1e6 < now) return;
     if (s.pending >= 4 || (s.seq != null && (seq !== s.seq + 1 || ptsUs !== s.pts + 20000)))
       flush(s);
     s.seq = seq;
@@ -167,8 +171,8 @@ export function privateAudio(api) {
       current = null;
       flush(s);
       if (s.cancel) return start();
-      const message = body.code === 'capture_failed' ? 'Could not capture sound' :
-        body.code === 'denied' ? 'Sound not permitted' : unavailable;
+      const message = body.code === 'unavailable' ? unavailable :
+        body.code === 'denied' ? 'Sound not permitted' : 'Could not capture sound';
       mute(message);
     } else if (live(s)) {
       if (op === 'ready') s.ready = true;

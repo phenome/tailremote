@@ -83,9 +83,13 @@ command. The viewer needs no installation, account or tailnet.
 Use a running PipeWire session with a default audio sink and an accessible
 monitor. In a secure browser with WebCodecs Opus decoding and Web Audio,
 click **Sound** after the picture appears. Click again to mute. This
-shares output only. Silence is normal when nothing is playing. If capture
-fails, restore the default output and click **Sound** again. Mute survives
+shares output only. Silence is normal when nothing is playing. Mute survives
 display and route changes. Playback may pause as old audio is discarded.
+
+**Sound not permitted** means the host must grant sound on a new invitation.
+For **Sound unavailable**, check browser and host support and the default
+output. For **Could not capture sound**, check that PipeWire is running and
+the monitor is accessible, then click **Sound** again.
 
 ### Clipboard
 
