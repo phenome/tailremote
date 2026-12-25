@@ -50,7 +50,9 @@ if sys.argv[2] == 'sticky':
 
 if sys.argv[2] == 'capacity':
     def outputs():
-        return json.loads(subprocess.check_output(['swaymsg', '-t', 'get_outputs', '-r']))
+        listed = json.loads(subprocess.check_output(['swaymsg', '-t', 'get_outputs', '-r']))
+        # Disabled Sway outputs remain in IPC but have no wl_output global.
+        return {output['name'] for output in listed if output['active']}
 
     while len(outputs()) < 16:
         subprocess.run(['swaymsg', '-q', 'create_output'], check=True)
@@ -63,8 +65,9 @@ if sys.argv[2] == 'capacity':
         created = rpc(host, 3, 'create', width=800, height=600, hiDPI=False)
         assert created['body']['code'] == 'display_limit', created
         assert len(outputs()) == 16
+    before = outputs()
     subprocess.run(['swaymsg', '-q', 'create_output'], check=True)
-    pin = 'HEADLESS-17'
+    pin, = outputs() - before
     for args in [[], ['--display', pin]]:
         with start(*args) as host:
             assert read(host)['t'] == 'bridge'

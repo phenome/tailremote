@@ -130,7 +130,6 @@ func launch(ctx context.Context, display string, control bool) (*worker, error) 
 			case w.needIDR <- struct{}{}:
 			default:
 			}
-
 		}
 	}()
 	return w, nil
