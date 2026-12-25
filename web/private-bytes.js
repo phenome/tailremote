@@ -2,6 +2,15 @@ const CHUNK = 8192;
 const shape = (obj, ...keys) => obj && typeof obj === 'object' && !Array.isArray(obj) &&
   Object.keys(obj).length === keys.length && keys.every(k => Object.hasOwn(obj, k));
 
+function terminal(body) {
+  if (shape(body,'ok','value') && body.ok === true && body.value &&
+      typeof body.value === 'object' && !Array.isArray(body.value)) return {value:body.value};
+  if (shape(body,'ok','code','error') && body.ok === false &&
+      typeof body.code === 'string' && typeof body.error === 'string')
+    return {error:Object.assign(Error(body.error), {code:body.code})};
+  return {};
+}
+
 function encode(bytes) {
   return btoa(String.fromCharCode(...bytes));
 }
@@ -43,9 +52,10 @@ export function bytePump({api, lane, epoch, id, size, limit = size, read, write,
   }
   function stop(error, cancel = true) {
     if (!live()) return reset();
+    const unconfirmed = cancel && phase === 'done';
     reset();
-    if (cancel && started) cancelTransfer(api, lane, epoch, id);
-    fail(error);
+    if (cancel && started && !unconfirmed) cancelTransfer(api, lane, epoch, id);
+    fail(error, unconfirmed);
   }
   function touch() {
     clearTimeout(idle);
@@ -77,11 +87,15 @@ export function bytePump({api, lane, epoch, id, size, limit = size, read, write,
   }
   const invalid = () => stop(Object.assign(Error('Invalid transfer response'), {code:'invalid'}));
   async function handle(op, body) {
-    if (op === 'done' && shape(body, 'ok', 'error', 'code') && body.ok === false &&
-        typeof body.error === 'string' && typeof body.code === 'string') {
-      return stop(Object.assign(Error(body.error), {code:body.code}), false);
+    if (op === 'done') {
+      const {error,value} = terminal(body);
+      if (error) return stop(error, false);
+      if (!value || phase !== 'done') return invalid();
+      reset();
+      complete(value);
+      return;
     }
-    if (!['ready','ack','chunk','end','done'].includes(op) || phase !== op) return invalid();
+    if (phase !== op) return invalid();
     switch (op) {
       case 'ready':
         if (!shape(body, 'size') || !Number.isSafeInteger(body.size) || body.size < 0 ||
@@ -116,12 +130,6 @@ export function bytePump({api, lane, epoch, id, size, limit = size, read, write,
         await consume();
         if (live()) send('finish', {}, 'done');
         return;
-      case 'done':
-        if (!shape(body, 'ok', 'value') || body.ok !== true || !body.value ||
-            typeof body.value !== 'object' || Array.isArray(body.value)) return invalid();
-        reset();
-        complete(body.value);
-        return;
       default: invalid();
     }
   }
@@ -141,7 +149,7 @@ export function bytePump({api, lane, epoch, id, size, limit = size, read, write,
   };
 }
 
-// Reconcile a possibly committed operation across a route change. No payload
+// Reconcile a possibly committed operation after a lost reply or route change. No payload
 // or original commit callback survives the interruption.
 export function checkTransfer({api, lane, epoch, id, complete, fail}) {
   let retry, timer, closed = false;
@@ -168,12 +176,9 @@ export function checkTransfer({api, lane, epoch, id, complete, fail}) {
         retry = setTimeout(request, 250);
       } else if (msg.op === 'done') {
         reset();
-        const body = msg.body;
-        if (shape(body,'ok','value') && body.ok === true && body.value && typeof body.value === 'object' &&
-            !Array.isArray(body.value)) complete(body.value);
-        else if (shape(body,'ok','code','error') && body.ok === false &&
-            typeof body.code === 'string' && typeof body.error === 'string')
-          fail(Object.assign(Error(body.error), {code:body.code}));
+        const {error,value} = terminal(msg.body);
+        if (value) complete(value);
+        else if (error) fail(error);
         else fail(Object.assign(Error('Invalid response'), {code:'invalid'}));
       }
     },

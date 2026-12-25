@@ -209,3 +209,90 @@ test('media HTML is followed by its plain fallback, plain formatting sends text 
   await page.waitForFunction(() => sent.at(-1).id === 2)
   assert.deepEqual(await page.evaluate(() => sent.at(-1).body), {size:4,htmlBytes:0})
 })
+
+async function submittedPaste(page, keyboard = false) {
+  await page.clock.install()
+  await page.evaluate(async keyboard => {
+    await navigator.clipboard.writeText('x')
+    if (!keyboard) return
+    const {installInput} = await import('./web/input.js')
+    window.keys = []
+    const stage = document.querySelector('#stage')
+    installInput({stage,zoom:{},touchViewer:false,softKeyboard:document.querySelector('#softKeyboard'),
+      touchCursor:document.querySelector('#touchCursor'), mode:()=> 'mouse', getHost:()=>({platform:'linux'}),
+      send:e=>{ if (e.action==='down') keys.push(e.code) }, ...clip.inputHooks})
+    stage.focus()
+  }, keyboard)
+  if (keyboard) await page.keyboard.press('Control+v')
+  else await page.getByRole('button',{name:'Paste',exact:true}).click()
+  await page.waitForFunction(() => sent.at(-1)?.op === 'put')
+  await page.evaluate(async () => {
+    await reply('ready',{size:1})
+    await reply('ack',{next:1})
+  })
+}
+
+for (const keyboard of [false,true]) test((keyboard ? 'keyboard' : 'toolbar') +
+  ' timeout after end requests only the receipt and never injects a late paste', async t => {
+  const page = await viewer(t,{control:true})
+  await submittedPaste(page,keyboard)
+  await page.clock.fastForward(10001)
+  assert.deepEqual(await page.evaluate(() => sent.map(m=>m.op)),['put','chunk','end','check'])
+  await page.evaluate(() => reply('working',{}))
+  await page.clock.fastForward(251)
+  await page.evaluate(() => reply('done',{ok:true,value:{}}))
+  assert.deepEqual(await page.evaluate(() => sent.map(m=>m.op)),['put','chunk','end','check','check'])
+  assert.equal(await page.locator('#transferToastText').textContent(),'Copied to host clipboard')
+  if (keyboard) {
+    await page.keyboard.press('z')
+    assert.deepEqual(await page.evaluate(() => keys),['ControlLeft','KeyZ'])
+  }
+})
+
+test('a lost status response after submission leaves the outcome unknown across route changes', async t => {
+  const page = await viewer(t)
+  await submittedPaste(page)
+  await page.clock.fastForward(10001)
+  await page.evaluate(() => { epoch=0; clip.reset('route'); clip.presented(epoch=9) })
+  await page.clock.fastForward(10001)
+  assert.match(await page.locator('#transferToastText').textContent(),/Clipboard status unknown/)
+  assert.deepEqual(await page.evaluate(() => sent.map(m=>m.op)),['put','chunk','end','check','check'])
+})
+
+test('clipboard reads that time out before completion still expire', async t => {
+  const page = await viewer(t)
+  await page.clock.install()
+  await page.getByRole('button',{name:'Copy',exact:true}).click()
+  await page.clock.fastForward(10001)
+  assert.equal(await page.locator('#transferToastText').textContent(),'Clipboard request expired')
+  assert.deepEqual(await page.evaluate(() => sent.map(m=>m.op)),['get','cancel'])
+})
+
+test('aborting after end releases input, reconciles supersession and ignores stale success', async t => {
+  const page = await viewer(t,{control:true})
+  await page.evaluate(async () => {
+    const controller = new AbortController()
+    window.pending = clip.inputHooks.onBeforePaste(Promise.resolve({kind:'text',text:'x'}),
+      {signal:controller.signal})
+    await Promise.resolve()
+    await reply('ready',{size:1})
+    await reply('ack',{next:1})
+    controller.abort()
+  })
+  assert.equal(await page.evaluate(() => pending),false)
+  assert.deepEqual(await page.evaluate(() => sent.map(m=>m.op)),['put','chunk','end','check'])
+  await page.evaluate(() => reply('done',{ok:false,code:'changed',error:'Clipboard changed'}))
+  assert.equal(await page.locator('#transferToastText').textContent(),'Clipboard changed')
+  await page.getByRole('button',{name:'Copy',exact:true}).click()
+  await page.evaluate(() => reply('done',{ok:true,value:{}},1))
+  assert.equal(await page.locator('#transferToastText').textContent(),'Reading clipboard…')
+})
+
+test('malformed completion after end checks status and a malformed receipt stays unknown', async t => {
+  const page = await viewer(t)
+  await submittedPaste(page)
+  await page.evaluate(() => reply('done',{ok:true,value:[]}))
+  assert.deepEqual(await page.evaluate(() => sent.map(m=>m.op)),['put','chunk','end','check'])
+  await page.evaluate(() => reply('done',{ok:false,code:'expired',error:'Clipboard request expired',extra:true}))
+  assert.match(await page.locator('#transferToastText').textContent(),/Clipboard status unknown/)
+})

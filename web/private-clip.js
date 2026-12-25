@@ -6,6 +6,9 @@ const encoder = new TextEncoder();
 const focused = () => document.hasFocus() && !document.hidden;
 const large = 'Clipboard too large';
 const empty = 'Clipboard empty';
+const unknown = 'Clipboard status unknown. Check the host clipboard before retrying';
+const expired = 'Clipboard request expired';
+const copied = 'Copied to host clipboard';
 const changed = 'Clipboard changed';
 const readFailed = 'Could not read clipboard';
 const writeFailed = 'Could not write clipboard';
@@ -141,6 +144,17 @@ export function privateClip(api) {
       if (live(token)) manual(text, writeFailed + ' · Select and copy manually');
     }
   }
+  function reconcile(id) {
+    const report = message => { active = null; show(message); };
+    show('Checking host clipboard…');
+    active = {
+      receipt: () => id,
+      ...checkTransfer({api,lane:'clip',epoch,id,
+        complete: () => report(copied),
+        fail: e => report(['timeout','invalid','busy'].includes(e.code) ? unknown : e.message),
+      }),
+    };
+  }
   function transfer(token, payload, options = {}) {
     const put = Boolean(payload);
     const size = put ? payload.bytes.length : null;
@@ -167,9 +181,21 @@ export function privateClip(api) {
           if (!text || text.includes('\0')) throw Error(readFailed);
         },
         progress:options.keepAlive,
-        complete: () => settle(true, 'Copied to host clipboard'),
-        fail: e => settle(false, e.code === 'timeout' ? 'Clipboard request expired' :
-          e.code && e.code !== 'invalid' ? e.message : put ? writeFailed : readFailed),
+        complete: () => settle(true, copied),
+        fail(e, unconfirmed) {
+          if (put && unconfirmed && live(token)) {
+            // Release the keyboard queue now. A receipt can update the toast
+            // but must never authorize a delayed Ctrl+V.
+            options.signal?.removeEventListener('abort', abort);
+            resolve(false);
+            reconcile(id);
+            return;
+          }
+          const timedOut = e.code === 'timeout' ||
+            (e.code === 'canceled' && options.signal?.reason === 'timeout');
+          settle(false, timedOut ? expired :
+            e.code && e.code !== 'invalid' ? e.message : put ? writeFailed : readFailed);
+        },
       });
       const abort = () => pump.cancel();
       options.signal?.addEventListener('abort', abort, {once:true});
@@ -261,7 +287,7 @@ export function privateClip(api) {
     remote = false;
     stop(false);
     get.disabled = put.disabled = allowed;
-    if (pending && reason) show(changed);
+    if (pending && reason) show(receipt ? unknown : changed);
   }
   return {
     inputHooks,
@@ -273,14 +299,7 @@ export function privateClip(api) {
       if (receipt) {
         const id = receipt;
         receipt = undefined;
-        const report = message => { active = null; show(message); };
-        active = {
-          receipt: () => id,
-          ...checkTransfer({api,lane:'clip',epoch,id,
-            complete: () => report('Copied to host clipboard'),
-            fail: e => report(e.code === 'timeout' ? 'Clipboard request expired' : e.message),
-          }),
-        };
+        reconcile(id);
       }
     },
     reset,
