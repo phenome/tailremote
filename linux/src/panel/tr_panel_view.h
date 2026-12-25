@@ -267,7 +267,7 @@ typedef struct {
     tr_rect_t direct_port_pill;
     tr_rect_t direct_addr;
     tr_rect_t direct_copy;
-    tr_rect_t direct_rotate;
+    tr_rect_t direct_rotate; /* also on the Tailcat card */
     tr_rect_t direct_qr;
 
     double peers_title_y;

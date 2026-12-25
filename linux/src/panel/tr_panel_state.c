@@ -292,12 +292,14 @@ bool tr_panel_local_http_request(uint16_t port, const char *method, const char *
     struct pollfd pfd = { .fd = fd, .events = POLLOUT };
     if (poll(&pfd, 1, 300) <= 0) {
         close(fd);
+        errno = ETIMEDOUT;
         return false;
     }
     int so_err = 0;
     socklen_t so_len = sizeof(so_err);
     if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &so_len) != 0 || so_err != 0) {
         close(fd);
+        errno = so_err;
         return false;
     }
 
@@ -335,17 +337,22 @@ bool tr_panel_local_http_request(uint16_t port, const char *method, const char *
     }
 
     size_t total = 0;
+    int err = 0;
     int64_t deadline = tr_panel_monotonic_ms() + timeout_ms;
     while (total + 1 < resp_cap) {
         int64_t rem = deadline - tr_panel_monotonic_ms();
-        if (rem <= 0) break;
         pfd.events = POLLIN;
-        if (poll(&pfd, 1, (int)rem) <= 0) break;
+        if (rem <= 0 || poll(&pfd, 1, (int)rem) <= 0) {
+            err = ETIMEDOUT;
+            break;
+        }
         ssize_t n = recv(fd, resp_buf + total, resp_cap - 1 - total, 0);
+        if (n < 0) err = errno;
         if (n <= 0) break;
         total += (size_t)n;
     }
     close(fd);
+    errno = err;
     resp_buf[total] = '\0';
 
     int status = 0;
@@ -370,16 +377,19 @@ static bool fetch_local_status_port(uint16_t port, tr_panel_state_t *st) {
     int status = 0;
     if (!tr_panel_local_http_request(port, "GET", "/api/status", NULL, 350,
                                      buf, sizeof(buf), &body, &blen, &status) ||
-        status != 200 || blen == 0) {
-        if (status == 401) {
-            snprintf(st->tailcat_error, sizeof(st->tailcat_error), "Not shown while running with --direct");
-        }
-        return false;
+        status != 200) {
+        blen = 0;
     }
-
-    tr_jv_t *root = tr_json_parse(body, blen);
+    int err = errno;
+    tr_jv_t *root = tr_json_parse(blen ? body : "", blen);
     if (!root || !tr_jv_is_obj(root)) {
         tr_json_free(root);
+        if (err != ECONNREFUSED) {
+            snprintf(st->tailcat_error, sizeof(st->tailcat_error), "%s",
+                     status == 401 ? "Not shown while running with --direct"
+                     : err         ? "The TailRemote host did not answer"
+                                   : "The TailRemote host sent an invalid status");
+        }
         return false;
     }
 
@@ -562,7 +572,9 @@ void tr_panel_refresh_live_state(tr_panel_state_t *st, uint16_t host_port, bool 
     snprintf(st->tailcat_error, sizeof(st->tailcat_error), "TailRemote host is not running");
     uint16_t p1 = host_port ? host_port : 7442;
     if (!fetch_local_status_port(p1, st) && p1 != TR_TS_DEFAULT_HTTPS_PORT) {
-        (void)fetch_local_status_port(TR_TS_DEFAULT_HTTPS_PORT, st);
+        char why[sizeof(st->tailcat_error)];
+        memcpy(why, st->tailcat_error, sizeof(why));
+        if (!fetch_local_status_port(TR_TS_DEFAULT_HTTPS_PORT, st)) memcpy(st->tailcat_error, why, sizeof(why));
     }
 
     /* Refresh displays directly if host HTTP wasn't reachable */

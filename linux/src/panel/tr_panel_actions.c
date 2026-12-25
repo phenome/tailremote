@@ -352,10 +352,10 @@ static void action_rotate_direct_token(tr_wl_panel_t *p) {
     }
     tr_panel_invalidate_refresh(p);
     tr_panel_update_direct_url_and_qr(&p->state);
+    tr_panel_show_toast(p, p->state.tailcat_url[0] ? "LAN and Tailcat links replaced" : "LAN link replaced", 1600);
     p->state.tailcat_url[0] = '\0';
     p->state.tailcat_error[0] = '\0';
     tr_panel_relayout(p);
-    tr_panel_show_toast(p, "LAN and Tailcat links replaced", 1600);
 }
 
 typedef struct {
@@ -577,26 +577,16 @@ void tr_panel_handle_click(tr_wl_panel_t *p, tr_hit_t hit) {
         p->running = false;
         break;
     case TR_HIT_TAB_TAILSCALE:
-        if (p->state.share_tab != TR_TAB_TAILSCALE) {
-            p->state.share_tab = TR_TAB_TAILSCALE;
-            if (p->cfg.fuzz_steps == 0) (void)tr_settings_save_share_tab(TR_TAB_TAILSCALE);
-            tr_panel_relayout(p);
-        }
-        break;
     case TR_HIT_TAB_DIRECT:
-        if (p->state.share_tab != TR_TAB_DIRECT) {
-            p->state.share_tab = TR_TAB_DIRECT;
-            if (p->cfg.fuzz_steps == 0) (void)tr_settings_save_share_tab(TR_TAB_DIRECT);
+    case TR_HIT_TAB_TAILCAT: {
+        tr_share_tab_t tab = (tr_share_tab_t)(hit.kind - TR_HIT_TAB_TAILSCALE);
+        if (p->state.share_tab != tab) {
+            p->state.share_tab = tab;
+            if (p->cfg.fuzz_steps == 0) (void)tr_settings_save_share_tab(tab);
             tr_panel_relayout(p);
         }
         break;
-    case TR_HIT_TAB_TAILCAT:
-        if (p->state.share_tab != TR_TAB_TAILCAT) {
-            p->state.share_tab = TR_TAB_TAILCAT;
-            if (p->cfg.fuzz_steps == 0) (void)tr_settings_save_share_tab(TR_TAB_TAILCAT);
-            tr_panel_relayout(p);
-        }
-        break;
+    }
     case TR_HIT_COPY_BTN:
     case TR_HIT_QR_BADGE:
         tr_panel_action_copy_url(p);
