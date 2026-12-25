@@ -18,7 +18,7 @@ trap 'exit 1' INT TERM
 run=(docker run --name "$name" --rm --pull=never --security-opt no-new-privileges --mount "type=volume,src=$volume,dst=/out,volume-nocopy")
 "${run[@]}" --network none --user 0 --cap-drop ALL --cap-add CHOWN "$web" chown 1000:1000 /out
 run+=(--user 1000:1000 --cap-drop ALL --workdir /out)
-git archive "$sha" README.md LICENSE link viewer web linux shared tailrtc | "${run[@]}" -i --network none "$web" \
+git archive "$sha" README.md LICENSE THIRD_PARTY_LICENSES.md link viewer web linux shared tailrtc | "${run[@]}" -i --network none "$web" \
   bash -ec 'mkdir src; tar xf - -C src'
 "${run[@]}" "$web" bash src/link/release/web.sh "$sha"
 run+=(--network none)

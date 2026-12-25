@@ -13,6 +13,8 @@ for xml in src/linux/protocols/*.xml /usr/share/wayland-protocols/{unstable/{lin
   printf '\n--- %s ---\n' "${xml##*/}"
   sed -n '/<copyright>/,/<\/copyright>/p' "$xml"
 done >>viewer/NOTICES.txt
+printf '\n' >>viewer/NOTICES.txt
+sed -n '/^### Opus \/ RFC 6716 /,/^```$/p' src/THIRD_PARTY_LICENSES.md >>viewer/NOTICES.txt
 cp viewer/NOTICES.txt "$name/"
 sed "s/@COMMIT@/$1/g; s/@VERSION@/$version/g; s/@NAME@/$name/g" src/link/release/RELEASE.md >RELEASE.md
 cp RELEASE.md "$name/README.md"

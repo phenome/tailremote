@@ -37,6 +37,20 @@ grep -F "https://github.com/phenome/tailremote/tree/$1" README.md
 cmp LICENSE /out/viewer/LICENSE.txt
 cmp NOTICES.txt /out/viewer/NOTICES.txt
 grep -F 'github.com/tailscale/tailcat v0.8.0' NOTICES.txt
+# Compare both distributions to the source, even when their notices agree.
+python - "${4:-/out/src/THIRD_PARTY_LICENSES.md}" NOTICES.txt /out/viewer/NOTICES.txt <<'PYTHON'
+from pathlib import Path
+import sys
+
+source = Path(sys.argv[1]).read_bytes()
+heading = b'### Opus / RFC 6716 BSD-3-Clause License Notice\n'
+start = source.index(heading)
+end = source.index(b'\n```\n', start) + len(b'\n```\n')
+notice = source[start:end]
+for path in sys.argv[2:]:
+    if notice not in Path(path).read_bytes():
+        sys.exit('Missing or altered Opus notice in ' + path)
+PYTHON
 cd /out/viewer
 test -s web/app.js && test -s web/panels.js && test -s web/style.css || exit 1
 # Compare the staged viewer with the same revision used for packaging.
