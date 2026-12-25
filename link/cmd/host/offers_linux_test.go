@@ -14,11 +14,24 @@ func TestExplicitOffers(t *testing.T) {
 	if os.WriteFile(path, []byte("selected"), 0600) != nil || os.Symlink(path, dir+"/link") != nil {
 		t.Fatal("fixture")
 	}
-	for _, bad := range []string{dir, dir + "/link", dir + "/missing"} {
+	if err := os.WriteFile(dir+"/private", nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	const invalid = "Choose a regular file with a valid name"
+	cases := map[string]string{
+		dir: invalid, dir + "/link": invalid, dir + "/bad:name": invalid,
+		path + "/child": invalid, dir + "/missing": "File not found",
+		dir + "/missing/child": "File not found",
+	}
+	if os.Geteuid() != 0 {
+		cases[dir+"/private"] = "Could not read file"
+	}
+	for bad, want := range cases {
 		var list hostOffers
-		if list.add(bad) == nil {
-			t.Fatal("accepted", bad)
+		if err := list.add(bad); err == nil || err.Error() != want {
+			t.Errorf("add(%q) = %v, want %s", bad, err, want)
 		}
+		list.close()
 	}
 	var list hostOffers
 	defer list.close()

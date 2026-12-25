@@ -36,6 +36,7 @@ func (list *hostOffers) add(path string) error {
 	if len(*list) >= 8 {
 		return errors.New("at most eight offers")
 	}
+	invalid := errors.New("Choose a regular file with a valid name")
 	unreadable := errors.New("Could not read file")
 	// O_PATH avoids opening devices or waiting on pipes before checking type.
 	const pathOnly = 0x200000 | syscall.O_NOFOLLOW | syscall.O_CLOEXEC
@@ -52,13 +53,19 @@ func (list *hostOffers) add(path string) error {
 	name := parts[len(parts)-1]
 	if name == "" || name == "." || name == ".." || !utf8.ValidString(name) || len(name) > 180 ||
 		strings.ContainsAny(name, "\\:") || strings.IndexFunc(name, unicode.IsControl) >= 0 {
-		return unreadable
+		return invalid
 	}
 	for _, part := range parts {
 		if part == "" || part == "." {
 			continue
 		}
 		child, err := syscall.Openat(fd, part, pathOnly, 0)
+		if err == syscall.ENOENT {
+			return errors.New("File not found")
+		}
+		if err == syscall.ENOTDIR || err == syscall.ENAMETOOLONG || err == syscall.EINVAL {
+			return invalid
+		}
 		if err != nil {
 			return unreadable
 		}
@@ -66,8 +73,11 @@ func (list *hostOffers) add(path string) error {
 		fd = child
 	}
 	var st syscall.Stat_t
-	if syscall.Fstat(fd, &st) != nil || st.Mode&syscall.S_IFMT != syscall.S_IFREG || st.Nlink == 0 {
+	if syscall.Fstat(fd, &st) != nil || st.Nlink == 0 {
 		return unreadable
+	}
+	if st.Mode&syscall.S_IFMT != syscall.S_IFREG {
+		return invalid
 	}
 	if st.Size > 64<<20 {
 		return errors.New("File too large")
