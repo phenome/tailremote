@@ -3,10 +3,10 @@ pkgver=2.0.0
 pkgrel=1
 pkgdesc="Pure-C11 remote desktop host for Hyprland, Omarchy & Wayland over Tailscale"
 arch=('x86_64' 'aarch64')
-url="https://github.com/LewisOrton/tailremote"
+url="https://github.com/phenome/tailremote"
 license=('AGPL-3.0-only')
 depends=('wayland' 'libpipewire' 'libei' 'wl-clipboard' 'curl' 'openssl')
-makedepends=('cmake' 'ninja' 'gcc' 'pkgconf' 'wayland-protocols' 'python' 'nodejs')
+makedepends=('cmake' 'ninja' 'gcc' 'pkgconf' 'wayland-protocols' 'python' 'nodejs' 'go')
 checkdepends=('x264')
 optdepends=(
     'hyprland: Wayland desktop capture and input integration'
@@ -29,6 +29,7 @@ build() {
         -DCMAKE_BUILD_TYPE=Release \
         -DTAILREMOTE_VERSION="${pkgver}"
     cmake --build "${srcdir}/build"
+    bash "${root}/tailcat/build.sh" "${srcdir}/tailcat"
 }
 
 check() {
@@ -40,6 +41,9 @@ package() {
     install -Dm755 "${srcdir}/build/tailremote" "${pkgdir}/usr/bin/tailremote"
     strip --strip-all -R .comment -R .note.gnu.gold-version -R .note.ABI-tag \
         "${pkgdir}/usr/bin/tailremote"
+    install -Dm755 "${srcdir}/tailcat/tailremote-tailcat" "${pkgdir}/usr/bin/tailremote-tailcat"
+    install -Dm644 "${srcdir}/tailcat/viewer/THIRD_PARTY_LICENSES.md" \
+        "${pkgdir}/usr/share/licenses/${pkgname}/THIRD_PARTY_LICENSES.md"
     install -Dm644 "${root}/linux/packaging/tailremote-host.service" \
         "${pkgdir}/usr/lib/systemd/user/tailremote-host.service"
     install -Dm755 "${root}/linux/packaging/waybar-tailremote.sh" \

@@ -7,4 +7,17 @@ go mod download github.com/tailscale/tailcat
 tags=$(cat "$(go list -m -f '{{.Dir}}' github.com/tailscale/tailcat)/build-tags.txt"),ts_omit_ssh
 go build -trimpath -tags "$tags" -ldflags="-s -w" -o "$1/tailremote-tailcat" .
 GOOS=js GOARCH=wasm go build -trimpath -tags "$tags" -ldflags="-s -w" -o "$1/viewer/tailcat.wasm" ./wasm
-cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" page/* ../web/icon.svg ../web/icon-180.png "$1/viewer/"
+cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" page/* ../web/icon.svg ../web/icon-180.png ../LICENSE "$1/viewer/"
+
+# The notices of everything in the two binaries. Go has the same licence text as
+# its x/net module.
+modules='{{with .Module}}{{if not .Main}}{{.Path}} {{.Dir}}{{end}}{{end}}'
+{
+  cat ../THIRD_PARTY_LICENSES.md
+  { go list -deps -tags "$tags" -f "$modules" .; GOOS=js GOARCH=wasm go list -deps -tags "$tags" -f "$modules" ./wasm
+    echo "Go $(go list -m -f '{{.Dir}}' golang.org/x/net)"; } | sort -u | while read -r name dir; do
+    printf '\n### %s\n\n```text\n' "$name"
+    cat "$dir"/LICENSE*
+    printf '\n```\n'
+  done
+} >"$1/viewer/THIRD_PARTY_LICENSES.md"
