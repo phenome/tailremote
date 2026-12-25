@@ -18,6 +18,9 @@ extension AppUpdater {
             let result: Result<UpdateManifest, Error>
             if let error {
                 result = .failure(error)
+            } else if (response as? HTTPURLResponse)?.statusCode == 404 {
+                // This fork has not published an update yet.
+                result = Result { try UpdateManifest(data: Data(#"{"version":"0","platforms":{}}"#.utf8)) }
             } else if let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode), let data {
                 result = Result { try UpdateManifest(data: data) }
             } else {
@@ -310,7 +313,7 @@ extension AppUpdater {
         plist="$app/Contents/Info.plist"
         [ -f "$plist" ] && [ ! -L "$plist" ] || return 1
         bid=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$plist" 2>/dev/null) || return 1
-        [ "$bid" = "com.reddawn.tailremote" ] || return 1
+        [ "$bid" = "\(InstalledAppBundle.expectedBundleIdentifier)" ] || return 1
         ptype=$(/usr/libexec/PlistBuddy -c "Print :CFBundlePackageType" "$plist" 2>/dev/null) || return 1
         [ "$ptype" = "APPL" ] || return 1
         exec_name=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$plist" 2>/dev/null) || return 1

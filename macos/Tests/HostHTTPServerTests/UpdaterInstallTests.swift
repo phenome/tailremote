@@ -66,6 +66,20 @@ extension UpdaterMenuTests {
         XCTAssertEqual(symlinkUpdater.availableRelease?.version, "2.1.0")
     }
 
+    func testFeedWithoutAMacUpdateIsNoErrorButABrokenFeedIs() async throws {
+        let app = try createAppBundle(at: fixtureRoot.appendingPathComponent("Feed/TailRemote.app"))
+        let updater = makeTestUpdater(executableURL: app.appendingPathComponent("Contents/MacOS/TailRemote"))
+        let linuxOnly = #"{"version":"9.0.0","platforms":{"linux-x86_64":{"url":"https://example.com/a","sha256":"00"}}}"#
+        for (status, body, failed) in [(404, "Not Found", false), (200, linuxOnly, false), (500, "", true), (200, "<html>", true)] {
+            StubUpdaterURLProtocol.installHandler { _, proto in proto.respond(status: status, data: Data(body.utf8)) }
+            let error: String? = await withCheckedContinuation { done in
+                updater.checkForUpdates(manual: true, showAlerts: false) { done.resume(returning: $0) }
+            }
+            XCTAssertEqual(error != nil, failed, "\(status) \(body): \(error ?? "-")")
+            XCTAssertNil(updater.availableRelease)
+        }
+    }
+
     func testOrdinaryDirectoryAndMalformedBundlesAreRejected() async throws {
         let fm = FileManager.default
         let brewBin = fixtureRoot.appendingPathComponent("ordinary/homebrew/bin", isDirectory: true)

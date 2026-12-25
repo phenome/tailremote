@@ -348,7 +348,7 @@ enum JSONObject {
     }
 }
 
-private func writeAtomicPrivateFile(_ data: Data, to url: URL) throws {
+func writeAtomicPrivateFile(_ data: Data, to url: URL) throws {
     let dir = url.deletingLastPathComponent()
     let tmpPath = dir.appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp").path
     let fd = Darwin.open(tmpPath, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
@@ -408,7 +408,7 @@ enum SettingsStore {
             return URL(fileURLWithPath: override)
         }
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return support.appending(path: "TailRemote/settings.json")
+        return support.appending(path: "TailRemote Tailcat/settings.json")
     }
 
     static func loadDirectNetwork(
