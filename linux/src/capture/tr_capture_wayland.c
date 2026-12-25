@@ -168,11 +168,17 @@ static const struct wl_output_listener k_output_listener = {
 
 static void xdg_output_handle_logical_position(void *data, struct zxdg_output_v1 *xo,
                                                int32_t x, int32_t y) {
-    (void)data; (void)xo; (void)x; (void)y;
+    (void)xo;
+    wl_output_entry_t *entry = (wl_output_entry_t *)data;
+    entry->x = x;
+    entry->y = y;
 }
 static void xdg_output_handle_logical_size(void *data, struct zxdg_output_v1 *xo,
                                            int32_t w, int32_t h) {
-    (void)data; (void)xo; (void)w; (void)h;
+    (void)xo;
+    wl_output_entry_t *entry = (wl_output_entry_t *)data;
+    entry->w = w;
+    entry->h = h;
 }
 static void xdg_output_handle_done(void *data, struct zxdg_output_v1 *xo) {
     (void)xo;
@@ -576,7 +582,6 @@ static void try_rebind_target_output(tr_capture_t *cap) {
     cap->target_output = select_target_output(cap);
     if (cap->target_output) {
         cap->use_damage_next = false;
-        tr_capture_sync_cursor_hide(cap);
         tr_capture_start_frame(cap);
     }
 }
@@ -731,7 +736,6 @@ bool tr_capture_open_wayland(tr_capture_t *cap) {
         return false;
     }
     cap->wayland_initialized = true;
-    tr_capture_sync_cursor_hide(cap);
 
     if (cap->compositor && cap->idle_inhibit_mgr) {
         cap->idle_surface = wl_compositor_create_surface(cap->compositor);

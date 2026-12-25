@@ -21,6 +21,9 @@ bool tr_hypr_resolve_dir(char *out_dir, size_t cap, bool require_event_socket);
 /* Connect to a Hyprland AF_UNIX socket path with FD_CLOEXEC (and optional O_NONBLOCK). */
 int tr_hypr_connect_socket(const char *path, bool nonblock);
 
+/* Send one request to Hyprland's command socket and read the whole reply as a string. */
+bool tr_hypr_request(const char *cmd, char *out, size_t cap);
+
 /* Run hyprctl argv[] and return 0 only when the process exits cleanly with status 0. */
 int tr_hypr_ctl_run(const char *const argv[], int timeout_ms, size_t max_bytes,
                     char **out_buf, size_t *out_len);

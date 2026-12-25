@@ -17,6 +17,8 @@
 #define TR_SETTLE_STEPS 6
 static const int k_settle_intervals_ms[TR_SETTLE_STEPS] = {35, 50, 70, 95, 120, 150};
 
+#define TR_CURSOR_CHECK_US 100000LL
+
 static int64_t mono_us(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -157,6 +159,7 @@ static void *capture_thread_main(void *arg) {
     int64_t next_capture_us   = 0;
     int64_t last_ready_us     = 0;
     int64_t last_emit_us      = 0;
+    int64_t next_cursor_us    = 0;
     int     settle_remaining  = 0;
     bool    has_any_frame     = false;
 
@@ -189,7 +192,7 @@ static void *capture_thread_main(void *arg) {
         }
 
         int64_t now = mono_us();
-        int64_t next_wake_us = now + 250000LL;
+        int64_t next_wake_us = now + (atomic_load(&cap->is_headless) ? TR_CURSOR_CHECK_US : 250000LL);
 
         if (cap->frame_done || cap->frame_failed) {
             next_wake_us = now;
@@ -256,8 +259,14 @@ static void *capture_thread_main(void *arg) {
             cap->frame_done      = false;
             cap->frame_failed    = false;
             cap->use_damage_next = false;
+            next_cursor_us       = 0;
             tr_capture_start_frame(cap);
             wl_display_flush(cap->dpy);
+        }
+
+        if (mono_us() >= next_cursor_us) {
+            tr_capture_sync_cursor_hide(cap);
+            next_cursor_us = mono_us() + TR_CURSOR_CHECK_US;
         }
 
         if (atomic_exchange(&cap->settle_req, false)) {
@@ -479,7 +488,6 @@ int tr_capture_start(tr_capture_t *cap) {
         return -1;
     }
     cap->started = true;
-    tr_capture_sync_cursor_hide(cap);
     return 0;
 }
 
@@ -523,7 +531,6 @@ void tr_capture_set_show_cursor(tr_capture_t *cap, bool show) {
         }
         return;
     }
-    tr_capture_sync_cursor_hide(cap);
     if (changed) {
         atomic_store(&cap->cursor_dirty, true);
         wake_capture_thread(cap);

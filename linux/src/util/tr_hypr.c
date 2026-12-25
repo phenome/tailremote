@@ -195,6 +195,26 @@ int tr_hypr_connect_socket(const char *path, bool nonblock) {
     return fd;
 }
 
+bool tr_hypr_request(const char *cmd, char *out, size_t cap) {
+    char path[300];
+    if (!tr_hypr_resolve_dir(path, sizeof(path) - sizeof("/.socket.sock"), false)) return false;
+    strcat(path, "/.socket.sock");
+    int fd = tr_hypr_connect_socket(path, false);
+    if (fd < 0) return false;
+    const struct timeval timeout = { .tv_usec = 500000 };
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+    size_t len = 0;
+    ssize_t n = send(fd, cmd, strlen(cmd), MSG_NOSIGNAL) == (ssize_t)strlen(cmd) ? 1 : -1;
+    while (n > 0 && len + 1 < cap) {
+        n = recv(fd, out + len, cap - 1 - len, 0);
+        if (n > 0) len += (size_t)n;
+    }
+    close(fd);
+    out[len] = '\0';
+    return n == 0;
+}
+
 int tr_hypr_ctl_run(const char *const argv[], int timeout_ms, size_t max_bytes,
                     char **out_buf, size_t *out_len) {
     int exit_code = -1;

@@ -568,6 +568,30 @@ if(BUILD_TESTING)
   target_link_libraries(test_sway_displays PRIVATE pthread)
   add_test(NAME test_sway_displays COMMAND test_sway_displays)
 
+  add_executable(test_hypr_cursor
+    tests/test_hypr_cursor.c
+    src/capture/tr_capture_displays.c
+    src/capture/tr_capture_sway.c
+    src/util/tr_hypr.c
+    src/tr_proc.c
+    src/util/tr_proc_spawn.c
+    src/tr_json.c
+    "${CMAKE_CURRENT_BINARY_DIR}/xdg-output-unstable-v1-protocol.c"
+    "${CMAKE_CURRENT_BINARY_DIR}/xdg-output-unstable-v1-client-protocol.h"
+  )
+  target_include_directories(test_hypr_cursor PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_BINARY_DIR}"
+  )
+  target_compile_definitions(test_hypr_cursor PRIVATE _GNU_SOURCE)
+  target_compile_options(test_hypr_cursor PRIVATE
+    -Wall -Wextra -Werror
+    $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
+  )
+  target_link_libraries(test_hypr_cursor PRIVATE PkgConfig::WAYLAND_CLIENT pthread m)
+  add_test(NAME test_hypr_cursor COMMAND test_hypr_cursor)
+
   add_executable(test_peers_auth
     tests/test_peers_auth.c
     src/host/tr_host_http.c

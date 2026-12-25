@@ -440,6 +440,7 @@ static void *reaper_thread_main(void *arg) {
     pthread_mutex_lock(&host->reaper_mu);
     while (!host->reaper_stop) {
         pthread_mutex_unlock(&host->reaper_mu);
+        tr_capture_restore_cursor();
         pthread_mutex_lock(&host->mu);
         bool idle_pending = tr_vdisp_idle_pending(&host->vdisp);
         pthread_mutex_unlock(&host->mu);

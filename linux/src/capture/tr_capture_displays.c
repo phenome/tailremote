@@ -7,6 +7,7 @@
 #include "util/tr_hypr.h"
 #include "xdg-output-unstable-v1-client-protocol.h"
 
+#include <fcntl.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -580,71 +581,102 @@ void tr_capture_wake_dpms(void) {
 }
 
 static pthread_mutex_t g_cursor_hide_mu = PTHREAD_MUTEX_INITIALIZER;
-static int g_cursor_hide_refs = 0;
+static int  g_cursor_hide_refs = 0;
+static bool g_cursor_restore = true; /* we hid the cursor, or a host before us may have */
 
-static void hypr_set_cursor_invisible(bool invisible) {
-    if (!has_hyprland_sig()) {
-        return;
-    }
-    const char *kw_argv[] = {"hyprctl", "keyword", "cursor:invisible",
-                             invisible ? "true" : "false", NULL};
-    char *kw_out = NULL;
-    size_t kw_out_len = 0;
-    int kw_rc = run_hyprctl(kw_argv, &kw_out, &kw_out_len);
-    bool need_lua = (kw_rc != 0) ||
-                    (kw_out && strstr(kw_out, "unknown request") != NULL);
-    free(kw_out);
-
-    if (need_lua) {
-        const char *eval_argv[] = {
-            "hyprctl", "eval",
-            invisible ? "hl.config({cursor = {invisible = true}})"
-                      : "hl.config({cursor = {invisible = false}})",
-            NULL
-        };
-        (void)run_hyprctl(eval_argv, NULL, NULL);
-    }
+/* Hyprland draws the cursor into headless outputs, and so into every capture of them. The only
+ * way to leave it out is an option for all monitors, so it is set only while the pointer is on
+ * the captured output. Hyprland applies a change of it within half a second.
+ * This file exists while the setting is ours, for a host which could not clean up. */
+static bool cursor_mark_path(char *out, size_t cap) {
+    char dir[256];
+    int n = tr_hypr_resolve_dir(dir, sizeof(dir), false)
+                ? snprintf(out, cap, "%s/tailremote-cursor-hidden", dir) : -1;
+    return n > 0 && (size_t)n < cap;
 }
 
-static void tr_hypr_headless_cursor_hide_acquire_locked(tr_capture_t *cap) {
-    if (!cap->cursor_hidden_acquired) {
-        cap->cursor_hidden_acquired = true;
-        if (g_cursor_hide_refs++ == 0) {
-            hypr_set_cursor_invisible(true);
-        }
-    }
+/* Returns whether cursor:invisible is set, or -1. With out_x, also the pointer's position. */
+static int hypr_cursor_request(const char *cmd, int *out_x, int *out_y) {
+    char reply[1024];
+    if (!tr_hypr_request(cmd, reply, sizeof(reply))) return -1;
+    if (out_x && sscanf(reply, "%d, %d", out_x, out_y) != 2) return -1;
+    if (strstr(reply, "bool: true") || strstr(reply, "int: 1")) return 1;
+    return strstr(reply, "bool: false") || strstr(reply, "int: 0") ? 0 : -1;
 }
 
-static void tr_hypr_headless_cursor_hide_release_locked(tr_capture_t *cap) {
-    if (cap->cursor_hidden_acquired) {
-        cap->cursor_hidden_acquired = false;
-        if (g_cursor_hide_refs > 0 && --g_cursor_hide_refs == 0) {
-            hypr_set_cursor_invisible(false);
-        }
+/* Lua and classic configs each refuse the other's command, so send both and read the result. */
+static bool hypr_set_cursor_invisible(bool on) {
+    char cmd[256];
+    snprintf(cmd, sizeof(cmd),
+             "[[BATCH]]eval hl.config({cursor = {invisible = %s}});keyword cursor:invisible %s;"
+             "getoption cursor:invisible", on ? "true" : "false", on ? "true" : "false");
+    return hypr_cursor_request(cmd, NULL, NULL) == (int)on;
+}
+
+static bool cursor_restore_locked(void) {
+    char mark[320];
+    if (g_cursor_hide_refs > 0 || !g_cursor_restore) return true;
+    if (cursor_mark_path(mark, sizeof(mark)) && access(mark, F_OK) == 0) {
+        if (!hypr_set_cursor_invisible(false)) return false;
+        unlink(mark);
+    }
+    g_cursor_restore = false;
+    return true;
+}
+
+void tr_capture_restore_cursor(void) {
+    pthread_mutex_lock(&g_cursor_hide_mu);
+    (void)cursor_restore_locked();
+    pthread_mutex_unlock(&g_cursor_hide_mu);
+}
+
+static void cursor_hide_release_locked(tr_capture_t *cap) {
+    if (!cap->cursor_hidden_acquired) return;
+    cap->cursor_hidden_acquired = false;
+    g_cursor_hide_refs--;
+    if (!cursor_restore_locked() && !cursor_restore_locked()) {
+        fprintf(stderr, "[capture] Hyprland did not show the cursor again, will keep trying\n");
     }
 }
 
 void tr_capture_release_cursor_hide(tr_capture_t *cap) {
-    if (!cap) {
-        return;
-    }
     pthread_mutex_lock(&g_cursor_hide_mu);
-    tr_hypr_headless_cursor_hide_release_locked(cap);
+    cursor_hide_release_locked(cap);
     pthread_mutex_unlock(&g_cursor_hide_mu);
 }
 
 void tr_capture_sync_cursor_hide(tr_capture_t *cap) {
-    if (!cap) {
+    if (!has_hyprland_sig() || !atomic_load(&cap->is_headless) || atomic_load(&cap->show_cursor)) {
+        tr_capture_release_cursor_hide(cap);
         return;
     }
+    int x, y;
+    bool on_output = false;
     pthread_mutex_lock(&g_cursor_hide_mu);
-    bool want_hide = atomic_load(&cap->active) &&
-                     atomic_load(&cap->is_headless) &&
-                     !atomic_load(&cap->show_cursor);
-    if (want_hide) {
-        tr_hypr_headless_cursor_hide_acquire_locked(cap);
-    } else {
-        tr_hypr_headless_cursor_hide_release_locked(cap);
+    int invisible = hypr_cursor_request("[[BATCH]]cursorpos;getoption cursor:invisible", &x, &y);
+    if (invisible < 0) goto out; /* no answer: keep the state, the next call decides */
+    for (int i = 0; i < TR_MAX_OUTPUTS; i++) {
+        const wl_output_entry_t *e = &cap->outputs[i];
+        on_output |= e->output && e->output == cap->target_output &&
+                     x >= e->x && x < e->x + e->w && y >= e->y && y < e->y + e->h;
     }
+    if (!on_output) {
+        cursor_hide_release_locked(cap);
+        goto out;
+    }
+    if (!cap->cursor_hidden_acquired) {
+        cap->cursor_hidden_acquired = true;
+        g_cursor_hide_refs++;
+    }
+    char mark[320];
+    int fd = -1;
+    /* Already invisible and not by us is the user's own setting. */
+    if (!invisible && cursor_mark_path(mark, sizeof(mark)) &&
+        (fd = open(mark, O_CREAT | O_WRONLY | O_CLOEXEC, 0600)) >= 0) {
+        close(fd);
+        g_cursor_restore = true;
+        (void)hypr_set_cursor_invisible(true); /* checked again next time */
+    }
+out:
     pthread_mutex_unlock(&g_cursor_hide_mu);
 }

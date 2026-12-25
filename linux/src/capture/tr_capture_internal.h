@@ -50,6 +50,7 @@ typedef struct {
     uint32_t               version;
     char                   name[64];
     int                    refresh_hz;
+    int32_t                x, y, w, h; /* logical */
 } wl_output_entry_t;
 
 typedef struct {
@@ -196,6 +197,7 @@ static inline bool is_headless_display_id(const char *display_id) {
 }
 
 void tr_capture_wake_dpms(void);
+/* Capture thread only. */
 void tr_capture_sync_cursor_hide(tr_capture_t *cap);
 void tr_capture_release_cursor_hide(tr_capture_t *cap);
 
