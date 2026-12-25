@@ -781,10 +781,11 @@ export function initSession({
 
 // Both private routes carry the same Annex B records. A fresh canvas track
 // prevents a previous selection's last picture from surviving a switch.
-export function privateVideo(video, send, fail, control, resetInput) {
+export function privateVideo(video, send, fail, control, resetInput, aux, active = () => true) {
   let decoder, epoch, timeout, sender;
   function emit(t, data) { send(JSON.stringify({t, epoch, data})); }
-  function clear() {
+  function clear(reason = 'selection') {
+    aux.reset(reason);
     clearTimeout(timeout);
     sender?.cancelPending();
     sender = null;
@@ -799,13 +800,13 @@ export function privateVideo(video, send, fail, control, resetInput) {
     input: event => sender?.(event) ?? false,
     cancelPending: () => sender?.cancelPending(),
     start(selection) {
-      clear();
       epoch = selection.epoch;
       const canvas = document.createElement('canvas');
       const context = canvas.getContext('2d', { alpha: false });
       timeout = setTimeout(() => fail('video_timeout'), 15000);
       decoder = window.openDecoder(frame => {
         try {
+          if (!active()) return;
           if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
             canvas.width = frame.displayWidth;
             canvas.height = frame.displayHeight;
@@ -814,10 +815,12 @@ export function privateVideo(video, send, fail, control, resetInput) {
           if (!video.srcObject) {
             const stream = video.srcObject = canvas.captureStream();
             video.requestVideoFrameCallback(() => {
-              if (stream !== video.srcObject) return;
+              if (!active() || stream !== video.srcObject) return;
               clearTimeout(timeout);
+              if (control || aux.enabled()) emit('presented');
+              if (!active() || stream !== video.srcObject) return;
+              aux.presented(epoch);
               if (!control) return;
-              emit('presented');
               sender = inputSender({
                 readyState: 'open', bufferedAmount: 0,
                 send(data) {

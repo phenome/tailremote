@@ -173,6 +173,23 @@ function openRemote(address, code, onRecord, onClose, onRoute) {
   }
   return {
     send,
+    inputReady() {
+      if (closed || pending.length) return false
+      if (!active) return relay?.inputReady() ?? false
+      return dc?.readyState === 'open' && dc.bufferedAmount < 16384
+    },
+    trySendBulk(body) {
+      if (closed || pending.length) return false
+      if (!active) return relay?.send(body, true) ?? false
+      if (dc?.readyState !== 'open' || dc.bufferedAmount + new TextEncoder().encode(body).length > 49152) return false
+      try {
+        dc.send(body)
+        return true
+      } catch {
+        fallback()
+        return false
+      }
+    },
     upgrade: () => negotiate().catch(fallback),
     close: () => finish('lost')
   }
