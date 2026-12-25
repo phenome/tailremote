@@ -42,7 +42,7 @@ extension HostController {
             guard let stable = JSONObject.bool(try JSONObject.decode(req.body), "stable") else {
                 throw PlatformError("Invalid stable.", status: 400)
             }
-            try tailcat.setStable(stable)
+            try tailcat.setStable(stable, announce: announceLinkReplaced)
             if !stable { media.endDirectViewers() }
             return [:] as [String: String]
         case ("POST", "/api/update/install"):

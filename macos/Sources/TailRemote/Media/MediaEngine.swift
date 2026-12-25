@@ -186,6 +186,14 @@ final class MediaEngine {
         return sessions.values.contains { $0.viewer?.TailscaleIPs?.contains(address) == true }
     }
 
+    /// Lets Tailcat viewers tell a replaced link from a computer which is offline.
+    /// Call it before the helper ends, as it carries the message.
+    func announceLinkReplaced() {
+        let viewers = sessions.values.filter(\.direct)
+        for session in viewers { session.sendMessage("link-replaced") }
+        if !viewers.isEmpty { usleep(100_000) }
+    }
+
     func endDirectViewers() {
         var ids: [String] = []
         for (id, session) in sessions where session.direct { ids.append(id) }

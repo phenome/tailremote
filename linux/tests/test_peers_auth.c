@@ -49,6 +49,16 @@ bool tr_host_detach_session_locked(tr_host_t *host, tr_session_t *s) { (void)hos
 void tr_host_wake_reaper(tr_host_t *host) { (void)host; }
 bool tr_host_update_idle_state_locked(tr_host_t *host) { (void)host; return false; }
 void tr_host_teardown_session_resources(tr_session_t *s) { (void)s; }
+/* The helper must still run, as it carries the message. */
+static tr_host_t *g_announcing;
+static tailrtc_t *g_told;
+static int g_told_count;
+int tailrtc_send_datachannel(tailrtc_t *rtc, const char *utf8, size_t len) {
+    assert(len == 13 && memcmp(utf8, "link-replaced", len) == 0 && g_announcing->tailcat_started);
+    g_told = rtc;
+    g_told_count++;
+    return 0;
+}
 void tr_host_handle_status(tr_host_t *h, tailhttp_conn_t *c, const tailhttp_req_t *r, bool d) {
     (void)h; (void)r; (void)d;
     tailhttp_send_json(c, 200, "{}", 2, NULL);
@@ -299,7 +309,14 @@ static void test_tailcat(tr_host_t *host, const char *dir, uint16_t main_port) {
     assert(kill(helper_pid, SIGKILL) == 0);
     wait_tailcat(host, "Tailcat stopped unexpectedly, retrying", false, next, sizeof(next));
     wait_tailcat(host, link, false, next, sizeof(next));
+    /* Only viewers which use the link hear that it was replaced */
+    tr_session_t direct = { .direct = true, .rtc = (tailrtc_t *)&direct }, tailnet = { .rtc = (tailrtc_t *)&tailnet };
+    host->sessions[0] = &tailnet;
+    host->sessions[1] = &direct;
+    g_announcing = host;
     assert(rotate_link(host, main_port) == 200);
+    assert(g_told_count == 1 && g_told == direct.rtc);
+    host->sessions[0] = host->sessions[1] = NULL;
     wait_tailcat(host, "link:", true, next, sizeof(next));
     assert(strcmp(link, next) != 0);
     assert(get_with(port, "/api/status", "X-TailRemote-Tailcat", secret) == 403);

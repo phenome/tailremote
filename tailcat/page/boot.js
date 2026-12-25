@@ -11,12 +11,13 @@ const messages = {
   load: 'Could not load the viewer. Check this device’s internet connection.',
   relay: 'Could not reach the Tailcat relay. Check this device’s internet connection.',
   offline: 'Can’t reach this computer. It may be offline, or the link may have been replaced. Get the current link from TailRemote on that computer.',
+  replaced: 'The link was replaced on the computer. Get the current link from TailRemote there.',
   host: 'The computer is online, but TailRemote is not responding.',
   path: 'Could not open a direct connection for the video. The two networks may not allow one. Try another network, or turn off the VPN.',
 };
 function fail(code) {
   document.getElementById('status').textContent = messages[code];
-  document.getElementById('retry').hidden = ['none', 'link', 'browser', 'storage'].includes(code);
+  document.getElementById('retry').hidden = ['none', 'link', 'browser', 'storage', 'replaced'].includes(code);
 }
 function leave(code) {
   sessionStorage.setItem('tailcat.error', code);
@@ -57,10 +58,10 @@ async function boot() {
   const tunnel = tailcatOpen(link);
   if (!tunnel) return fail('link');
   // A restarted helper or relay is back within seconds, a replaced link never.
-  let pc, lost;
+  let pc, lost, replaced;
   const missed = (code) => {
     if (code === 'relay' || pc?.connectionState === 'connected') lost = 0;
-    else if (['offline', 'host'].includes(code) && Date.now() - (lost ||= Date.now()) > 10000) leave(code);
+    else if (['offline', 'host'].includes(code) && Date.now() - (lost ||= Date.now()) > 10000) leave(replaced && code === 'offline' ? 'replaced' : code);
   };
   const request = (...args) => {
     // Someone at the computer may first have to allow the connection. Other requests work meanwhile, unless the host hangs.
@@ -121,12 +122,23 @@ async function boot() {
       super({ ...config, iceServers: [{ urls: 'stun:stun.cloudflare.com:3478' }] });
       pc = this;
       this.addEventListener('connectionstatechange', () => {
-        if (this.connectionState === 'connected') this.worked = true;
-        else if (this.connectionState === 'failed' && !this.worked) {
+        if (this.connectionState === 'connected') {
+          this.worked = true;
+          replaced = false;
+        } else if (this.connectionState === 'failed' && !this.worked) {
           // If the API works, it is the path. If not, request() finds out why.
           request('GET', '/api/status', []).then((res) => { if (res.status !== 502) leave('path'); }, () => {});
         }
       });
+    }
+    createDataChannel(...args) {
+      const channel = super.createDataChannel(...args);
+      channel.addEventListener('message', ({ data }) => {
+        if (data !== 'link-replaced') return;
+        replaced = true;
+        setTimeout(() => { if (this.connectionState === 'connected') replaced = false; }, 15000); // the rotation failed
+      });
+      return channel;
     }
     async setLocalDescription(description) {
       const gathered = new Promise((resolve) => {

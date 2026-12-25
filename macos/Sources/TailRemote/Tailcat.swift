@@ -66,15 +66,16 @@ final class Tailcat {
         error = message
     }
 
-    /// Replaces the link. If this throws, the old one still works.
-    func rotate() throws {
+    /// Replaces the link. If this throws, the old one still works. The old helper still runs when it calls `announce`.
+    func rotate(announce: () -> Void) throws {
         let next = try Self.newKey()
         if stable { try Self.save(next, to: keyURL) }
         key = next
+        announce()
         restart()
     }
 
-    func setStable(_ keep: Bool) throws {
+    func setStable(_ keep: Bool, announce: () -> Void = {}) throws {
         guard keep != stable else { return }
         if keep {
             if key.isEmpty { key = try Self.newKey() }
@@ -85,7 +86,7 @@ final class Tailcat {
                 throw PlatformError("Could not remove tailcat.key: " + String(cString: strerror(errno)), status: 500)
             }
             stable = false
-            try rotate()
+            try rotate(announce: announce)
         }
     }
 

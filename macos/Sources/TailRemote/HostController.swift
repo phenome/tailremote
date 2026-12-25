@@ -29,6 +29,7 @@ final class HostController {
     var networkError: String?
     var displayError: String?
     var tailcat = Tailcat()
+    lazy var announceLinkReplaced: () -> Void = { [weak self] in self?.media.announceLinkReplaced() }
     var directConfig: DirectNetworkConfig = SettingsStore.loadDirectNetwork()
     private var directListening = false
     var directError: String?
@@ -160,7 +161,7 @@ final class HostController {
             do {
                 try SettingsStore.saveDirectNetwork(next)
                 if rotateToken {
-                    do { try self.tailcat.rotate() } catch {
+                    do { try self.tailcat.rotate(announce: self.announceLinkReplaced) } catch {
                         try? SettingsStore.saveDirectNetwork(self.directConfig)
                         throw error
                     }

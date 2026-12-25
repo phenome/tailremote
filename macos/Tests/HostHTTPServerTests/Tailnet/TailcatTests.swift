@@ -286,6 +286,29 @@ final class TailcatTests: XCTestCase {
         XCTAssertEqual(status, 400)
     }
 
+    func testOnlyASuccessfulRotationIsAnnouncedAndBeforeTheHelperEnds() async throws {
+        var link = try await start(), told = 0
+        host.announceLinkReplaced = { [self] in
+            told += 1
+            XCTAssertEqual(kill(pid_t((try? input()[3]) ?? "") ?? -1, 0), 0, "the helper carries the message")
+        }
+        _ = await rotate()
+        XCTAssertEqual(told, 1)
+        link = try await self.link(not: link)
+
+        _ = await local("/api/tailcat", "POST", #"{"stable":true}"#)
+        try FileManager.default.removeItem(at: keyURL)
+        try FileManager.default.createDirectory(at: keyURL, withIntermediateDirectories: true)
+        let failed = await rotate()
+        XCTAssertThrowsError(try failed.get())
+        XCTAssertEqual(host.tailcat.url, link)
+        XCTAssertEqual(told, 1)
+
+        try FileManager.default.removeItem(at: keyURL)
+        for _ in 0..<2 { _ = await local("/api/tailcat", "POST", #"{"stable":false}"#) }
+        XCTAssertEqual(told, 2, "only the first one replaced the link")
+    }
+
     func testLinkIsNewOnEachStartUnlessStable() async throws {
         let first = try await start()
         reopen()

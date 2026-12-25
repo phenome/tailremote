@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #define TR_AUTH_MAX_FAILS            5
 #define TR_AUTH_WINDOW_MS            60000ULL
@@ -191,6 +192,19 @@ bool tr_host_is_tailcat_request(tr_host_t *host, const tailhttp_req_t *req, uint
     return ok;
 }
 
+/* Lets Tailcat viewers tell a replaced link from a computer which is offline. Call it
+   before the helper ends, as it carries the message. */
+static void announce_link_replaced(tr_host_t *host) {
+    bool any = false;
+    pthread_mutex_lock(&host->mu);
+    for (int i = 0; i < TR_MAX_SESSIONS; ++i) {
+        tr_session_t *s = host->sessions[i];
+        if (s && s->direct && s->rtc) any |= tailrtc_send_datachannel(s->rtc, "link-replaced", 13) == 0;
+    }
+    pthread_mutex_unlock(&host->mu);
+    if (any) usleep(100000);
+}
+
 static void handle_direct_control(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req) {
     tr_jv_t *body = tr_json_parse(req->body ? req->body : "", req->body_len);
     const tr_jv_t *en_val = tr_jv_get(body, "enabled");
@@ -252,6 +266,7 @@ static void handle_direct_control(tr_host_t *host, tailhttp_conn_t *conn, const 
         target_port = tailhttp_port(new_srv);
     }
 
+    if (want_rotate) announce_link_replaced(host);
     char old_key[TR_TAILCAT_KEY_CAP], tailcat_err[128];
     if (want_rotate && !tr_tailcat_rotate(host, old_key, tailcat_err, sizeof(tailcat_err))) {
         if (new_srv) {
