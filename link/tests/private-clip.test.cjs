@@ -354,6 +354,52 @@ test('Clipboard API distinguishes unsupported formats from empty data and accept
 })
 
 for (const direct of [false,true]) test((direct ? 'Direct' : 'Relay') + ' bounds paste snapshots and drains accepted keys in order under pressure', async t => {
+  const page = await pressureViewer(t,direct)
+  for (const outcome of ['complete','timeout','reset','overflow','superseded']) {
+    await page.evaluate(()=>{keys.length=0; sent.length=0})
+    await page.keyboard.press('Control+v')
+    await page.waitForFunction(()=>sent.at(-1)?.op==='put')
+    for (let i=0;i<3;i++) await page.keyboard.press('Control+v')
+    assert.match(await page.locator('#transferToastText').textContent(),/Paste busy/)
+    await page.keyboard.down('Shift')
+    await page.evaluate(n=>typeKeys(n),outcome==='overflow'?900:300)
+    await page.keyboard.up('Shift')
+    if (outcome==='overflow') assert.match(await page.locator('#transferToastText').textContent(),/Input queue full/)
+    await page.evaluate(async outcome=>{
+      window.blocked=true
+      if (outcome==='reset') {
+        clip.reset('route')
+        input.releaseAll(false)
+        clip.presented(++epoch)
+      } else if (outcome!=='timeout') {
+        await reply('ready',{size:1})
+        await reply('ack',{next:1})
+        await reply('done',{ok:true,value:{}})
+      }
+    },outcome)
+    await page.clock.runFor(outcome==='timeout'?10050:50)
+    const beforeDrain = await page.evaluate(()=>keys.map(e=>e.slice(0,3)))
+    assert.deepEqual(beforeDrain,outcome==='timeout'
+      ? [['ControlLeft','down',2],['ControlLeft','up',0]] : [['ControlLeft','down',2]])
+    if (outcome==='superseded') await page.evaluate(()=>clip.inputHooks.onRemoteClipboardAction())
+    await page.evaluate(()=>{window.blocked=false})
+    await page.clock.runFor(9000)
+    const events = await page.evaluate(()=>keys)
+    assert.equal(await page.evaluate(()=>sent.filter(m=>m.op==='put').length),1)
+    if (outcome==='reset') { assert.equal(events.length,1); continue }
+    assert.equal(events.filter(e=>e[0]==='KeyV').length,['timeout','superseded'].includes(outcome)?0:2)
+    const letters = events.filter(e=>/^Key[AB]$/.test(e[0]))
+    if (outcome==='overflow') assert.ok(letters.length>=600 && letters.length<1800)
+    else assert.equal(letters.length,600)
+    assert.deepEqual(letters.map(e=>e.slice(0,3)),Array.from({length:letters.length},(_,i)=>
+      [i%4<2?'KeyA':'KeyB',i%2?'up':'down',1]))
+    assert.deepEqual(events.at(-1).slice(0,3),['ShiftLeft','up',0])
+    assert.ok(letters.at(-1)[3]-letters[0][3]>2000)
+    assert.equal(await page.evaluate(()=>!!window.disconnected),false)
+  }
+})
+
+async function pressureViewer(t,direct) {
   const page = await viewer(t,{control:true})
   await page.addScriptTag({content:fs.readFileSync('../viewer/direct.js','utf8')})
   await page.clock.install()
@@ -361,10 +407,22 @@ for (const direct of [false,true]) test((direct ? 'Direct' : 'Relay') + ' bounds
     const {installInput} = await import('./web/input.js')
     let receive, dc
     window.blocked = false
+    let reserve = 8
     window.keys = []
+    window.transitions = []
     window.record = raw => {
       const event = JSON.parse(raw)
       if (event.type === 'key') keys.push([event.code,event.action,event.modifiers,Date.now()])
+      if (event.type === 'key' || event.type === 'pointer') {
+        if (blocked && --reserve < 0) throw Error('input exceeded route reserve')
+        const code = event.code ?? event.button
+        transitions.push([code,event.action,event.modifiers,Date.now()])
+        if (event.action === 'down' && code === window.pressureAfter) {
+          reserve = 8
+          window.blocked = true
+          setTimeout(()=>{window.blocked=false},1000)
+        }
+      }
       return true
     }
     window.openTailcat = (_,code,callback) => {
@@ -392,7 +450,7 @@ for (const direct of [false,true]) test((direct ? 'Direct' : 'Relay') + ' bounds
       setInterval(()=>dc.onmessage({data:Uint8Array.of(0,0,0,ping.length+1,1,...ping)}),3000)
     }
     const stage = document.querySelector('#stage')
-    window.input = installInput({stage,zoom:{},touchViewer:false,softKeyboard:document.querySelector('#softKeyboard'),
+    window.input = installInput({stage,zoom:{frame:{width:640,height:480}},touchViewer:false,softKeyboard:document.querySelector('#softKeyboard'),
       touchCursor:document.querySelector('#touchCursor'), mode:()=> 'mouse', getHost:()=>({platform:'linux'}),
       send:e=>channel.send(JSON.stringify(e)), inputReady:()=>channel.inputReady(), ...clip.inputHooks})
     window.typeKeys = count => {
@@ -402,44 +460,136 @@ for (const direct of [false,true]) test((direct ? 'Direct' : 'Relay') + ' bounds
     await navigator.clipboard.writeText('x')
     stage.focus()
   },direct)
-  for (const outcome of ['complete','timeout','reset','overflow','superseded']) {
-    await page.evaluate(()=>{keys.length=0; sent.length=0})
+  return page
+}
+
+for (const direct of [false,true]) test((direct ? 'Direct' : 'Relay') + ' releases queued taps before soft pressure clears', async t => {
+  const page = await pressureViewer(t,direct)
+  const expected = [
+    ['ControlLeft','down',2], ['KeyV','down',2], ['KeyV','up',2], ['ControlLeft','up',0],
+    ['KeyA','down',0], ['KeyA','up',0], [0,'down',0], [0,'up',0], ['KeyB','down',0], ['KeyB','up',0],
+  ]
+  const delays = []
+  for (const code of ['KeyV','KeyA',0]) {
+    await page.evaluate(code=>{
+      window.pressureAfter = code
+      transitions.length = sent.length = 0
+    },code)
     await page.keyboard.press('Control+v')
     await page.waitForFunction(()=>sent.at(-1)?.op==='put')
-    for (let i=0;i<3;i++) await page.keyboard.press('Control+v')
-    assert.match(await page.locator('#transferToastText').textContent(),/Paste busy/)
-    await page.keyboard.down('Shift')
-    await page.evaluate(n=>typeKeys(n),outcome==='overflow'?900:300)
-    await page.keyboard.up('Shift')
-    if (outcome==='overflow') assert.match(await page.locator('#transferToastText').textContent(),/Input queue full/)
-    await page.evaluate(async outcome=>{
-      window.blocked=true
-      if (outcome==='reset') {
+    await page.evaluate(async ()=>{
+      input.keyTap('KeyA')
+      input.mouseButtonDown(0)
+      input.mouseButtonUp(0)
+      input.keyTap('KeyB')
+      await reply('ready',{size:1})
+      await reply('ack',{next:1})
+      await reply('done',{ok:true,value:{}})
+    })
+    await page.clock.runFor(1500)
+    const events = await page.evaluate(()=>transitions)
+    assert.deepEqual(events.map(e=>e.slice(0,3)),expected)
+    const start = events.findIndex(e=>e[0]===code)
+    const end = code==='KeyV' ? 3 : start+1
+    delays.push(events[end][3]-events[start][3])
+    assert.ok(events[end+1][3]-events[start][3] >= 1000)
+    assert.equal(await page.evaluate(()=>!!window.disconnected),false)
+  }
+  assert.ok(delays.every(ms=>ms<10), JSON.stringify(delays))
+})
+
+test('mobile queue overflow releases consumed latches and reports only admitted toggles', async t => {
+  const page = await pressureViewer(t,false)
+  for (const [slots,shortcut] of [[1,'KeyC'],[1,'KeyX'],[1,'KeyZ'],[1,'KeyV'],[1,'toggle'],[0,'toggle'],[2,'KeyC'],[1,'reset']]) {
+    await page.evaluate(()=>{
+      clip.reset('route')
+      input.releaseAll(false)
+      clip.presented(++epoch)
+      keys.length = sent.length = 0
+      input.keyCombo('ControlLeft','KeyV')
+    })
+    await page.waitForFunction(()=>sent.at(-1)?.op==='put')
+    const latched = await page.evaluate(([slots,shortcut])=>{
+      for (let i=0; i<768-slots; i++) input.scroll(0,1)
+      const changes = []
+      input.onModifiersChange = () => changes.push(input.hasModifier('ShiftLeft'))
+      input.toggleModifier('ShiftLeft')
+      if (shortcut==='toggle') {
+        if (slots) input.toggleModifier('ShiftLeft')
+      } else input.keyCombo('ControlLeft',shortcut==='reset'?'KeyC':shortcut)
+      return [input.hasModifier('ShiftLeft'),changes]
+    },[slots,shortcut])
+    assert.deepEqual(latched,[false,slots?[true,false]:[]],shortcut)
+    if (!slots || (slots===1 && shortcut!=='toggle'))
+      assert.match(await page.locator('#transferToastText').textContent(),shortcut==='KeyV'?/Paste busy/:/Input queue full/)
+    await page.evaluate(async reset=>{
+      if (reset) {
         clip.reset('route')
         input.releaseAll(false)
         clip.presented(++epoch)
-      } else if (outcome!=='timeout') {
-        await reply('ready',{size:1})
-        await reply('ack',{next:1})
-        await reply('done',{ok:true,value:{}})
+        return
       }
-    },outcome)
-    await page.clock.runFor(outcome==='timeout'?10050:50)
-    assert.equal(await page.evaluate(()=>keys.length),1)
-    if (outcome==='superseded') await page.evaluate(()=>clip.inputHooks.onRemoteClipboardAction())
-    await page.evaluate(()=>{window.blocked=false})
-    await page.clock.runFor(9000)
-    const events = await page.evaluate(()=>keys)
-    assert.equal(await page.evaluate(()=>sent.filter(m=>m.op==='put').length),1)
-    if (outcome==='reset') { assert.equal(events.length,1); continue }
-    assert.equal(events.filter(e=>e[0]==='KeyV').length,['timeout','superseded'].includes(outcome)?0:2)
-    const letters = events.filter(e=>/^Key[AB]$/.test(e[0]))
-    if (outcome==='overflow') assert.ok(letters.length>=600 && letters.length<1800)
-    else assert.equal(letters.length,600)
-    assert.deepEqual(letters.map(e=>e.slice(0,3)),Array.from({length:letters.length},(_,i)=>
-      [i%4<2?'KeyA':'KeyB',i%2?'up':'down',1]))
-    assert.deepEqual(events.at(-1).slice(0,3),['ShiftLeft','up',0])
-    assert.ok(letters.at(-1)[3]-letters[0][3]>2000)
-    assert.equal(await page.evaluate(()=>!!window.disconnected),false)
+      await reply('ready',{size:1})
+      await reply('ack',{next:1})
+      await reply('done',{ok:true,value:{}})
+    },shortcut==='reset')
+    await page.clock.runFor(8500)
+    const events = await page.evaluate(()=>{
+      input.keyTap('KeyA')
+      return keys.map(e=>e.slice(0,3))
+    })
+    const shift = events.filter(e=>e[0]==='ShiftLeft')
+    assert.deepEqual(shift,slots && shortcut!=='reset' ? [['ShiftLeft','down',1],['ShiftLeft','up',0]] : [],shortcut)
+    assert.equal(events.filter(e=>e[0]==='KeyC').length,slots===2?2:0)
+    assert.deepEqual(events.slice(-2),[['KeyA','down',0],['KeyA','up',0]])
   }
+})
+
+test('many simultaneous queued releases stay within the relay reserve', async t => {
+  const page = await pressureViewer(t,false)
+  await page.keyboard.press('Control+v')
+  await page.waitForFunction(()=>sent.at(-1)?.op==='put')
+  await page.evaluate(async ()=>{
+    const stage = document.querySelector('#stage')
+    for (const type of ['keydown','keyup']) for (const letter of 'ABCDEFGHIJKLMNOPQRST')
+      stage.dispatchEvent(new KeyboardEvent(type,{code:'Key'+letter,key:letter.toLowerCase(),bubbles:true}))
+    await reply('ready',{size:1})
+    await reply('ack',{next:1})
+    await reply('done',{ok:true,value:{}})
+  })
+  await page.clock.runFor(1000)
+  const events = await page.evaluate(()=>keys.slice(4))
+  assert.equal(events.length,40)
+  assert.deepEqual(events.slice(20).map(e=>e[0]),events.slice(0,20).map(e=>e[0]))
+  const bursts = new Map()
+  for (const event of events) bursts.set(event[3],(bursts.get(event[3]) || 0)+1)
+  assert.ok(Math.max(...bursts.values())<=8)
+})
+
+for (const direct of [false,true]) test((direct ? 'Direct' : 'Relay') + ' preserves rollover and drag order through a pressure spike', async t => {
+  const page = await pressureViewer(t,direct)
+  await page.keyboard.press('Control+v')
+  await page.waitForFunction(()=>sent.at(-1)?.op==='put')
+  await page.keyboard.down('a')
+  await page.keyboard.down('b')
+  await page.keyboard.up('a')
+  await page.keyboard.up('b')
+  await page.evaluate(async ()=>{
+    window.pressureAfter = 'KeyA'
+    input.mouseButtonDown(0)
+    input.dragMouse(8,8)
+    input.mouseButtonUp(0)
+    await reply('ready',{size:1})
+    await reply('ack',{next:1})
+    await reply('done',{ok:true,value:{}})
+  })
+  await page.clock.runFor(500)
+  const letters = await page.evaluate(()=>transitions.slice(4))
+  assert.deepEqual(letters.map(e=>e.slice(0,2)),[['KeyA','down'],['KeyB','down'],['KeyA','up'],['KeyB','up']])
+  assert.ok(letters[3][3]-letters[0][3]<10)
+  await page.evaluate(()=>{window.pressureAfter=0})
+  await page.clock.runFor(1000)
+  const drag = await page.evaluate(()=>transitions.slice(8))
+  assert.deepEqual(drag.map(e=>e[1]),['down','move','up'])
+  assert.ok(drag[2][3]-drag[0][3]<10)
 })

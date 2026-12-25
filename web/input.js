@@ -47,6 +47,16 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     } while (inputReady && !inputReady());
     return generation === inputGeneration;
   }
+  function canUseReleaseReserve(reserved, action) {
+    // Bulk can fill 24 of the 32 relay slots. Keep the second half
+    // of this allowance for ups when taps overlap or include a drag.
+    if (reserved) return sentInCommand < 8;
+    if (!sentInCommand || sentInCommand >= 4 || (action !== 'down' && action !== 'move')) return false;
+    if (wireButtons & ~state.buttons) return true;
+    for (const code of wireHeld)
+      if (!modifierBits[code] && !held.has(code)) return true;
+    return false;
+  }
   function enqueue(command, action, code) {
     if (!pendingInput) {
       const result = command();
@@ -54,8 +64,8 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       pendingInput = result;
     } else {
       const generation = inputGeneration;
+      const reserved = onInputRejected && action === 'up' && releases.delete(code);
       if (onInputRejected) {
-        const reserved = action === 'up' && releases.delete(code);
         if (!reserved && full()) {
           rejectInput();
           return false;
@@ -66,7 +76,11 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       pendingInput = pendingInput.then(async () => {
         if (generation !== inputGeneration) return;
         if (onInputRejected) {
-          if (!await waitForCredit(generation) || generation !== inputGeneration) return;
+          // The soft route thresholds leave room for matching releases.
+          // Send them in order in this turn and charge their pacing to
+          // the next ordinary command, so a tap cannot turn into a hold.
+          if (!canUseReleaseReserve(reserved, action) && !await waitForCredit(generation)) return;
+          if (generation !== inputGeneration) return;
           queued--;
         }
         if (generation === inputGeneration) return command();
@@ -104,7 +118,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
         enqueue(() => {
           if (queuedMove === slot) queuedMove = null;
           transmit(slot.event);
-        });
+        }, 'move');
       }
       return;
     }
@@ -309,7 +323,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   function key(action, code, flags = 0, repeat = false) {
     flushPendingTapRef?.();
     queuedMove = null;
-    enqueue(() => emitKey(action, code, flags, repeat), action, code);
+    return enqueue(() => emitKey(action, code, flags, repeat), action, code);
   }
   function consumeLatched() {
     if (!latched.size) return [];
@@ -348,8 +362,8 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       latched.delete(code);
       if (!held.has(code)) key('up', code, 0);
     } else {
+      if (key('down', code, 0) === false && onInputRejected) return;
       latched.add(code);
-      key('down', code, 0);
     }
     onModifiersChange?.();
   }
@@ -795,13 +809,14 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
         paste(combo, undefined, (release = emitKey) => {
           if (consumed.length) releaseLatchedCodes(consumed, release);
         });
+        return;
       }
-      else if (onRemoteClipboardAction && (keyCode === 'KeyC' || keyCode === 'KeyX') && (bit === 2 || bit === 8)) {
-        enqueue(() => {
-          onRemoteClipboardAction();
-          combo();
-        });
-      } else enqueue(combo);
+      const copy = (keyCode === 'KeyC' || keyCode === 'KeyX') && (bit === 2 || bit === 8);
+      const admitted = enqueue(() => {
+        if (copy) onRemoteClipboardAction?.();
+        combo();
+      });
+      if (admitted === false) releaseLatchedCodes(consumed, key);
     },
     toggleModifier,
     clearLatched,

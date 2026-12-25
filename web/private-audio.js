@@ -100,12 +100,18 @@ export function privateAudio(api) {
     }
   };
 
-  function late(s, now) {
+  function late(s, now, pts) {
     // A brief stall may deliver a whole backlog at once. Never re-anchor
     // that backlog. Only a new subscription can establish a fresh clock.
-    if (s.lateSince === undefined || now - s.lastLate > .08) s.lateSince = now;
-    s.lastLate = now;
-    if (now - s.lateSince < .2) return;
+    if (pts <= s.lastLatePts) return;
+    s.lastLatePts = pts;
+    // Require three distinct observations, even across long delivery gaps.
+    // A stalled decoder followed by a single backlog only gives us two.
+    if (!s.lateWindow) s.lateWindow = { start: now, last: now, count: 1 };
+    const window = s.lateWindow;
+    if (now - window.last < .02) return;
+    window.last = now;
+    if (++window.count < 3 || now - window.start < .2) return;
     flush(s);
     s.cancel = true;
     request(s, 'cancel');
@@ -119,8 +125,8 @@ export function privateAudio(api) {
         return mute(unavailable);
       const now = context.currentTime;
       let when = s.anchor + frame.timestamp / 1e6;
-      if (when < now) return late(s, now);
-      s.lateSince = undefined;
+      if (when < now) return late(s, now, frame.timestamp);
+      s.lateWindow = null;
       if (when > now + .1) {
         flush(s);
         s.anchor = now + .06 - frame.timestamp / 1e6;
@@ -152,7 +158,7 @@ export function privateAudio(api) {
     // may be followed by more of the same backlog.
     const now = context.currentTime;
     s.anchor ??= now + .06 - ptsUs / 1e6;
-    if (s.anchor + ptsUs / 1e6 < now) return late(s, now);
+    if (s.anchor + ptsUs / 1e6 < now) return late(s, now, ptsUs);
     if (s.pending >= 4 || (s.seq != null && (seq !== s.seq + 1 || ptsUs !== s.pts + 20000)))
       flush(s);
     s.seq = seq;

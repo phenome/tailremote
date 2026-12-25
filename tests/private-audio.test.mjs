@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { privateAudio } from '../web/private-audio.js';
 
 function viewer(t, { supported = true, granted = true, resume = async () => {} } = {}) {
-  const sent = [], starts = [], outputs = [];
+  const sent = [], starts = [], outputs = [], played = new Set();
   let now = 0;
   let epoch = 1, id = 0, accepts = true;
   const status = { setAttribute() {}, remove() {} };
@@ -15,7 +15,12 @@ function viewer(t, { supported = true, granted = true, resume = async () => {} }
       get currentTime() { return now; }
       createBuffer() { return { getChannelData() { return new Float32Array(960); } }; }
       createBufferSource() {
-        return { connect() {}, disconnect() {}, stop() {}, start(at) { starts.push(at); } };
+        let scheduled;
+        return {
+          connect() {}, disconnect() {},
+          stop() { if (scheduled > now) played.delete(scheduled); },
+          start(at) { scheduled = at; starts.push(at); played.add(at); },
+        };
       }
       resume = resume;
       async close() { this.state = 'closed'; }
@@ -49,7 +54,7 @@ function viewer(t, { supported = true, granted = true, resume = async () => {} }
   });
   t.after(() => track.close());
   return {
-    track, button, status, sent, starts, outputs,
+    track, button, status, sent, starts, outputs, played,
     time(value) { now = value; },
     packet(seq, ptsUs = seq * 20000) {
       track.receive({ lane: 'audio', epoch, id, op: 'packet', body: { seq, ptsUs, data: 'AA==' } });
@@ -221,4 +226,58 @@ test('a sustained 100 ms latency step renews once and plays only the fresh strea
   }
   assert.equal(v.starts.length, 31);
   assert.equal(v.sent.length, 3);
+});
+
+for (const cadence of [[5], [4, 6], [6, 5, 4], [8]]) {
+  test('repeated late batches renew once and resume in batches of ' + cadence, async t => {
+    const v = viewer(t);
+    v.present();
+    await v.button.onclick();
+    const ready = id => v.track.receive({ lane:'audio', epoch:1, id, op:'ready' });
+    ready(1);
+    v.packet(1);
+    v.outputs.shift()();
+    function bursts(seq, time) {
+      for (let i = 0; i < 8; i++) {
+        const size = cadence[i % cadence.length];
+        time += size * .02;
+        v.time(time);
+        for (let j = 0; j < size; j++) v.packet(seq++);
+        for (const output of v.outputs.splice(0)) output();
+      }
+    }
+    bursts(2, .1);
+    assert.deepEqual(v.starts, [.06]);
+    assert.deepEqual(v.sent.map(m => m[3]), ['start', 'cancel']);
+    v.done(1);
+    ready(2);
+    bursts(1, 2);
+    assert.ok(v.played.size >= 9);
+    assert.equal(v.sent.length, 3);
+  });
+}
+
+test('duplicate late packets do not renew and mute wins during renewal', async t => {
+  const v = viewer(t);
+  v.present();
+  await v.button.onclick();
+  v.track.receive({ lane:'audio', epoch:1, id:1, op:'ready' });
+  v.packet(1);
+  v.outputs.shift()();
+  for (const time of [.2, .3, .4, .5]) {
+    v.time(time);
+    v.packet(2);
+  }
+  assert.equal(v.sent.length, 1);
+  for (const time of [.6, .7, .8]) {
+    v.time(time);
+    v.packet(Math.round(time * 10));
+  }
+  assert.deepEqual(v.sent.map(m => m[3]), ['start', 'cancel']);
+  await v.button.onclick();
+  v.done(1);
+  v.reset();
+  v.present();
+  assert.equal(v.sent.length, 2);
+  assert.deepEqual(v.starts, [.06]);
 });
