@@ -157,7 +157,7 @@ async function boot() {
     display(a.pathname);
     window.open(home);
   });
-  document.write(new TextDecoder().decode(index.body).replace(/<link rel="manifest".*/, '').replaceAll('"/icon', '"icon'));
+  document.write(new TextDecoder().decode(index.body).replace(/<link rel="manifest"[^>]*>/, '').replaceAll('"/icon', '"icon'));
   document.close();
 }
 window.addEventListener('hashchange', () => location.reload());
