@@ -4,6 +4,7 @@
 #include "tr_json.h"
 #include "tr_omarchy.h"
 #include "panel/tr_panel.h"
+#include "tr_service.h"
 #include "tr_settings.h"
 #include "tr_tailscale.h"
 #include "util/tr_diag.h"
@@ -64,9 +65,11 @@ static void print_help(void) {
     printf(
         "TailRemote %s (Linux / Omarchy native host)\n\n"
         "Usage:\n"
-        "  tailremote                  Open the native Wayland Hub UI (or 'up' when headless)\n"
+        "  tailremote                  Open the Hub UI and start the host (or 'up' when headless)\n"
         "  tailremote panel [options]  Open the native Wayland / Omarchy Hub UI\n"
-        "  tailremote up [options]     Start the TailRemote host server\n"
+        "  tailremote start [options]  Start the host in the background and wait until ready\n"
+        "  tailremote stop             Stop the host in the background\n"
+        "  tailremote up [options]     Run the host in this terminal\n"
         "  tailremote status           Show Tailscale, display, encoder, and Omarchy status\n"
         "  tailremote --version, -v    Print version\n"
         "  tailremote --help, -h       Show this help\n\n"
@@ -75,6 +78,9 @@ static void print_help(void) {
         "  --theme <colors.toml>       Override Omarchy theme palette file\n"
         "  --render-preview <out.png>  Render headless 2x HiDPI PNG screenshot and exit\n"
         "  --scale <1..4>              Scale factor for --render-preview (default: 2)\n\n"
+        "Options for 'start':\n"
+        "  --stable-link               Keep the same Tailcat link each time the host starts.\n"
+        "                              Without this option it is new again each time\n\n"
         "Options for 'up':\n"
         "  --port <N>                  Local HTTP listen port (default: 7442)\n"
         "  --https-port <N>            Tailscale Serve HTTPS port (default: 7443)\n"
@@ -339,7 +345,7 @@ static int cmd_status(int argc, char **argv) {
 
     if (!root) {
         if (qerr == STATUS_Q_NOT_RUNNING) {
-            printf("Status:     Not running (start with: systemctl --user start tailremote-host.service)\n");
+            printf("Status:     Not running (start with: tailremote start)\n");
         } else if (qerr == STATUS_Q_TIMEOUT) {
             printf("Status:     Unresponsive (timed out querying 127.0.0.1:%u/api/status)\n", (unsigned)port);
         } else if (qerr == STATUS_Q_DIRECT_MODE) {
@@ -570,8 +576,10 @@ static int cmd_up(int argc, char **argv) {
         fprintf(stderr, "Failed to initialize TailRemote host\n");
         return 1;
     }
-    if (tr_host_start(host) != 0) {
-        fprintf(stderr, "Failed to start HTTP server on port %u\n", (unsigned)cfg.port);
+    int rc = tr_host_start(host);
+    if (rc != 0) {
+        if (rc == TR_HOST_NO_LOCAL_KEY) fprintf(stderr, "Could not write local.key: %s\n", strerror(errno));
+        else fprintf(stderr, "Failed to start HTTP server on port %u\n", (unsigned)cfg.port);
         tr_host_destroy(host);
         return 1;
     }
@@ -606,6 +614,38 @@ static int cmd_up(int argc, char **argv) {
 
     printf("\nShutting down TailRemote...\n");
     tr_host_destroy(host);
+    return 0;
+}
+
+static int cmd_start(int argc, char **argv) {
+    tr_link_t link = TR_LINK_NEW;
+    for (int i = 0; i < argc; ++i) {
+        if (strcmp(argv[i], "--stable-link") == 0) {
+            link = TR_LINK_STABLE;
+        } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
+            print_help();
+            return 0;
+        } else {
+            fprintf(stderr, "Unknown option: %s\n", argv[i]);
+            return 1;
+        }
+    }
+    char err[512];
+    if (!tr_service_start(link, NULL, err, sizeof(err))) {
+        fprintf(stderr, "Error: %s\n", err);
+        return 1;
+    }
+    return cmd_status(0, NULL);
+}
+
+static int cmd_stop(void) {
+    char err[512];
+    int stopped = tr_service_stop(err, sizeof(err));
+    if (stopped < 0) {
+        fprintf(stderr, "Error: %s\n", err);
+        return 1;
+    }
+    puts(stopped ? "Stopped TailRemote." : "TailRemote is not running.");
     return 0;
 }
 
@@ -697,6 +737,12 @@ int main(int argc, char **argv) {
     }
     if (strcmp(argv[1], "status") == 0) {
         return cmd_status(argc - 2, argv + 2);
+    }
+    if (strcmp(argv[1], "start") == 0) {
+        return cmd_start(argc - 2, argv + 2);
+    }
+    if (strcmp(argv[1], "stop") == 0) {
+        return cmd_stop();
     }
     if (strcmp(argv[1], "panel") == 0) {
         return cmd_panel(argc - 2, argv + 2);

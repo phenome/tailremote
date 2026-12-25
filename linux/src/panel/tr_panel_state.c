@@ -123,7 +123,7 @@ static autostart_sd_state_t autostart_sd_query(void) {
     return st;
 }
 
-static bool autostart_sd_run(const char *action, const char *unit) {
+bool tr_panel_systemctl(const char *action, const char *unit) {
     if (!action || !action[0] || !tr_proc_find_in_path("systemctl")) return false;
     const char *argv[5];
     int argc = 0;
@@ -135,7 +135,7 @@ static bool autostart_sd_run(const char *action, const char *unit) {
 
     char *out = NULL;
     int rc = -1;
-    int cap_rc = tr_proc_capture(argv, 3000, 512, true, &out, NULL, &rc);
+    int cap_rc = tr_proc_capture(argv, 10000, 512, true, &out, NULL, &rc);
     free(out);
     return cap_rc == 0 && rc == 0;
 }
@@ -202,7 +202,7 @@ bool tr_panel_autostart_set_enabled(bool enable) {
             ok = false;
         }
         if (autostart_sd_query() == AUTOSTART_SD_ENABLED) {
-            if (!autostart_sd_run("disable", k_systemd_service_name)) {
+            if (!tr_panel_systemctl("disable", k_systemd_service_name)) {
                 ok = false;
             }
         }
@@ -211,10 +211,10 @@ bool tr_panel_autostart_set_enabled(bool enable) {
 
     autostart_sd_state_t sd = autostart_sd_query();
     if (sd != AUTOSTART_SD_UNAVAILABLE) {
-        (void)autostart_sd_run("daemon-reload", NULL);
-        bool ok = autostart_sd_run("reenable", k_systemd_service_name);
+        (void)tr_panel_systemctl("daemon-reload", NULL);
+        bool ok = tr_panel_systemctl("reenable", k_systemd_service_name);
         if (!ok) {
-            ok = autostart_sd_run("enable", k_systemd_service_name);
+            ok = tr_panel_systemctl("enable", k_systemd_service_name);
         }
         if (ok && has_desktop_path) {
             (void)unlink(path);
@@ -384,7 +384,7 @@ static bool fetch_local_status_port(uint16_t port, tr_panel_state_t *st) {
     tr_jv_t *root = tr_json_parse(blen ? body : "", blen);
     if (!root || !tr_jv_is_obj(root)) {
         tr_json_free(root);
-        if (err != ECONNREFUSED) {
+        if (err != ECONNREFUSED && !st->start_error[0]) {
             snprintf(st->tailcat_error, sizeof(st->tailcat_error), "%s",
                      status == 401 ? "Not shown while running with --direct"
                      : err         ? "The TailRemote host did not answer"
@@ -569,7 +569,8 @@ void tr_panel_refresh_live_state(tr_panel_state_t *st, uint16_t host_port, bool 
 
     st->host_running = false;
     st->tailcat_url[0] = '\0';
-    snprintf(st->tailcat_error, sizeof(st->tailcat_error), "TailRemote host is not running");
+    snprintf(st->tailcat_error, sizeof(st->tailcat_error), "%s",
+             st->start_error[0] ? st->start_error : "TailRemote host is not running");
     uint16_t p1 = host_port ? host_port : 7442;
     if (!fetch_local_status_port(p1, st) && p1 != TR_TS_DEFAULT_HTTPS_PORT) {
         char why[sizeof(st->tailcat_error)];

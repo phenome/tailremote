@@ -179,6 +179,7 @@ set(TR_LINUX_SOURCES
   src/tr_drop_target_geometry.c
   src/tr_audio_pipewire.c
   src/tr_omarchy.c
+  src/tr_service.c
   src/panel/tr_panel_state.c
   src/panel/tr_panel_peers.c
   src/panel/tr_panel_theme.c
@@ -291,6 +292,24 @@ if(BUILD_TESTING)
   target_compile_definitions(test_proc PRIVATE _GNU_SOURCE)
   target_compile_options(test_proc PRIVATE -Wall -Wextra -Werror)
   add_test(NAME test_proc COMMAND test_proc)
+
+  add_executable(test_service
+    tests/test_service.c
+    src/tr_service.c
+    src/tr_settings.c
+    src/tr_json.c
+  )
+  target_include_directories(test_service PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${TR_SHARED_DIR}"
+  )
+  target_compile_definitions(test_service PRIVATE _GNU_SOURCE)
+  target_compile_options(test_service PRIVATE
+    -Wall -Wextra -Werror
+    $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
+  )
+  add_test(NAME test_service COMMAND test_service)
 
   add_executable(test_update_check
     tests/test_update_check.c

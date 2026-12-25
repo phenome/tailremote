@@ -171,6 +171,7 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
         tr_jb_kv_obj_begin(&jb, "tailcat");
         tr_jb_kv_str(&jb, "url", host->tailcat_url);
         tr_jb_kv_str(&jb, "error", host->tailcat_error);
+        tr_jb_kv_bool(&jb, "stable", host->cfg.stable_link);
         tr_jb_obj_end(&jb);
     }
 

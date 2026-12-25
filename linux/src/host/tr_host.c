@@ -537,7 +537,7 @@ int tr_host_start(tr_host_t *host) {
         if (!tr_host_generate_random_hex(host->local_key, TR_LOCAL_KEY_BYTES) ||
             !tr_settings_write_local_key(host->local_key)) {
             host->local_key[0] = '\0';
-            return -1;
+            return TR_HOST_NO_LOCAL_KEY;
         }
         host->local_key_written = true;
     }

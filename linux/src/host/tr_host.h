@@ -23,6 +23,7 @@ typedef struct {
 typedef struct tr_host tr_host_t;
 
 tr_host_t *tr_host_create(const tr_host_config_t *cfg);
+#define TR_HOST_NO_LOCAL_KEY (-2) /* local.key could not be written, see errno */
 int tr_host_start(tr_host_t *host);
 void tr_host_stop(tr_host_t *host);
 void tr_host_destroy(tr_host_t *host);

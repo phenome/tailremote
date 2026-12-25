@@ -75,6 +75,7 @@ typedef struct {
     /* Tailcat */
     char tailcat_url[512];
     char tailcat_error[512];
+    char start_error[256]; /* why the Hub could not start the host */
     uint8_t tailcat_qr_buf[MINIQR_BUF_LEN];
     bool tailcat_qr_valid;
 
@@ -110,6 +111,7 @@ int64_t tr_panel_monotonic_ms(void);
 void tr_panel_update_direct_url_and_qr(tr_panel_state_t *st);
 bool tr_panel_autostart_is_enabled(void);
 bool tr_panel_autostart_set_enabled(bool enable);
+bool tr_panel_systemctl(const char *action, const char *unit);
 void tr_panel_sync_peer_incoming_flags(tr_panel_state_t *st);
 bool tr_panel_local_http_request(uint16_t port, const char *method, const char *path,
                                  const char *json_body, int timeout_ms,
