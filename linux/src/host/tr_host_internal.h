@@ -23,6 +23,7 @@
 #define TR_MAX_SESSIONS              8
 #define TR_MAX_DISPLAYS              16
 #define TR_MAX_AUTH_TRACK            64
+#define TR_TAILCAT_KEY_CAP           80
 
 typedef struct {
     bool active;
@@ -107,6 +108,13 @@ struct tr_host {
     uint16_t direct_port;
     bool direct_want_enabled;
     char direct_error[192];
+    tailhttp_server_t *tailcat_http; /* Direct Network rights, loopback only */
+    char tailcat_url[512];
+    char tailcat_error[512];
+    char tailcat_key[TR_TAILCAT_KEY_CAP];
+    pthread_t tailcat_thread;
+    bool tailcat_started;
+    int tailcat_stop[2];
     tr_transfer_t *transfer;
     tr_input_t *input;
     tr_ts_status_t ts;
@@ -157,9 +165,15 @@ void tr_host_reap_stale_sessions(tr_host_t *host);
 void tr_host_get_caller_ip(const tr_host_t *host, const tailhttp_req_t *req, bool is_direct_req,
                            char *out, size_t cap);
 bool tr_host_is_local_request(const tr_host_t *host, const tailhttp_req_t *req, bool is_direct_req);
-tailhttp_server_t *tr_host_start_direct_listener(tr_host_t *host, uint16_t port);
+tailhttp_server_t *tr_host_start_direct_listener(tr_host_t *host, const char *bind_addr, uint16_t port);
 void tr_host_sync_direct_mdns(tr_host_t *host);
 int tr_host_start_http(tr_host_t *host);
+
+/* tr_tailcat.c */
+void tr_tailcat_start(tr_host_t *host);
+void tr_tailcat_stop(tr_host_t *host);
+bool tr_tailcat_rotate(tr_host_t *host, char old_key[TR_TAILCAT_KEY_CAP]);
+void tr_tailcat_undo_rotate(tr_host_t *host, const char old_key[TR_TAILCAT_KEY_CAP]);
 
 /* tr_host_status.c */
 void tr_host_write_display_json(tr_jb_t *jb, const tr_display_t *d);

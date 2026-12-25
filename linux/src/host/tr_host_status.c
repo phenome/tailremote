@@ -165,6 +165,14 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
         tr_jb_obj_end(&jb);
     }
 
+    /* A LAN viewer must not learn the Internet link. */
+    if (local) {
+        tr_jb_kv_obj_begin(&jb, "tailcat");
+        tr_jb_kv_str(&jb, "url", host->tailcat_url);
+        tr_jb_kv_str(&jb, "error", host->tailcat_error);
+        tr_jb_obj_end(&jb);
+    }
+
     if (host->omarchy.detected) {
         tr_jb_kv_obj_begin(&jb, "omarchy");
         tr_jb_kv_str(&jb, "theme", host->omarchy.theme_name);

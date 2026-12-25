@@ -184,9 +184,7 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     pthread_mutex_lock(&host->vdisp_mu);
     pthread_mutex_lock(&host->mu);
     is_stopping = host->stopping;
-    if (is_direct_req &&
-        ((!host->cfg.direct_mode && !host->direct_http) ||
-         host->direct_auth_gen != offer_direct_gen)) {
+    if (is_direct_req && host->direct_auth_gen != offer_direct_gen) {
         direct_revoked = true;
     }
     if (!is_stopping && !direct_revoked) {
@@ -422,9 +420,7 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     pthread_mutex_lock(&host->mu);
     stopping_now = host->stopping;
     release_pending_offer_locked(host, offer_id, &offer_invalidated, &offer_replaced);
-    if (is_direct_req &&
-        ((!host->cfg.direct_mode && !host->direct_http) ||
-         host->direct_auth_gen != offer_direct_gen)) {
+    if (is_direct_req && host->direct_auth_gen != offer_direct_gen) {
         direct_revoked = true;
     }
     if (!stopping_now && !direct_revoked && !offer_invalidated && !offer_replaced) {

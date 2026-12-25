@@ -83,7 +83,8 @@ static void print_help(void) {
         "  --direct                    Direct Network mode (0.0.0.0 + session token auth)\n"
         "  --token <TOKEN>             Custom token for --direct mode\n"
         "  --no-serve                  Do not run 'tailscale serve --bg'\n"
-        "  --allow-local               Allow WebRTC offers from 127.0.0.1 (testing)\n",
+        "  --allow-local               Allow WebRTC offers from 127.0.0.1 (testing)\n"
+        "  --stable-link               Keep the same Tailcat link across restarts\n",
         TAILREMOTE_VERSION);
 }
 
@@ -92,6 +93,7 @@ typedef enum {
     STATUS_Q_NOT_RUNNING = 1,
     STATUS_Q_TIMEOUT = 2,
     STATUS_Q_BAD_RESPONSE = 3,
+    STATUS_Q_DIRECT_MODE = 4,
 } status_query_err_t;
 
 static tr_jv_t *query_local_status(uint16_t port, status_query_err_t *err_out) {
@@ -175,6 +177,7 @@ static tr_jv_t *query_local_status(uint16_t port, status_query_err_t *err_out) {
     }
     const char *sp = strchr(buf, ' ');
     if (!sp || atoi(sp + 1) != 200) {
+        if (err_out && sp && atoi(sp + 1) == 401) *err_out = STATUS_Q_DIRECT_MODE;
         free(buf);
         return NULL;
     }
@@ -339,6 +342,9 @@ static int cmd_status(int argc, char **argv) {
             printf("Status:     Not running (start with: systemctl --user start tailremote-host.service)\n");
         } else if (qerr == STATUS_Q_TIMEOUT) {
             printf("Status:     Unresponsive (timed out querying 127.0.0.1:%u/api/status)\n", (unsigned)port);
+        } else if (qerr == STATUS_Q_DIRECT_MODE) {
+            printf("Status:     Running with --direct, which hides its details here\n");
+            printf("Tailcat:    See the output of 'tailremote up'\n");
         } else {
             printf("Status:     Error (invalid response from 127.0.0.1:%u/api/status)\n", (unsigned)port);
         }
@@ -359,6 +365,14 @@ static int cmd_status(int argc, char **argv) {
     } else {
         printf("Direct:     disabled\n");
     }
+
+    const tr_jv_t *tailcat = tr_jv_get(root, "tailcat");
+    const char *tc_url = tr_jv_str(tr_jv_get(tailcat, "url"), "");
+    const char *tc_err = tr_jv_str(tr_jv_get(tailcat, "error"), "");
+    printf("Tailcat:    %s\n", !tailcat    ? "Restart the host to enable Tailcat"
+                              : tc_url[0] ? tc_url
+                              : tc_err[0] ? tc_err
+                                          : "Starting…");
 
     const tr_jv_t *displays = tr_jv_get(root, "displays");
     size_t disp_count = tr_jv_is_arr(displays) ? tr_jv_len(displays) : 0;
@@ -533,6 +547,8 @@ static int cmd_up(int argc, char **argv) {
             cfg.no_serve = true;
         } else if (strcmp(argv[i], "--allow-local") == 0) {
             cfg.allow_local_offer = true;
+        } else if (strcmp(argv[i], "--stable-link") == 0) {
+            cfg.stable_link = true;
         } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
             print_help();
             return 0;
@@ -572,7 +588,14 @@ static int cmd_up(int argc, char **argv) {
     fflush(stdout);
 
     struct timespec ts = { .tv_sec = 0, .tv_nsec = 200000000L };
+    char tailcat[512], shown[512] = {0};
     while (!g_stop) {
+        tr_host_tailcat_status(host, tailcat, sizeof(tailcat));
+        if (strcmp(tailcat, shown) != 0) {
+            printf("  Tailcat:    %s\n", tailcat);
+            fflush(stdout);
+            memcpy(shown, tailcat, sizeof(shown));
+        }
         nanosleep(&ts, NULL);
     }
 

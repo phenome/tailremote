@@ -156,10 +156,10 @@ static bool host_is_streaming(const tailhttp_req_t *req, void *userdata) {
 
 static void host_on_direct_request(tailhttp_conn_t *conn, const tailhttp_req_t *req, void *userdata);
 
-tailhttp_server_t *tr_host_start_direct_listener(tr_host_t *host, uint16_t port) {
+tailhttp_server_t *tr_host_start_direct_listener(tr_host_t *host, const char *bind_addr, uint16_t port) {
     tailhttp_config_t dcfg;
     memset(&dcfg, 0, sizeof(dcfg));
-    dcfg.bind_addr = "0.0.0.0";
+    dcfg.bind_addr = bind_addr;
     dcfg.port = port;
     dcfg.on_request = host_on_direct_request;
     dcfg.is_streaming = host_is_streaming;
@@ -218,7 +218,7 @@ static void handle_direct_control(tr_host_t *host, tailhttp_conn_t *conn, const 
 
     tailhttp_server_t *new_srv = NULL;
     if (need_start) {
-        new_srv = tr_host_start_direct_listener(host, target_port);
+        new_srv = tr_host_start_direct_listener(host, "0.0.0.0", target_port);
         if (!new_srv) {
             pthread_mutex_lock(&host->mu);
             snprintf(host->direct_error, sizeof(host->direct_error),
@@ -233,6 +233,17 @@ static void handle_direct_control(tr_host_t *host, tailhttp_conn_t *conn, const 
         target_port = tailhttp_port(new_srv);
     }
 
+    char old_key[TR_TAILCAT_KEY_CAP];
+    if (want_rotate && !tr_tailcat_rotate(host, old_key)) {
+        if (new_srv) {
+            tailhttp_stop(new_srv);
+            tailhttp_destroy(new_srv);
+        }
+        pthread_mutex_unlock(&host->direct_ctrl_mu);
+        tailhttp_send_error(conn, 500, "Failed to store a new Tailcat link.", NULL, false);
+        return;
+    }
+
     if (!direct_mode) {
         tr_direct_settings_t ds;
         memset(&ds, 0, sizeof(ds));
@@ -244,6 +255,7 @@ static void handle_direct_control(tr_host_t *host, tailhttp_conn_t *conn, const 
                 tailhttp_stop(new_srv);
                 tailhttp_destroy(new_srv);
             }
+            if (want_rotate) tr_tailcat_undo_rotate(host, old_key);
             pthread_mutex_unlock(&host->direct_ctrl_mu);
             tailhttp_send_error(conn, 500, "Failed to persist Direct Network settings.", NULL, false);
             return;
@@ -290,6 +302,7 @@ static void handle_direct_control(tr_host_t *host, tailhttp_conn_t *conn, const 
                         : (host->direct_port ? host->direct_port : TR_DIRECT_DEFAULT_PORT);
     pthread_mutex_unlock(&host->mu);
 
+    if (want_rotate) tr_tailcat_start(host);
     pthread_mutex_unlock(&host->direct_ctrl_mu);
 
     tr_host_sync_direct_mdns(host);

@@ -17,6 +17,7 @@ typedef struct {
     const char *direct_token;   /* Optional pre-set Direct Network token (auto-generated if NULL) */
     bool no_serve;              /* Skip running `tailscale serve` automatically */
     bool allow_local_offer;     /* Allow /api/offer from 127.0.0.1 (for local testing) */
+    bool stable_link;           /* Keep the Tailcat link across restarts */
 } tr_host_config_t;
 
 typedef struct tr_host tr_host_t;
@@ -29,6 +30,8 @@ void tr_host_destroy(tr_host_t *host);
 uint16_t tr_host_http_port(const tr_host_t *host);
 const char *tr_host_url(const tr_host_t *host);
 const char *tr_host_direct_token(const tr_host_t *host);
+/* The Tailcat link, or why there is none. */
+void tr_host_tailcat_status(tr_host_t *host, char *out, size_t cap);
 
 #ifdef __cplusplus
 }

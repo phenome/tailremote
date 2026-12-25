@@ -597,7 +597,7 @@ int tr_host_start(tr_host_t *host) {
 
     if (!host->cfg.direct_mode && host->direct_want_enabled) {
         uint16_t dp = host->direct_port ? host->direct_port : TR_DIRECT_DEFAULT_PORT;
-        tailhttp_server_t *srv = tr_host_start_direct_listener(host, dp);
+        tailhttp_server_t *srv = tr_host_start_direct_listener(host, "0.0.0.0", dp);
         pthread_mutex_lock(&host->mu);
         if (srv) {
             host->direct_http = srv;
@@ -609,6 +609,9 @@ int tr_host_start(tr_host_t *host) {
         }
         pthread_mutex_unlock(&host->mu);
     }
+
+    host->tailcat_http = tr_host_start_direct_listener(host, "127.0.0.1", 0);
+    tr_tailcat_start(host);
 
     tr_host_sync_direct_mdns(host);
 
@@ -647,6 +650,12 @@ void tr_host_stop(tr_host_t *host) {
     if (host->local_key_written) {
         tr_settings_remove_local_key(host->local_key);
         host->local_key_written = false;
+    }
+    tr_tailcat_stop(host);
+    if (host->tailcat_http) {
+        tailhttp_stop(host->tailcat_http);
+        tailhttp_destroy(host->tailcat_http);
+        host->tailcat_http = NULL;
     }
     tr_host_sync_direct_mdns(host);
     if (host->direct_http) {
