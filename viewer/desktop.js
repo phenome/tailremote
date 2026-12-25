@@ -2,11 +2,13 @@
 
 // Read SPS and PPS from Annex B. Leave start codes in the access unit for WebCodecs.
 function parameters(bytes) {
-  let start = 0, codec = '', signature = ''
+  let start = 0, codec = '', signature = '', pps = false, idr = false
   for (let i = 2; i <= bytes.length; i++) {
     if (i < bytes.length && (bytes[i] !== 1 || bytes[i-1] || bytes[i-2])) continue
     if (start) {
       const type = bytes[start] & 31
+      if (type === 5) idr = true
+      if (type === 8) pps = true
       if (type === 7 || type === 8) {
         const end = i === bytes.length ? i : i - 2
         if (end - start > 4096) throw Error()
@@ -17,7 +19,7 @@ function parameters(bytes) {
     }
     start = i + 1
   }
-  if (!codec) throw Error()
+  if (!codec || !pps || !idr) throw Error()
   return {codec, signature}
 }
 
@@ -28,7 +30,6 @@ function openDesktop(control, send, fail) {
   const status = document.querySelector('[role=status]')
   const context = canvas.getContext('2d', {alpha:false})
   const events = new AbortController()
-  let decoder, config, last, waiting = false
   const timer = setTimeout(() => fail('video_timeout'), 30000)
   function paint(frame) {
     try {
@@ -49,36 +50,11 @@ function openDesktop(control, send, fail) {
     } catch { fail('decode_failed') }
     finally { frame.close() }
   }
-  function video(body) {
-    try {
-      const header = new DataView(body.buffer, body.byteOffset, body.byteLength)
-      const sequence = header.getUint32(0)
-      const timestamp = Number(header.getBigUint64(4))
-      const key = Boolean(header.getUint8(12) & 1)
-      const data = body.subarray(13)
-      if (!key && (waiting || !decoder || sequence !== ((last + 1) >>> 0) || decoder.decodeQueueSize >= 4)) {
-        if (!waiting) send('{"t":"idr"}')
-        waiting = true
-        return
-      }
-      if (key) {
-        const {codec, signature} = parameters(data)
-        if (signature !== config || waiting || decoder.decodeQueueSize >= 4) {
-          decoder?.close()
-          decoder = new VideoDecoder({output:paint, error:() => fail('decode_failed')})
-          decoder.configure({codec, optimizeForLatency:true})
-          config = signature
-        }
-        waiting = false
-      }
-      last = sequence
-      decoder.decode(new EncodedVideoChunk({type:key ? 'key' : 'delta', timestamp, data}))
-    } catch { fail('decode_failed') }
-  }
+  const {video, close} = openDecoder(paint, send, fail)
   return {video, close() {
     clearTimeout(timer)
     events.abort()
-    if (decoder && decoder.state !== 'closed') decoder.close()
+    close()
     canvas.hidden = details.hidden = true
     canvas.width = 0
     canvas.classList.remove('interactive')
@@ -161,4 +137,43 @@ MediaTrackNext MediaPlayPause MediaTrackPrevious MediaStop
   listen(window, 'blur', release)
   listen(document, 'visibilitychange', () => { if (document.hidden) release() })
   signal.addEventListener('abort', () => cancelAnimationFrame(pending), {once:true})
+}
+
+
+function openDecoder(paint, send, fail) {
+  let decoder, config, last, waiting = false
+  function video(body) {
+    try {
+      const header = new DataView(body.buffer, body.byteOffset, body.byteLength)
+      const sequence = header.getUint32(0)
+      const timestamp = Number(header.getBigUint64(4))
+      const key = Boolean(header.getUint8(12) & 1)
+      const data = body.subarray(13)
+      if (!key && (waiting || !decoder || sequence !== ((last + 1) >>> 0) || decoder.decodeQueueSize >= 4)) {
+        if (!waiting) send('{"t":"idr"}')
+        waiting = true
+        return
+      }
+      if (key) {
+        const {codec, signature} = parameters(data)
+        if (signature !== config || waiting || decoder.decodeQueueSize >= 4) {
+          decoder?.close()
+          decoder = new VideoDecoder({
+            output(frame) { if (decoder === current) paint(frame); else frame.close() },
+            error() { if (decoder === current) fail('decode_failed') }
+          })
+          const current = decoder
+          decoder.configure({codec, optimizeForLatency:true})
+          config = signature
+        }
+        waiting = false
+      }
+      last = sequence
+      decoder.decode(new EncodedVideoChunk({type:key ? 'key' : 'delta', timestamp, data}))
+    } catch { fail('decode_failed') }
+  }
+  return {video, close() {
+    if (decoder && decoder.state !== 'closed') decoder.close()
+    decoder = null
+  }}
 }

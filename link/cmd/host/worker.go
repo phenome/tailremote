@@ -51,9 +51,13 @@ func launch(ctx context.Context, display string, control bool) (*worker, error) 
 	if err = cmd.Start(); err != nil {
 		return nil, err
 	}
+	capacity := 1
+	if preview != "true" {
+		capacity = 6
+	}
 	w := &worker{
 		cmd: cmd, input: in.(*os.File),
-		frames: make(chan wire.Record, 1), needIDR: make(chan struct{}, 1),
+		frames: make(chan wire.Record, capacity), needIDR: make(chan struct{}, 1),
 		started: make(chan wire.Record, 1), failed: make(chan string, 1),
 	}
 	go func() {
@@ -78,7 +82,7 @@ func launch(ctx context.Context, display string, control bool) (*worker, error) 
 						w.started <- r
 						continue
 					}
-					if preview != "true" && ready && m.T == "result" {
+					if preview != "true" && ready && (m.T == "result" || m.T == "sync" || m.T == "display_lost") {
 						select {
 						case w.frames <- r:
 						default:
@@ -100,12 +104,30 @@ func launch(ctx context.Context, display string, control bool) (*worker, error) 
 				w.revoke("protocol_failed")
 				return
 			}
-			if !ready || preview != "true" {
+			if !ready || (preview != "true" && len(r.Body) <= 17) {
 				w.revoke("protocol_failed")
 				return
 			}
 			// Never block the reader behind a send. Once a frame is lost,
 			// discard its dependent deltas until a new IDR arrives.
+			if preview != "true" {
+				// Reserve room for RPC replies, even behind a stalled video write.
+				key := r.Body[16]&1 != 0
+				if waiting && !key {
+					continue
+				}
+				if len(w.frames) >= 2 {
+					waiting = true
+					select {
+					case w.needIDR <- struct{}{}:
+					default:
+					}
+					continue
+				}
+				w.frames <- r
+				waiting = false
+				continue
+			}
 			key := r.Body[12]&1 != 0
 			if waiting && !key {
 				continue

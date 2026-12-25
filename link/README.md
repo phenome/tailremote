@@ -14,12 +14,40 @@ user. The link expires in five minutes. Send the code separately.
 - `--control` grants keyboard and pointer access to the entire login session,
   independently of display permissions. The default is view only.
 
-This development milestone stops at a read-only display chooser. No capture,
-input or display changes are available. Use the matching staged Pages assets
-for testing. The viewer polls scoped status every three seconds over Tailcat,
-with one request at a time. A lock, lost verification, heartbeat timeout,
-disconnect or the one-hour limit ends the grant. Start over with a fresh link.
-The lab test uses simulated login and lock replies on headless Sway.
+Open the private link with the matching staged Pages viewer in a secure
+browser with WebCodecs H.264 decoding and canvas captureStream support.
+Select a display to start capture. The toolbar shows Relay initially and
+Direct after a successful WebRTC upgrade. The display menu lets you switch
+outputs. A vanished output clears the picture and returns you to the chooser.
+Use Stream for Standard (60 fps, 12 Mbps target) or Data Saver (30 fps,
+3 Mbps target), desktop fit or actual pixels, and a playback statistics
+overlay. Actual frame rate depends on content, hardware and transport.
+Touch viewers retain local pinch zoom. Clipboard, audio, files, host
+administration and virtual display operations are unavailable in this build.
+
+Disconnect, lock, failed session verification, a heartbeat timeout or the
+one-hour limit ends the grant. Use a new invitation to reconnect. The
+[isolated lab](tests/lab/README.md) verifies both routes using simulated login
+and lock replies on headless Sway.
+
+### Native bridge protocol
+
+The two-field paired response stays unchanged. The native host sends
+`bridge` version 2 in place of the preview's `ready`. It accepts one typed
+RPC at a time with increasing positive 32-bit IDs. `status` lists only permitted
+outputs. `select` takes `displayID` and returns the pipe-local session ID
+`desktop` and a new epoch. `stream` takes that session ID, epoch and a
+`dataSaver` boolean. `stats` and `stop` take the session ID and epoch.
+Only the trusted launcher can reset the route. The native host retains
+the last response for reconciliation during a route change.
+
+V2 video records prepend a big-endian uint32 epoch to the preview header.
+The viewer drops stale epochs, waits for a new keyframe, and reports
+`presented` after the video element presents it. Input carries the epoch
+and canonical base64 of a bounded upstream input packet. The launcher
+decodes up to 200 bytes and sends the native endpoint a byte array.
+The native host checks the grant, active output binding, epoch, input
+format and lock state before dispatching through TailRemote's input handler.
 
 ## Previous preview
 
@@ -62,7 +90,7 @@ for address discovery and can reveal local addresses to the paired peer.
 Use only with trusted peers. The desktop shows Direct or Relay while connected.
 If direct fails, input is released and the viewer tries to resume over Tailcat.
 
-## Integration contract
+## Preview integration contract
 
 * `cmd/host/main_linux.go` owns terminal delivery, the ephemeral Tailcat
   server and its virtual port 45900. `admit.go` accepts one authenticated

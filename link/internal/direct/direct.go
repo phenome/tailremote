@@ -27,11 +27,11 @@ type Link struct {
 }
 
 // Open must follow the paired record. Closing the link also closes relay.
-func Open(parent context.Context, relay net.Conn, control bool) *Link {
+func Open(parent context.Context, relay net.Conn, control, bridge bool) *Link {
 	ctx, cancel := context.WithCancel(parent)
 	l := &Link{ctx, cancel, make(chan []byte, 64), make(chan write)}
 	context.AfterFunc(ctx, func() { relay.Close() })
-	go l.run(relay, control)
+	go l.run(relay, control, bridge)
 	return l
 }
 
@@ -62,7 +62,7 @@ func (l *Link) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
-func (l *Link) run(relay net.Conn, control bool) {
+func (l *Link) run(relay net.Conn, control, bridge bool) {
 	defer l.cancel()
 	relayed := make(chan []byte)
 	go func() {
@@ -87,6 +87,24 @@ func (l *Link) run(relay net.Conn, control bool) {
 		}
 	}
 	reset := func() {
+		if bridge {
+			// Discard commands still queued on the old path. Sync reconciles
+			// the single outstanding RPC, but input is never retried.
+			for {
+				select {
+				case queued := <-l.incoming:
+					if string(queued) == `{"t":"bye"}` {
+						l.cancel()
+						return
+					}
+				default:
+					// Both public readers require a nonempty JSON object.
+					// Only a local route change can produce this sentinel.
+					deliver(nil)
+					return
+				}
+			}
+		}
 		if control {
 			deliver([]byte(`{"t":"release"}`))
 		}
@@ -113,6 +131,10 @@ func (l *Link) run(relay net.Conn, control bool) {
 	answers := make(chan []byte, 1)
 	timeout := time.NewTimer(25 * time.Second)
 	defer timeout.Stop()
+	// A private viewer may spend minutes in the chooser before first play.
+	if bridge {
+		timeout.Stop()
+	}
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
 	stop := func() {
@@ -183,6 +205,9 @@ func (l *Link) run(relay net.Conn, control bool) {
 				}
 				attempted = true
 				var err error
+				if bridge {
+					timeout.Reset(25 * time.Second)
+				}
 				pc, dc, err = peer(messages, fail)
 				if err != nil {
 					continue

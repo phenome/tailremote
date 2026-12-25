@@ -25,7 +25,7 @@ static bool remember(struct record **slot, const uint8_t *data, size_t n) {
     return true;
 }
 
-static void packet(const tr_encoded_pkt_t *pkt, void *data) {
+void video_packet(const tr_encoded_pkt_t *pkt, void *data) {
     struct video *v = data;
     if (!pkt->size || pkt->size > MAX_AU || atomic_load(&v->pending)) goto fail;
     bool idr = false, sps = false, pps = false;
@@ -51,8 +51,9 @@ static void packet(const tr_encoded_pkt_t *pkt, void *data) {
     bool prepend = idr && !(sps && pps);
     if (prepend && (!v->sps || !v->pps)) goto fail;
     size_t extra = prepend ? v->sps->size + v->pps->size : 0;
-    if (extra + pkt->size > MAX_AU) goto fail;
-    uint32_t length = 14 + extra + pkt->size;
+    size_t prefix = v->frame_epoch ? 4 : 0;
+    if (prefix + extra + pkt->size > MAX_AU) goto fail;
+    uint32_t length = 14 + prefix + extra + pkt->size;
     struct record *r = malloc(sizeof(*r) + 4 + length);
     if (!r) goto fail;
     r->size = 4 + length;
@@ -60,14 +61,17 @@ static void packet(const tr_encoded_pkt_t *pkt, void *data) {
     uint64_t pts = htobe64(pkt->pts_us);
     memcpy(r->data, &len, 4);
     r->data[4] = 2;
-    memcpy(r->data + 5, &seq, 4);
-    memcpy(r->data + 9, &pts, 8);
-    r->data[17] = idr;
+    uint32_t epoch = htonl(v->frame_epoch);
+    if (prefix) memcpy(r->data + 5, &epoch, 4);
+    uint8_t *body = r->data + prefix;
+    memcpy(body + 5, &seq, 4);
+    memcpy(body + 9, &pts, 8);
+    body[17] = idr;
     if (prepend) {
-        memcpy(r->data + 18, v->sps->data, v->sps->size);
-        memcpy(r->data + 18 + v->sps->size, v->pps->data, v->pps->size);
+        memcpy(body + 18, v->sps->data, v->sps->size);
+        memcpy(body + 18 + v->sps->size, v->pps->data, v->pps->size);
     }
-    memcpy(r->data + 18 + extra, pkt->data, pkt->size);
+    memcpy(body + 18 + extra, pkt->data, pkt->size);
     atomic_store(&v->pending, r);
     eventfd_write(v->wake, 1);
     return;
@@ -95,7 +99,7 @@ void video_frame(const tr_frame_t *f, void *data) {
             .bitrate_bps = bps, .h264_profile_idc = 100,
             .preferred_render_idx = tr_capture_get_drm_render_idx(v->cap)
         };
-        v->encoder = tr_encoder_create(&v->cfg, packet, v);
+        v->encoder = tr_encoder_create(&v->cfg, video_packet, v);
         if (!v->encoder) {
             atomic_store(&v->failed, true);
             return;

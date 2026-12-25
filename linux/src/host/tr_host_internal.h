@@ -59,6 +59,7 @@ typedef struct tr_session {
 
     struct tr_host *host;
     tailrtc_t *rtc;
+    struct video *packet_sink;
     tr_capture_t *cap;
     tr_encoder_t *enc;
     tr_audio_t *audio;

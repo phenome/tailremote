@@ -25,6 +25,7 @@
     session_locked: 'Host session locked. Sharing stopped.',
     session_failed: 'Cannot verify host session. Sharing stopped.',
     control_denied: 'Control denied by host.',
+    unsupported: 'Unsupported desktop action. Sharing stopped.',
     protocol_failed: 'Invalid desktop command. Sharing stopped.',
     read_failed: 'Desktop read failed. Sharing stopped.',
     write_failed: 'Desktop write failed. Sharing stopped.',
@@ -77,6 +78,7 @@
     function onRecord(body) {
       if (leaving || failure) return
       if (body instanceof Uint8Array) {
+        if (bridge) return bridge.video(body)
         if (!desktop) return fail('read_failed')
         return desktop.video(body)
       }
@@ -92,9 +94,9 @@
           if (!loading) return
           loading = false
           document.querySelector('.shell').hidden = true
-          bridge = openPrivateViewer(send, fail, () => disconnect.click(), msg)
+          bridge = openPrivateViewer(send, fail, () => disconnect.click(), msg, () => channel.upgrade())
         }).catch(() => fail('load'))
-      } else if (msg.t === 'result' && bridge) {
+      } else if (['result', 'sync', 'display_lost'].includes(msg.t) && bridge) {
         bridge.receive(msg)
       } else if (msg.t === 'ready' && typeof msg.control === 'boolean' && !desktop && !loading && !bridge) {
         status.textContent = 'Paired. Waiting for video…'
@@ -131,6 +133,7 @@
       status.textContent = 'Pairing…'
       channel = openRemote(address, field.value, onRecord, onClose, route => {
         document.querySelector('#route').textContent = route
+        if (route) bridge?.route(route)
       })
       field.value = ''
     }

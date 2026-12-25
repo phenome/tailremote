@@ -1,10 +1,15 @@
 #include "tr_host_internal.h"
 #include "capture/tr_capture_internal.h"
 #include "worker/session.h"
+#include "worker/video.h"
+#include "tr_input_wayland_internal.h"
 #include "hyprland-lock-notify-v1-client-protocol.h"
 
 #include <arpa/inet.h>
+#include <errno.h>
 #include <fcntl.h>
+#include <math.h>
+#include <sys/eventfd.h>
 #include <jansson.h>
 #include <poll.h>
 #include <signal.h>
@@ -20,7 +25,13 @@ struct bridge {
     struct hyprland_lock_notification_v1 *notification;
     const char *pin;
     int replies;
-    bool locked, failed;
+    bool locked, failed, partial, control, presented, key_sent, resuming;
+    pthread_mutex_t input_mu;
+    tr_input_t *active_input;
+    uint32_t epoch;
+    struct video video;
+    tr_session_t *session;
+    char *last_result;
 };
 
 static void transition(void *data, struct hyprland_lock_notification_v1 *notification) {
@@ -77,22 +88,8 @@ static bool read_all(void *dst, size_t size) {
     return true;
 }
 
-static uint32_t request(void) {
-    uint32_t length;
-    char buf[257];
-    if (!read_all(&length, 4)) return 0;
-    length = ntohl(length);
-    if (length < 2 || length > sizeof(buf) || !read_all(buf, length) || buf[0] != 1) return 0;
-    json_t *obj = json_loadb(buf + 1, length - 1, JSON_REJECT_DUPLICATES, NULL);
-    const char *t, *op;
-    json_int_t id;
-    bool valid = !json_unpack(obj, "{s:s,s:I,s:s!}", "t", &t, "id", &id, "op", &op) &&
-                 !strcmp(t, "rpc") && !strcmp(op, "status") && id > 0 && id <= UINT32_MAX;
-    json_decref(obj);
-    return valid ? (uint32_t)id : 0;
-}
-
-static char *status_result(uint32_t id, tr_display_t *list, int count, const char *pin) {
+static char *status_result(uint32_t id, tr_display_t *list, int count, struct bridge *b) {
+    const char *pin = b->pin;
     tr_jb_t jb;
     tr_jb_init(&jb, 1024);
     tr_jb_obj_begin(&jb);
@@ -105,6 +102,11 @@ static char *status_result(uint32_t id, tr_display_t *list, int count, const cha
         tr_jb_kv_str(&jb, "error", "Could not read displays");
     } else {
         tr_jb_kv_str(&jb, "platform", "linux");
+        if (b->session) {
+            tr_jb_kv_str(&jb, "displayID", b->session->display_id);
+            tr_jb_kv_str(&jb, "sessionID", b->session->id);
+            tr_jb_kv_uint(&jb, "epoch", b->epoch);
+        }
         tr_jb_kv_bool(&jb, "virtualDisplays", false);
         tr_jb_kv_bool(&jb, "displayModes", false);
         tr_jb_kv_arr_begin(&jb, "displays");
@@ -118,34 +120,352 @@ static char *status_result(uint32_t id, tr_display_t *list, int count, const cha
     return tr_jb_take(&jb, NULL);
 }
 
-static void *fail_request(struct bridge *b, const char *code) {
-    send(b->replies, code, strlen(code), 0);
+// Only the guard writes to stdout. Borrow the caller's buffer until it
+// acknowledges the complete record. Neither pipe can block lock detection.
+struct delivery {
+    const void *data;
+    size_t size;
+    const char *error;
+};
+
+static void deliver(struct bridge *b, struct delivery d) {
+    char ack;
+    if (send(b->replies, &d, sizeof(d), 0) != sizeof(d) ||
+        read(b->replies, &ack, 1) != 1) _exit(1);
+}
+
+static void reply(struct bridge *b, char *json) {
+    if (!json) _exit(1);
+    deliver(b, (struct delivery){.data = json});
+    free(b->last_result);
+    b->last_result = json;
+}
+
+static void result(struct bridge *b, uint32_t id, int status, json_t *body) {
+    json_t *msg = json_pack("{s:s,s:I,s:i,s:o}", "t", "result", "id", (json_int_t)id,
+                            "status", status, "body", body);
+    reply(b, json_dumps(msg, JSON_COMPACT));
+    json_decref(msg);
+}
+
+static void stop_stream(struct bridge *b) {
+    if (!b->session) return;
+    pthread_mutex_lock(&b->input_mu);
+    b->active_input = NULL;
+    pthread_mutex_unlock(&b->input_mu);
+    tr_input_release_all(b->session->input);
+    b->presented = b->key_sent = false;
+    tr_host_teardown_session_resources(b->session);
+    b->session = NULL;
+    b->video.cap = NULL; // Already joined and destroyed by session teardown.
+    video_destroy(&b->video);
+    close(b->video.wake);
+    memset(&b->video, 0, sizeof(b->video));
+}
+
+static const char *stream_error(struct bridge *b) {
+    struct video *v = &b->video;
+    if (atomic_load(&v->cap->display_failed)) return "display_failed";
+    if (!atomic_load(&v->cap->active)) return "capture_failed";
+    if (atomic_load(&v->failed)) return "encoder_failed";
     return NULL;
 }
 
-/* Never block the guard on a partial request or a compositor roundtrip.
- * Only the guard can publish a reply. The process owns both threads. */
-static void *serve(void *data) {
-    struct bridge *b = data;
-    uint32_t last = 0;
-    for (;;) {
-        uint32_t id = request();
-        if (id <= last) return fail_request(b, "protocol_failed");
-        last = id;
-        struct wl_display *dpy = wl_display_connect(NULL);
-        if (dpy && !session_matches(&b->login, dpy)) {
-            wl_display_disconnect(dpy);
-            return fail_request(b, "session_failed");
-        }
-        tr_display_t list[TR_MAX_DISPLAYS];
-        int n = tr_capture_list_connected(dpy, list, TR_MAX_DISPLAYS);
-        char *json = status_result(id, list, n, b->pin);
-        if (!json || send(b->replies, json, strlen(json), 0) < 0) {
-            free(json);
-            return fail_request(b, "read_failed");
-        }
-        free(json);
+static const char *start_stream(struct bridge *b, const char *name) {
+    struct wl_display *dpy = wl_display_connect(NULL);
+    if (!dpy) return "capture_failed";
+    if (!session_matches(&b->login, dpy)) {
+        wl_display_disconnect(dpy);
+        return "session_failed";
     }
+    tr_session_t *s = b->session = calloc(1, sizeof(*s));
+    if (!s) _exit(1);
+    pthread_mutex_init(&s->media_mu, NULL);
+    snprintf(s->display_id, sizeof(s->display_id), "%s", name);
+    struct video *v = &b->video;
+    v->wake = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    v->frame_epoch = ++b->epoch;
+    s->packet_sink = v;
+    strcpy(s->id, "desktop"); // Namespaced by the one-shot private pipe.
+    s->fps = 60;
+    s->show_cursor = true;
+    s->target_bitrate_bps = s->max_bitrate_bps = 12000000;
+    s->codec = TR_CODEC_H264;
+    s->capture_limits = tr_capture_fit_resolve_h264(NULL);
+    atomic_store(&s->connected, true);
+    s->cap = v->cap = tr_host_create_capture(s);
+    if (!s->cap || v->wake < 0) {
+        wl_display_disconnect(dpy);
+        return "capture_failed";
+    }
+    s->cap->pinned = true;
+    s->cap->dpy = dpy;
+    if (tr_capture_start(s->cap)) {
+        wl_display_disconnect(dpy);
+        return "capture_failed";
+    }
+    int64_t deadline = boot_ms() + 8000;
+    while (!atomic_load(&v->pending)) {
+        const char *error = stream_error(b);
+        if (error) return error;
+        struct pollfd fd = {v->wake, POLLIN, 0};
+        if (boot_ms() >= deadline || poll(&fd, 1, 50) < 0) return "capture_failed";
+    }
+    if (b->control) {
+        struct wl_display *input_display = wl_display_connect(NULL);
+        if (!input_display) return "input_failed";
+        if (!session_matches(&b->login, input_display)) {
+            wl_display_disconnect(input_display);
+            return "session_failed";
+        }
+        tr_input_t *in = s->input = tr_input_create_connected(name, input_display);
+        if (!in || !in->vkbd || !in->vptr || !in->bound_to_output ||
+            wl_display_get_error(in->display)) return "input_failed";
+        in->require_bound_output = true;
+        pthread_mutex_lock(&b->input_mu);
+        b->active_input = in;
+        pthread_mutex_unlock(&b->input_mu);
+    }
+    return stream_error(b);
+}
+
+static bool valid_input(uint8_t *p, size_t n) {
+    if (n < 2) return false;
+    if (p[0] != 7 && p[1] > 15) return false;
+    switch (p[0]) {
+    case 1: return n == 10;
+    case 2: case 3: return n == 11 && p[2] <= 4;
+    case 4: {
+        if (n != 15 || p[2] > 3) return false;
+        for (int i = 7; i <= 11; i += 4) {
+            float f;
+            memcpy(&f, p + i, sizeof(f));
+            if (!isfinite(f) || fabsf(f) > 1000) return false;
+        }
+        return true;
+    }
+    case 5: case 6:
+        return n >= 5 && p[2] <= 1 && n == 4u + p[3] &&
+               !memchr(p + 4, 0, n - 4) && tr_input_supports_key((char *)p + 4);
+    case 7: {
+        if (n < 4 || p[2] || n != 3u + p[1] || memchr(p + 3, 0, n - 3)) return false;
+        json_t *text = json_stringn((char *)p + 3, n - 3);
+        if (!text) return false;
+        json_decref(text);
+        return true;
+    }
+    default: return false;
+    }
+}
+
+static const char *apply_input(struct bridge *b, json_t *array) {
+    if (!b->control) return "control_denied";
+    if (!b->presented || !b->session) return NULL;
+    uint8_t bytes[201] = {0};
+    size_t n = json_array_size(array);
+    if (n >= sizeof(bytes)) return "protocol_failed";
+    for (size_t i = 0; i < n; i++) {
+        json_t *item = json_array_get(array, i);
+        if (!json_is_integer(item) || json_integer_value(item) < 0 || json_integer_value(item) > 255)
+            return "protocol_failed";
+        bytes[i] = json_integer_value(item);
+    }
+    if (!valid_input(bytes, n)) return "protocol_failed";
+    tr_input_t *in = b->session->input;
+    pthread_mutex_lock(&b->input_mu);
+    pthread_mutex_lock(&in->lock);
+    tr_input_sync_events_locked(in, false, false);
+    pthread_mutex_unlock(&in->lock);
+    pthread_mutex_unlock(&b->input_mu);
+    if (!in->bound_to_output) return "display_failed";
+    if (wl_display_get_error(in->display)) return "input_failed";
+    // Acknowledge only after another guard check, including queued lock events.
+    deliver(b, (struct delivery){.data = ""});
+    const char *error = stream_error(b);
+    if (error) return error;
+    pthread_mutex_lock(&b->input_mu);
+    tr_host_media_on_datachannel_message(b->session, bytes, n);
+    pthread_mutex_unlock(&b->input_mu);
+    return NULL;
+}
+
+static const char *command(struct bridge *b, json_t *obj, uint32_t *last) {
+    const char *type, *op, *name = NULL;
+    if (!json_unpack(obj, "{s:s!}", "t", &type) && !strcmp(type, "reset")) {
+        if (b->session) {
+            b->presented = b->key_sent = false;
+            b->resuming = true;
+            pthread_mutex_lock(&b->input_mu);
+            tr_input_release_all(b->session->input);
+            pthread_mutex_unlock(&b->input_mu);
+            b->session->last_pointer_seq = 0;
+            pthread_mutex_lock(&b->session->media_mu);
+            b->video.frame_epoch = ++b->epoch;
+            pthread_mutex_unlock(&b->session->media_mu);
+        }
+        return NULL;
+    }
+    json_int_t nonce;
+    if (!json_unpack(obj, "{s:s,s:I!}", "t", &type, "nonce", &nonce) && !strcmp(type, "sync")) {
+        b->resuming = false;
+        // The last reply and current selection are sampled on the same
+        // serialized command loop. A lost response never repeats a mutation.
+        json_t *state = json_pack("{s:s,s:I,s:I,s:s}", "t", "sync", "nonce", nonce,
+                                  "epoch", (json_int_t)b->epoch, "displayID",
+                                  b->session ? b->session->display_id : "");
+        if (b->last_result)
+            json_object_set_new(state, "last", json_loads(b->last_result, 0, NULL));
+        char *json = json_dumps(state, JSON_COMPACT);
+        json_decref(state);
+        if (!json) return "read_failed";
+        deliver(b, (struct delivery){.data = json});
+        free(json);
+        if (b->session) {
+            atomic_store(&b->session->force_idr, true);
+            tr_capture_request_settle(b->video.cap);
+        }
+        return NULL;
+    }
+    if (!json_unpack(obj, "{s:s!}", "t", &type) && !strcmp(type, "idr")) {
+        if (b->session) {
+            atomic_store(&b->session->force_idr, true);
+            tr_capture_request_settle(b->video.cap);
+        }
+        return NULL;
+    }
+    json_t *body = NULL;
+    json_int_t epoch;
+    if (!json_unpack(obj, "{s:s,s:I,s?o!}", "t", &type, "epoch", &epoch, "data", &body)) {
+        if (epoch != b->epoch || !b->session) return NULL;
+        if (!strcmp(type, "input")) return apply_input(b, body);
+        if (body) return "protocol_failed";
+        if (!strcmp(type, "presented")) b->presented = b->key_sent;
+        else if (!strcmp(type, "idr")) {
+            atomic_store(&b->session->force_idr, true);
+            tr_capture_request_settle(b->video.cap);
+        } else return "protocol_failed";
+        return NULL;
+    }
+    json_int_t id;
+    if (json_unpack(obj, "{s:s,s:I,s:s,s?o!}", "t", &type, "id", &id, "op", &op, "body", &body) ||
+        strcmp(type, "rpc") || id <= *last || id > UINT32_MAX) return "protocol_failed";
+    *last = id;
+    if (!strcmp(op, "stream") || !strcmp(op, "stats") || !strcmp(op, "stop")) {
+        tr_session_t *s = b->session;
+        const char *session_id;
+        int saver = 0;
+        bool stream = !strcmp(op, "stream");
+        if (json_unpack(body, stream ? "{s:s,s:I,s:b!}" : "{s:s,s:I!}",
+                        "sessionID", &session_id, "epoch", &epoch, "dataSaver", &saver))
+            return "protocol_failed";
+        if (!s || strcmp(s->id, session_id) || epoch != b->epoch) {
+            result(b, id, 409, json_pack("{s:s}", "error", "Selection changed"));
+        } else if (!strcmp(op, "stop")) {
+            stop_stream(b);
+            result(b, id, 200, json_object());
+        } else {
+            pthread_mutex_lock(&s->media_mu);
+            if (stream) {
+                s->fps = saver ? 30 : 60;
+                s->target_bitrate_bps = s->max_bitrate_bps = saver ? 3000000 : 12000000;
+                atomic_store(&s->force_idr, true);
+            }
+            json_t *stats = json_pack("{s:i,s:I,s:I}", "fps", s->fps,
+                                      "bps", (json_int_t)s->target_bitrate_bps,
+                                      "frames", (json_int_t)atomic_load(&s->frames_encoded));
+            pthread_mutex_unlock(&s->media_mu);
+            if (stream) {
+                tr_capture_set_fps(s->cap, s->fps);
+                tr_capture_request_settle(s->cap);
+            }
+            result(b, id, 200, stats);
+        }
+        return NULL;
+    }
+    if (!strcmp(op, "select")) {
+        if (json_unpack(body, "{s:s!}", "displayID", &name) || !*name || strlen(name) > 63)
+            return "protocol_failed";
+        stop_stream(b);
+    } else if (strcmp(op, "status") || body) return "protocol_failed";
+    struct wl_display *dpy = wl_display_connect(NULL);
+    if (dpy && !session_matches(&b->login, dpy)) {
+        wl_display_disconnect(dpy);
+        return "session_failed";
+    }
+    tr_display_t list[TR_MAX_DISPLAYS];
+    int n = tr_capture_list_connected(dpy, list, TR_MAX_DISPLAYS);
+    if (!name || n < 0) {
+        reply(b, status_result(id, list, n, b));
+        return NULL;
+    }
+    bool found = false;
+    for (int i = 0; i < n; i++) if (!strcmp(name, list[i].id)) found = true;
+    const char *error = found && (!b->pin || !strcmp(name, b->pin))
+                      ? start_stream(b, name) : "display_failed";
+    if (error) {
+        stop_stream(b);
+        if (strcmp(error, "display_failed")) return error;
+        result(b, id, 404, json_pack("{s:s,s:s}", "code", error, "error", "Could not switch display"));
+    } else {
+        result(b, id, 200, json_pack("{s:s,s:s,s:I}", "sessionID", b->session->id, "displayID", name, "epoch", (json_int_t)b->epoch));
+    }
+    return NULL;
+}
+
+static bool display_lost(struct bridge *b, const char *error) {
+    if (strcmp(error, "display_failed")) return false;
+    stop_stream(b);
+    deliver(b, (struct delivery){.data = "{\"t\":\"display_lost\"}"});
+    return true;
+}
+
+static const char *serve(struct bridge *b) {
+    uint32_t last = 0;
+    struct video *v = &b->video;
+    for (;;) {
+        struct pollfd fds[] = {{0, POLLIN, 0}, {b->session ? v->wake : -1, POLLIN, 0}};
+        if (poll(fds, 2, 50) < 0) return "read_failed";
+        if (b->session) {
+            const char *error = stream_error(b);
+            if (error && display_lost(b, error)) continue;
+            if (error) return error;
+        }
+        if (fds[0].revents) {
+            uint32_t length;
+            char buf[1025];
+            if (!read_all(&length, 4)) return "read_failed";
+            length = ntohl(length);
+            if (length < 2 || length > sizeof(buf) || !read_all(buf, length) || buf[0] != 1)
+                return "protocol_failed";
+            json_t *obj = json_loadb(buf + 1, length - 1, JSON_REJECT_DUPLICATES, NULL);
+            const char *error = command(b, obj, &last);
+            json_decref(obj);
+            if (error && display_lost(b, error)) continue;
+            if (error) return error;
+            continue;
+        }
+        if (fds[1].revents) {
+            eventfd_t count;
+            eventfd_read(v->wake, &count);
+            struct record *r = atomic_load(&v->pending);
+            if (!r) continue;
+            uint32_t epoch;
+            memcpy(&epoch, r->data + 5, sizeof(epoch));
+            if (!b->resuming && ntohl(epoch) == b->epoch) {
+                deliver(b, (struct delivery){.data = r->data, .size = r->size});
+                if (r->data[21] & 1) b->key_sent = true;
+            }
+            free(atomic_exchange(&v->pending, NULL));
+            if (atomic_load(&b->session->force_idr)) tr_capture_request_settle(v->cap);
+        }
+    }
+}
+
+static void *run(void *data) {
+    struct bridge *b = data;
+    const char *error = serve(b);
+    deliver(b, (struct delivery){.error = error});
+    return NULL;
 }
 
 static const char *guard(struct bridge *b, struct wl_display *dpy, bool control) {
@@ -158,41 +478,52 @@ static const char *guard(struct bridge *b, struct wl_display *dpy, bool control)
     if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair)) return "read_failed";
     b->replies = pair[1];
     pthread_t thread;
-    if (pthread_create(&thread, NULL, serve, b)) return "read_failed";
-    char reply[65537];
+    if (pthread_create(&thread, NULL, run, b)) return "read_failed";
+    char reply[128];
     snprintf(reply, sizeof(reply), "{\"t\":\"bridge\",\"v\":2,\"control\":%s,\"pinned\":%s}",
              control ? "true" : "false", b->pin ? "true" : "false");
     struct pollfd fds[] = {{0, 0, 0}, {1, 0, 0}, {wl_display_get_fd(dpy), POLLIN, 0},
                            {pair[0], POLLIN, 0}};
+    struct delivery d = {.data = reply};
+    size_t offset = 0;
+    int64_t write_deadline = 0;
     for (;;) {
         const char *error = session_check(&b->login);
         if (b->locked) return "session_locked";
         if (error) return error;
         if (b->failed || boot_ms() >= deadline) return "session_failed";
         deadline = boot_ms() + 500;
-        if (poll(fds, 4, *reply ? 0 : 50) < 0) return "read_failed";
-        if (fds[0].revents || fds[1].revents) return NULL;
+        fds[1].events = d.size ? POLLOUT : 0;
+        if (poll(fds, 4, d.data && !d.size ? 0 : 50) < 0) return "read_failed";
+        if (fds[0].revents || (fds[1].revents & (POLLERR | POLLHUP))) return NULL;
         if (fds[2].revents) {
             if (wl_display_dispatch(dpy) < 0) return "session_failed";
             if (b->locked) return "session_locked";
             if (b->failed || wl_display_flush(dpy) < 0) return "session_failed";
         }
-        if (*reply) {
-            if (!strcmp(reply, "session_failed")) return "session_failed";
-            if (!strcmp(reply, "protocol_failed")) return "protocol_failed";
-            if (*reply != '{') return "read_failed";
+        if (d.error) return d.error;
+        if (d.data) {
             if (boot_ms() >= deadline) return "session_failed";
-            if (!publish(reply)) {
-                // Never append after a partial write.
-                fputs("Desktop write failed. Sharing stopped.\n", stderr);
-                _exit(1);
+            if (d.size) {
+                if (boot_ms() >= write_deadline) return "write_failed";
+                if (!(fds[1].revents & POLLOUT)) continue;
+                ssize_t n = write(1, (const char *)d.data + offset, d.size - offset);
+                if (n < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+                if (n <= 0) return "write_failed";
+                offset += n;
+                b->partial = offset < d.size;
+                if (b->partial) continue;
+                offset = 0;
+            } else if (*(const char *)d.data && !publish(d.data)) {
+                b->partial = true;
+                return "write_failed";
             }
-            *reply = 0;
+            if (d.data != reply && write(pair[0], "!", 1) != 1) return "read_failed";
+            d = (struct delivery){0};
         }
         if (fds[3].revents) {
-            ssize_t n = recv(pair[0], reply, sizeof(reply) - 1, 0);
-            if (n <= 0) return "read_failed";
-            reply[n] = 0;
+            if (read(pair[0], &d, sizeof(d)) != sizeof(d)) return "read_failed";
+            write_deadline = boot_ms() + 5000;
         }
     }
 }
@@ -215,11 +546,17 @@ int tr_host_stdio(int argc, char **argv) {
     struct wl_display *dpy = geteuid() && socket && *socket && !getenv("WAYLAND_SOCKET")
                            ? wl_display_connect(NULL) : NULL;
     const char *error = dpy ? session_open(&b.login, dpy) : "session_failed";
+    b.control = control;
+    pthread_mutex_init(&b.input_mu, NULL);
     if (!error) error = guard(&b, dpy, control);
+    if (pthread_mutex_trylock(&b.input_mu) == 0) {
+        tr_input_release_all(b.active_input);
+    }
     if (error) {
+        if (!strcmp(error, "write_failed")) fputs("Desktop write failed. Sharing stopped.\n", stderr);
         char msg[128];
         snprintf(msg, sizeof(msg), "{\"t\":\"error\",\"code\":\"%s\"}", error);
-        publish(msg);
+        if (!b.partial) publish(msg);
     }
     _exit(error != NULL);
 }

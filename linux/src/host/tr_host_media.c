@@ -1,5 +1,8 @@
 #include "tr_host_internal.h"
 #include "transfer_pacer.h"
+#ifdef TR_TAILCAT_STDIO
+#include "worker/video.h"
+#endif
 
 #include <math.h>
 #include <stdio.h>
@@ -24,9 +27,17 @@ static float read_le_f32(const uint8_t *p) {
 
 static void on_encoded_packet(const tr_encoded_pkt_t *pkt, void *userdata) {
     tr_session_t *s = (tr_session_t *)userdata;
-    if (!s || !s->rtc || !pkt || !pkt->data || pkt->size == 0) return;
+    if (!s || !pkt || !pkt->data || pkt->size == 0) return;
     if (s->enc && tr_encoder_codec(s->enc) != s->codec) return;
 
+#ifdef TR_TAILCAT_STDIO
+    if (s->packet_sink) {
+        video_packet(pkt, s->packet_sink);
+        atomic_fetch_add(&s->frames_encoded, 1);
+        return;
+    }
+#endif
+    if (!s->rtc) return;
     if (s->first_video_pts_us == 0) s->first_video_pts_us = pkt->pts_us;
     int64_t delta_us = pkt->pts_us - s->first_video_pts_us;
     if (delta_us < 0) delta_us = 0;
@@ -52,6 +63,14 @@ static void on_capture_frame(const tr_frame_t *frame, void *userdata) {
     if (!atomic_load(&s->connected) || atomic_load(&s->tearing_down)) return;
 
     pthread_mutex_lock(&s->media_mu);
+#ifdef TR_TAILCAT_STDIO
+    uint32_t previous_sequence = s->packet_sink ? s->packet_sink->sequence : 0;
+    // Skip before encoding so a slow pipe cannot lose a reference frame.
+    if (s->packet_sink && atomic_load(&s->packet_sink->pending)) {
+        pthread_mutex_unlock(&s->media_mu);
+        return;
+    }
+#endif
     bool congested = false;
     bool bitrate_updated = false;
     if (atomic_exchange_explicit(&s->pending_bitrate_dirty, false, memory_order_acquire)) {
@@ -93,6 +112,9 @@ static void on_capture_frame(const tr_frame_t *frame, void *userdata) {
         s->enc = tr_encoder_create(&ecfg, on_encoded_packet, s);
         if (!s->enc) {
             snprintf(s->last_error, sizeof(s->last_error), "Video encoder initialization failed");
+#ifdef TR_TAILCAT_STDIO
+            if (s->packet_sink) atomic_store(&s->packet_sink->failed, true);
+#endif
             pthread_mutex_unlock(&s->media_mu);
             if (congested) {
                 tailhttp_pacer_note_congestion();
@@ -111,6 +133,15 @@ static void on_capture_frame(const tr_frame_t *frame, void *userdata) {
 
     bool idr = atomic_exchange(&s->force_idr, false);
     int enc_rc = tr_encoder_encode(s->enc, frame, idr);
+#ifdef TR_TAILCAT_STDIO
+    if (s->packet_sink) {
+        if (enc_rc || previous_sequence == s->packet_sink->sequence) {
+            if (++s->packet_sink->failures >= 8) atomic_store(&s->packet_sink->failed, true);
+            atomic_store(&s->force_idr, true);
+            if (s->cap) tr_capture_request_settle(s->cap);
+        } else s->packet_sink->failures = 0;
+    }
+#endif
     const char *cur_backend = tr_encoder_backend_name(s->enc);
     if (cur_backend && strcmp(s->backend, cur_backend) != 0) {
         snprintf(s->backend, sizeof(s->backend), "%s", cur_backend);

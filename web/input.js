@@ -602,7 +602,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     !node || node === window || node === document ||
     node === document.body || node === document.documentElement;
   function fallbackHardwareKey(event) {
-    if (event.defaultPrevented || !hasResolvedKey(event)) return;
+    if (stage.isConnected === false || event.defaultPrevented || !hasResolvedKey(event)) return;
     if (!isUnclaimedFocus(document.activeElement) || !isUnclaimedFocus(event.target)) return;
     if (connectionEl && !connectionEl.hidden) return;
     if (panelEl?.open) return;

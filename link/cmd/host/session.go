@@ -29,7 +29,7 @@ func session(parent context.Context, c net.Conn, display string, control bool) e
 	if wire.Control(fmt.Sprintf(`{"t":"paired","ends":%d}`, ends.Unix())).Write(c) != nil {
 		return errors.New("Pairing response write failed.")
 	}
-	return desktop(ctx, direct.Open(ctx, c, control), display, control)
+	return desktop(ctx, direct.Open(ctx, c, control, preview != "true"), display, control)
 }
 
 func desktop(parent context.Context, path stream, display string, control bool) error {
@@ -151,14 +151,20 @@ func desktop(parent context.Context, path stream, display string, control bool) 
 				return fail("write_failed")
 			}
 		case r := <-frames:
-			if preview != "true" {
+			if preview != "true" && r.Kind == wire.JSON {
 				var result struct {
 					ID uint32 `json:"id"`
+					T  string `json:"t"`
 				}
-				if !pending || strict.Unmarshal(r.Body, &result) != nil || result.ID != lastID {
+				if strict.Unmarshal(r.Body, &result) != nil {
 					return fail("protocol_failed")
 				}
-				pending = false
+				if result.T == "result" {
+					if !pending || result.ID != lastID {
+						return fail("protocol_failed")
+					}
+					pending = false
+				}
 			}
 			write(r)
 		case err := <-sent:
@@ -183,6 +189,14 @@ func desktop(parent context.Context, path stream, display string, control bool) 
 				return fail("protocol_failed")
 			}
 			switch msg {
+			case "":
+				if preview == "true" {
+					return fail("protocol_failed")
+				}
+				w.input.SetWriteDeadline(time.Now().Add(time.Second))
+				if wire.Control(`{"t":"reset"}`).Write(w.input) != nil {
+					return fail("write_failed")
+				}
 			case `{"t":"bye"}`:
 				return nil
 			case `{"t":"pong"}`:
@@ -195,17 +209,17 @@ func desktop(parent context.Context, path stream, display string, control bool) 
 					return fail(<-w.failed)
 				}
 				if preview != "true" {
-					var req struct {
-						T  string `json:"t"`
-						ID uint32 `json:"id"`
-						Op string `json:"op"`
+					body, id, code := bridgeCommand(msg, control)
+					if code != "" {
+						return fail(code)
 					}
-					if pending || len(msg) > 256 || strict.Unmarshal([]byte(msg), &req, strict.RejectUnknownMembers(true)) != nil ||
-						req.T != "rpc" || req.Op != "status" || req.ID <= lastID {
-						return fail("protocol_failed")
+					if id != 0 {
+						if pending || id <= lastID {
+							return fail("protocol_failed")
+						}
+						lastID, pending = id, true
 					}
-					lastID, pending = req.ID, true
-					msg = fmt.Sprintf(`{"t":"rpc","id":%d,"op":"status"}`, lastID)
+					msg = body
 				} else if code := validate(msg, control); code != "" {
 					return fail(code)
 				}

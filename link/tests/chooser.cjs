@@ -49,7 +49,7 @@ async function trial(browser, flags, check, env = {}) {
   const host = spawn('script', ['-qec', 'exec ./tailremote ' + flags, '/dev/null'],
     { cwd, env: {...process.env, ...env} })
   const exited = once(host, 'exit')
-  const page = await browser.newPage({viewport:{width:320, height:640}})
+  const page = await browser.newPage({viewport:{width:320, height:640}, hasTouch: env.TOUCH === '1'})
   const requests = []
   const errors = []
   page.on('request', r => requests.push(new URL(r.url()).pathname))
@@ -60,6 +60,26 @@ async function trial(browser, flags, check, env = {}) {
     assert.ok(terminal.includes('temporary display') && terminal.includes('--control'))
     if (flags === '--display HEADLESS-2 --control') await transportFaults(browser, terminal.link)
     await page.addInitScript(() => localStorage.setItem('tailremote.lastDisplay', 'HEADLESS-1'))
+    await page.addInitScript(direct => {
+      if (!direct) window.RTCPeerConnection = undefined
+      else window.RTCPeerConnection = class extends RTCPeerConnection {
+        constructor(config) { super(config); window.peer = this }
+        createDataChannel(...args) {
+          const channel = window.directChannel = super.createDataChannel(...args)
+          channel.addEventListener('message', event => {
+            if (!window.loseSelection || typeof event.data === 'string') return
+            const bytes = new Uint8Array(event.data)
+            if (bytes[4] !== 1) return
+            const record = JSON.parse(new TextDecoder().decode(bytes.subarray(5)))
+            if (record.t !== 'result' || record.body?.displayID !== 'HEADLESS-2') return
+            event.stopImmediatePropagation()
+            window.loseSelection = false
+            this.close()
+          })
+          return channel
+        }
+      }
+    }, env.DIRECT === '1')
     await page.goto(terminal.link)
     assert.equal(page.url(), 'https://phenome.github.io/tailremote/')
     await page.waitForSelector('#code:visible')
@@ -69,26 +89,86 @@ async function trial(browser, flags, check, env = {}) {
     await page.evaluate(() => {
       const open = window.openTailcat
       window.records = []
+      window.relayBytes = 0
+      window.relayInput = 0
       window.openTailcat = (address, code, record, close) => {
         window.transport = open(address, code, body => {
-          window.records.push(JSON.parse(body))
+          if (typeof body === 'string') window.records.push(JSON.parse(body))
+          else window.relayBytes += body.byteLength
           record(body)
         }, close)
+        const send = transport.send
+        transport.send = message => {
+          if (JSON.parse(message).t === 'input') window.relayInput++
+          return send(message)
+        }
         return window.transport
       }
     })
     await page.fill('#code', terminal.code)
     await page.click('#connect')
-    await check(page, page.locator('dialog[open] .displayRow'))
+    await check(page, page.locator('dialog[open] .displayRow'), host)
     await exited
     assert.equal(processes('tailremote-host').length, 0)
     assert.ok(!requests.some(p => /\/(api|display)\//.test(p)))
     assert.deepEqual(errors, [])
+  } catch (error) {
+    console.error('State', await page.evaluate(() => [
+      document.querySelector('.shell [role=status]')?.textContent,
+      document.querySelector('#route')?.textContent,
+      window.records?.map(x => x.t), document.querySelector('video')?.videoWidth,
+    ]), errors)
+    throw error
   } finally {
     host.kill()
     await page.close()
     fs.rmSync(lock, {force:true})
   }
+}
+
+const events = () => fs.readFileSync(process.env.LAB_EVIDENCE + '/fixture-events.log', 'utf8')
+async function until(test, label) {
+  for (let i = 0; i < 60; i++) {
+    if (test()) return
+    await delay(50)
+  }
+  throw Error(label)
+}
+
+async function hold(page) {
+  fs.writeFileSync('/work/check-input', '')
+  await until(() => !fs.existsSync('/work/check-input'), 'seat')
+  const offset = events().length
+  await page.mouse.move(160, 320)
+  await page.mouse.down()
+  await page.keyboard.down('F8')
+  const check = text => until(() => events().slice(offset).includes(text), text)
+  await until(() => /BUTTON down 1 32[01] 24[01]/.test(events().slice(offset)), 'center click')
+  await check('KEY down F8 ')
+  return async () => {
+    await check('BUTTON up 1')
+    await check('KEY up F8 ')
+    assert.equal(events().slice(offset).split('BUTTON down 1').length, 2)
+    await page.keyboard.up('F8')
+    await page.mouse.up()
+  }
+}
+
+async function moving(page) {
+  await page.waitForFunction(() => {
+    const v = document.querySelector('video#screen')
+    if (v?.videoWidth !== 640 || v.videoHeight !== 480) return false
+    const canvas = document.createElement('canvas')
+    canvas.width = 640
+    const ctx = canvas.getContext('2d')
+    ctx.drawImage(v, 0, -240)
+    const pixels = ctx.getImageData(0, 0, 640, 1).data
+    const marker = pixels.findIndex((value, i) => i % 4 === 0 && value > 200)
+    if (marker < 0) return false
+    window.firstMarker ??= marker
+    return marker !== firstMarker
+  })
+  await page.evaluate(() => delete window.firstMarker)
 }
 
 async function main() {
@@ -99,6 +179,67 @@ async function main() {
     args: ['--ignore-certificate-errors-spki-list=' + process.env.PIN]
   })
   try {
+    await trial(browser, '--control', async (page, rows) => {
+      await rows.first().locator('button').click()
+      await moving(page)
+      const released = await hold(page)
+      await page.mouse.up()
+      await page.keyboard.up('F8')
+      await released()
+      const offset = events().length
+      await page.mouse.wheel(0, 50)
+      await page.keyboard.press('Shift+F9')
+      await until(() => events().slice(offset).includes('SCROLL '), 'wheel')
+      await until(() => events().slice(offset).includes('KEY down F9 '), 'chord')
+      await page.getByRole('button', {name:'Disconnect', exact:true}).click()
+      await page.getByText('Disconnected.', {exact:true}).waitFor()
+      console.log('PASS control, moving video and disconnect')
+      assert.ok(await page.evaluate(() => !window.peer && relayBytes > 1024 && relayInput >= 4))
+    })
+    await trial(browser, '--control', async (page, rows) => {
+      await rows.first().locator('button').click()
+      await moving(page)
+      await page.locator('#toolbar').getByText('Direct', {exact:true}).waitFor({timeout:15000})
+      const directBytes = () => page.evaluate(async () => {
+        const stats = [...(await peer.getStats()).values()]
+        return stats.find(s => s.type === 'candidate-pair' && s.nominated && s.state === 'succeeded')?.bytesReceived
+      })
+      await page.waitForFunction(() => document.querySelector('video')?.srcObject)
+      const before = await directBytes()
+      const relayed = await page.evaluate(() => relayBytes)
+      await moving(page)
+      const released = await hold(page)
+      assert.ok(await directBytes() > before)
+      assert.equal(await page.evaluate(() => relayBytes), relayed)
+      await page.evaluate(() => peer.close())
+      await page.locator('#toolbar').getByText('Relay', {exact:true}).waitFor()
+      await released()
+      await moving(page)
+      assert.ok(await page.evaluate(() => relayBytes) > relayed)
+      const offset = events().length
+      await page.evaluate(() => {
+        // Replay a well-formed key press from the previous route.
+        const epoch = records.findLast(m => m.t === 'sync').epoch
+        transport.send(JSON.stringify({t:'input', epoch:epoch-1, data:btoa(String.fromCharCode(5,0,0,2,70,55))}))
+      })
+      const releaseAgain = await hold(page)
+      assert.ok(!events().slice(offset).includes('KEY down F7'))
+      await page.mouse.up()
+      await page.keyboard.up('F8')
+      await releaseAgain()
+      await page.getByRole('button', {name:'Disconnect', exact:true}).click()
+      await page.getByText('Disconnected.', {exact:true}).waitFor()
+      console.log('PASS direct ICE payload, release, stale input rejection and relay fallback')
+    }, {DIRECT:'1'})
+    await trial(browser, '', async (page, rows) => {
+      await rows.first().locator('button').click({timeout:4000})
+      await moving(page)
+      const offset = events().length
+      await page.evaluate(() => transport.send(JSON.stringify({t:'input', epoch:1, data:btoa(String.fromCharCode(5,0,0,2,70,56))})))
+      await page.getByText('Control denied by host.', {exact:true}).waitFor()
+      assert.equal(events().length, offset)
+      console.log('PASS authenticated view-only input denial')
+    })
     await trial(browser, '', async (page, rows) => {
       await rows.first().waitFor()
       assert.equal(await rows.count(), 1)
@@ -123,6 +264,122 @@ async function main() {
       fs.writeFileSync(lock, 'locked')
       await page.getByText('Host session locked. Sharing stopped.').waitFor({timeout: 3000})
       assert.equal(await rows.count(), 0)
+    })
+    await trial(browser, '', async (page, rows) => {
+      await rows.nth(1).locator('button').click()
+      await page.waitForFunction(() => document.querySelector('video')?.videoWidth > 640)
+      await page.click('#qualityButton')
+      await page.getByRole('button', {name:'Data Saver'}).click()
+      await page.locator('#panel').getByText(/H.264 .*fps/).waitFor()
+      assert.ok(await page.evaluate(() => records.some(r => r.body?.fps === 30 && r.body.bps === 3000000)))
+      await page.click('#qualityButton')
+      execFileSync('swaymsg', ['output', 'HEADLESS-2', 'disable'])
+      await page.getByText('Could not switch display', {exact:true}).waitFor()
+      assert.equal(await page.locator('video').evaluate(v => v.srcObject), null)
+      await rows.first().locator('button').click()
+      await moving(page)
+      execFileSync('swaymsg', ['output', 'HEADLESS-2', 'enable'])
+      await page.getByRole('button', {name:'Disconnect', exact:true}).click()
+      console.log('PASS stream controls, output loss and explicit reselection')
+    })
+    await trial(browser, '--control', async (page, rows) => {
+      await rows.first().locator('button').click()
+      await page.locator('#toolbar').getByText('Direct', {exact:true}).waitFor({timeout:15000})
+      await moving(page)
+      const released = await hold(page)
+      await page.evaluate(() => document.querySelector('#displayButton').click())
+      await rows.nth(1).waitFor()
+      await page.evaluate(() => { window.loseSelection = true })
+      await rows.nth(1).locator('button').evaluate(button => button.click())
+      await released()
+      await page.locator('#toolbar').getByText('Relay', {exact:true}).waitFor()
+      await page.waitForFunction(() => document.querySelector('video')?.videoWidth > 640)
+      assert.ok(await page.evaluate(() => !loseSelection &&
+        records.some(r => r.t === 'sync' && r.displayID === 'HEADLESS-2' && r.last.body.displayID === r.displayID)))
+      await page.click('#displayButton')
+      await rows.first().locator('button').click()
+      await moving(page)
+      await page.getByRole('button', {name:'Disconnect', exact:true}).click()
+      console.log('PASS lost direct selection result reconciled on relay and switched back')
+    }, {DIRECT:'1'})
+    await trial(browser, '', async (page, rows) => {
+      await rows.first().locator('button').click()
+      await page.locator('#toolbar').getByText('Direct', {exact:true}).waitFor({timeout:15000})
+      await moving(page)
+      const offset = events().length
+      await page.evaluate(() => directChannel.send(JSON.stringify({t:'input', epoch:2, data:btoa(String.fromCharCode(5,0,0,2,70,56))})))
+      await page.getByText('Control denied by host.', {exact:true}).waitFor()
+      assert.equal(events().length, offset)
+      console.log('PASS direct view-only denial')
+    }, {DIRECT:'1'})
+    await trial(browser, '--control', async (page, rows, host) => {
+      await rows.first().locator('button').click()
+      await moving(page)
+      const released = await hold(page)
+      const launcher = Number(processes('tailremote')[0])
+      assert.ok(launcher > 1)
+      // Stop draining the pipe while the real encoder is running.
+      process.kill(launcher, 'SIGSTOP')
+      try {
+        await delay(400)
+        fs.writeFileSync(lock, 'locked')
+        await until(() => !processes('tailremote-host').length, 'stalled desktop lock')
+        await released()
+      } finally { process.kill(launcher, 'SIGCONT'); host.kill('SIGCONT') }
+      // A truncated record cannot carry a final error. Allow the WASM reader's 20 s deadline.
+      await page.waitForSelector('#viewer', {state:'detached', timeout:25000})
+      await until(() => !processes('tailremote').length, 'launcher exit')
+      // util-linux script can miss SIGCHLD while suspended with its child.
+      if (host.exitCode === null) host.kill('SIGKILL')
+      console.log('PASS lock while video pipe stalled and devices held')
+    })
+    await trial(browser, '--control', async (page, rows) => {
+      await rows.first().locator('button').click()
+      await moving(page)
+      await page.locator('#mouseButton').click()
+      const offset = events().length
+      await page.touchscreen.tap(160, 320)
+      await until(() => events().slice(offset).includes('BUTTON down 1'), 'touch')
+      const cdp = await page.context().newCDPSession(page)
+      const fingers = distance => [{x:160-distance,y:320,id:0}, {x:160+distance,y:320,id:1}]
+      await cdp.send('Input.dispatchTouchEvent', {type:'touchStart',touchPoints:fingers(30)})
+      await cdp.send('Input.dispatchTouchEvent', {type:'touchMove',touchPoints:fingers(50)})
+      await cdp.send('Input.dispatchTouchEvent', {type:'touchMove',touchPoints:fingers(95)})
+      await cdp.send('Input.dispatchTouchEvent', {type:'touchEnd',touchPoints:[]})
+      await page.waitForFunction(() => document.querySelector('video').getBoundingClientRect().width > 330)
+      await page.getByRole('button', {name:'Disconnect', exact:true}).click()
+      console.log('PASS direct touch and local pinch zoom')
+    }, {TOUCH:'1'})
+    await trial(browser, '--control', async (page, rows) => {
+      await rows.first().locator('button').click()
+      await moving(page)
+      const offset = events().length
+      await page.evaluate(() => {
+        const data = new Uint8Array(15)
+        data[0] = 4
+        new DataView(data.buffer).setFloat32(7, Infinity, true)
+        transport.send(JSON.stringify({t:'input',epoch:1,data:btoa(String.fromCharCode(...data))}))
+      })
+      await page.getByText('Invalid desktop command. Sharing stopped.').waitFor()
+      assert.ok(!events().slice(offset).includes('SCROLL '))
+      console.log('PASS rejected nonfinite wheel input')
+    })
+    await trial(browser, '--display HEADLESS-1', async (page, rows) => {
+      await rows.first().waitFor()
+      // Replace the chooser request at the public Tailcat boundary.
+      await page.evaluate(() => {
+        const send = transport.send
+        transport.send = message => {
+          const cmd = JSON.parse(message)
+          if (cmd.op === 'select') cmd.body.displayID = 'HEADLESS-2'
+          return send(JSON.stringify(cmd))
+        }
+      })
+      await rows.first().locator('button').click()
+      await page.getByText('Could not switch display', {exact:true}).waitFor()
+      assert.equal(await page.locator('video').evaluate(v => v.srcObject), null)
+      await page.getByRole('button', {name:'Disconnect', exact:true}).click()
+      console.log('PASS pinned host denied other output')
     })
     await trial(browser, '--display HEADLESS-2 --control', async (page, rows) => {
       await rows.first().waitFor()

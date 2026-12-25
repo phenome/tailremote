@@ -350,3 +350,31 @@ export function renderStreamPanel({
     },
   };
 }
+
+// Private links have one H.264 stream and no RTP receiver or audio track.
+export function privateStreamPanel(content, prefs, zoom, change, hud) {
+  content.replaceChildren();
+  const mode = segmentedField(content, 'Stream mode', [['normal', 'Standard'], ['saver', 'Data Saver']],
+    prefs.dataSaver ? 'saver' : 'normal', async value => {
+      const buttons = mode.querySelectorAll('button');
+      for (const button of buttons) button.disabled = true;
+      try {
+        await change(value === 'saver');
+        error.textContent = '';
+      } catch (e) {
+        error.textContent = e.message;
+        buttons[0].setAttribute('aria-pressed', String(!prefs.dataSaver));
+        buttons[1].setAttribute('aria-pressed', String(!!prefs.dataSaver));
+      } finally {
+        for (const button of buttons) button.disabled = false;
+      }
+    });
+  if (zoom.setViewMode) segmentedField(content, 'View', [['fit', 'Fit'], ['actual', 'Actual pixels']],
+    zoom.viewMode, value => zoom.setViewMode(value));
+  segmentedField(content, 'Statistics', [['off', 'Off'], ['on', 'On']], prefs.hud ? 'on' : 'off',
+    value => { prefs.hud = value === 'on'; hud.hidden = !prefs.hud; });
+  const error = el('p', '', 'sub');
+  const stats = el('p', 'Reading stream statistics…', 'sub');
+  content.append(stats, error);
+  return stats;
+}

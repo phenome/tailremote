@@ -28,12 +28,12 @@ function displayRow(d, isCurrent) {
 }
 
 // Before capture there is no selected display, mode editor or HTTP session.
-export function showDisplayChooser(panel, displays, error) {
+export function showDisplayChooser(panel, displays, error, select, selectedID) {
   const list = el('div', null, 'displaySection');
   if (error || !displays.length) list.append(el('p', error || 'No displays connected', 'sub'));
   for (const display of displays) {
-    const { row, main } = displayRow(display, false);
-    main.disabled = true;
+    const { row, main } = displayRow(display, display.id === selectedID);
+    main.onclick = () => select(display);
     row.append(main);
     list.append(row);
   }

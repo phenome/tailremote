@@ -778,3 +778,74 @@ export function initSession({
     retireOnPageHide,
   };
 }
+
+// Both private routes carry the same Annex B records. A fresh canvas track
+// prevents a previous selection's last picture from surviving a switch.
+export function privateVideo(video, send, fail, control, resetInput) {
+  let decoder, epoch, timeout, sender;
+  function emit(t, data) { send(JSON.stringify({t, epoch, data})); }
+  function clear() {
+    clearTimeout(timeout);
+    sender?.cancelPending();
+    sender = null;
+    resetInput();
+    decoder?.close();
+    decoder = null;
+    video.srcObject?.getTracks().forEach(track => track.stop());
+    video.srcObject = null;
+  }
+  return {
+    clear,
+    // Linux repeats a held key itself. A repeat from before a route change
+    // must never become a new key press after the first fresh picture.
+    input: event => !event.repeat && (sender?.(event) ?? false),
+    cancelPending: () => sender?.cancelPending(),
+    start(selection) {
+      clear();
+      epoch = selection.epoch;
+      const canvas = document.createElement('canvas');
+      const context = canvas.getContext('2d', { alpha: false });
+      timeout = setTimeout(() => fail('video_timeout'), 15000);
+      decoder = window.openDecoder(frame => {
+        try {
+          if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
+            canvas.width = frame.displayWidth;
+            canvas.height = frame.displayHeight;
+          }
+          context.drawImage(frame, 0, 0);
+          if (!video.srcObject) {
+            const stream = video.srcObject = canvas.captureStream();
+            video.requestVideoFrameCallback(() => {
+              if (stream !== video.srcObject) return;
+              clearTimeout(timeout);
+              if (!control) return;
+              emit('presented');
+              sender = inputSender({
+                readyState: 'open', bufferedAmount: 0,
+                send(data) {
+                  if (stream !== video.srcObject || data.byteLength > 200) return;
+                  const bytes = new Uint8Array(data);
+                  if (bytes[0] === 8) return;
+                  if (bytes[0] === 4) {
+                    const wheel = new DataView(bytes.buffer, bytes.byteOffset);
+                    for (const offset of [7, 11]) {
+                      const delta = wheel.getFloat32(offset, true);
+                      wheel.setFloat32(offset, Math.max(-1000, Math.min(1000, delta)), true);
+                    }
+                  }
+                  emit('input', btoa(String.fromCharCode(...bytes)));
+                },
+              });
+            });
+            video.play().catch(() => { if (epoch === selection.epoch && decoder) fail('decode_failed'); });
+          }
+        } catch { fail('decode_failed'); }
+        finally { frame.close(); }
+      }, () => emit('idr'), fail);
+    },
+    video(body) {
+      if (body.length <= 17) return fail('read_failed');
+      if (new DataView(body.buffer, body.byteOffset).getUint32(0) === epoch) decoder?.video(body.subarray(4));
+    },
+  };
+}

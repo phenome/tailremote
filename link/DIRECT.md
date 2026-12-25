@@ -1,7 +1,7 @@
 # Direct desktop transport
 
 Start with the admitted Tailcat connection. Send the paired response before
-calling `direct.Open(ctx, conn, control)`. The link owns that connection until
+calling `direct.Open(ctx, conn, control, bridge)`. The link owns that connection until
 Close or context cancellation. Use Read for viewer commands and pass one
 wire.Record to Send. Keep admission, lifetime, the control grant,
 input validation and capture in the same session across route changes.
@@ -17,8 +17,8 @@ The browser sends one SDP offer through the authenticated stream. The host
 answers on that stream. Both use the browser/Pion DTLS fingerprint checks and
 a single reliable ordered data channel, negotiated ID 0. Each side allows two
 seconds to gather candidates. The browser abandons negotiation after 12 seconds.
-The host closes unused negotiation state 25 seconds after pairing, including
-desktop startup. JSON input uses text messages. Host records use ordered binary
+The host closes unused negotiation state 25 seconds after the first v2
+offer or 25 seconds after preview pairing. JSON input uses text messages. Host records use ordered binary
 messages of up to 16 KiB each, with the usual length and kind at the beginning
 of each record.
 
@@ -34,7 +34,13 @@ On fallback the host sends a relay marker and ignores stale commands until
 the browser replies with resume on the same ordered stream. Each transition
 requests an IDR and releases held input for control sessions. Neither side
 replays commands accepted by the old transport or opens a new invitation.
-While waiting for the relay marker, the viewer holds up to 128 unsent
+For v2, an internal reset fences input and advances the stream epoch.
+The viewer discards unsent input, clears its decoder, and sends a sync
+nonce on the new route. The response confirms the selection and includes
+the last RPC result. A pending request is sent only if the host has not
+processed its ID. The next keyframe enables playback on the same admission.
+
+For the preview, while waiting for the relay marker, the viewer holds up to 128 unsent
 commands and coalesces consecutive absolute moves. It sends resume first,
 then drains commands in order at most once every 5 ms. A full WASM queue
 leaves the command pending for retry for up to five seconds. Disconnect

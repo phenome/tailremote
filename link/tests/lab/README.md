@@ -12,7 +12,22 @@ link/tests/lab/run.sh "$PWD" tests/direct.cjs
 Run `LAB_GUARD=1 link/tests/lab/run.sh "$PWD" tests/chooser.cjs` for the
 native display chooser. This uses the simulated login and lock fixture.
 It checks the staged viewer and launcher, status restrictions, a disappearing
-Wayland socket, lock and verification loss before capture.
+Wayland socket, lock and verification loss before capture. It then selects
+real Sway outputs in the original viewer. The checks require a moving GTK
+marker decoded in the video element and input effects in the GTK event log.
+
+* The forced relay cases disable RTCPeerConnection before page load and
+  count media bytes and input messages at the Tailcat boundary.
+* The direct case requires increasing bytes on a nominated ICE pair while
+  relayed video stays flat. Closing the peer with F8 and a button held forces
+  fallback. Both devices must release and stale input must have no effect.
+* Another trial discards a successful switch reply and closes the peer to
+  check reconciliation. The lock test suspends the launcher so the native
+  host must stop even when its video pipe cannot drain.
+
+Use `LAB_IMAGE=tailremote-display:lab LAB_GUARD=1 link/tests/lab/run.sh "$PWD" tests/chooser.cjs`
+with the prepared combined image. The protected fixtures use no public
+NAT, physical monitors or GPU.
 
 The first argument defaults to the harness checkout. With no second argument
 the lab runs the capture worker and pairing suites. On source checkouts with
