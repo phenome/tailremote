@@ -9,7 +9,7 @@ export { canSwapCtrlCmd };
 const buttonBits = [1, 4, 2, 8, 16];
 const clamp = (n) => Math.max(0, Math.min(1, n));
 
-export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboard, send, cancelPending, mode, getHost, getSwapCtrlCmd, onBeforePaste, onRemoteClipboardAction, pasteTimeoutMs = 10000 }) {
+export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboard, acceptKey, send, cancelPending, mode, getHost, getSwapCtrlCmd, onBeforePaste, onRemoteClipboardAction, pasteTimeoutMs = 10000 }) {
   const rawTransmit = send;
   let wireButtons = 0;
   let flushPendingTapRef = null;
@@ -215,7 +215,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     return mask;
   }
   function emitKey(action, code, flags = 0, repeat = false) {
-    if (!code || code === 'Unidentified') return false;
+    if (!code || code === 'Unidentified' || (acceptKey && !acceptKey(code, repeat))) return false;
     const bit = modifierBits[code] || 0;
     const caps = flags & 16;
     if (action === 'up') {
@@ -488,6 +488,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     return matchesResolvedEntry(raw, event, resolvedCodes.get(raw));
   }
   function hardwareKey(event) {
+    if (acceptKey && !acceptKey(event.code, event.repeat)) { event.preventDefault(); return; }
     const down = event.type === 'keydown';
     const raw = rawKeyCode(event);
     let code;

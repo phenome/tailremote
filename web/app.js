@@ -95,6 +95,8 @@ export function openPrivateViewer(send, fail, disconnect, grant, upgrade) {
   input = installInput({
     stage, zoom, touchViewer, touchCursor: $('touchCursor'), softKeyboard: $('softKeyboard'),
     getHost: () => host, mode: () => prefs.touch, getSwapCtrlCmd: () => false,
+    // Linux repeats held keys. Ignore repeats before tracking a down, even after a route reset.
+    acceptKey: (code, repeat) => !repeat && window.supportsPrivateKey(code),
     send: media.input, cancelPending: media.cancelPending,
   });
   const mobile = installMobileUI({

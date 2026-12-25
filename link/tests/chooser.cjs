@@ -92,6 +92,7 @@ async function trial(browser, flags, check, env = {}) {
       window.records = []
       window.relayBytes = 0
       window.relayInput = 0
+      window.packets = []
       window.openTailcat = (address, code, record, close) => {
         window.transport = open(address, code, body => {
           if (typeof body === 'string') window.records.push(JSON.parse(body))
@@ -100,7 +101,11 @@ async function trial(browser, flags, check, env = {}) {
         }, close)
         const send = transport.send
         transport.send = message => {
-          if (JSON.parse(message).t === 'input') window.relayInput++
+          const cmd = JSON.parse(message)
+          if (cmd.t === 'input') {
+            window.relayInput++
+            packets.push([...atob(cmd.data)].map(c => c.charCodeAt(0)))
+          }
           return send(message)
         }
         return window.transport
@@ -143,6 +148,7 @@ async function hold(page) {
   await page.mouse.move(160, 320)
   await page.mouse.down()
   await page.keyboard.down('F8')
+  await page.keyboard.down('F8') // auto-repeat must preserve every held release
   const check = text => until(() => events().slice(offset).includes(text), text)
   await until(() => /BUTTON down 1 32[01] 24[01]/.test(events().slice(offset)), 'center click')
   await check('KEY down F8 ')
@@ -201,6 +207,48 @@ async function main() {
       await page.keyboard.up('F8')
       await released()
       const offset = events().length
+      for (const reset of ['normal', 'blur', 'hide']) {
+        const keys = await page.evaluate(reset => {
+          packets.length = 0
+          const stage = document.querySelector('#stage')
+          const fire = (code, type, repeat = false) =>
+            stage.dispatchEvent(new KeyboardEvent(type, {code, repeat, bubbles:true, cancelable:true}))
+          fire('ShiftLeft', 'keydown')
+          fire('F7', 'keydown')
+          fire('F7', 'keydown', true)
+          if (reset === 'blur') window.dispatchEvent(new Event('blur'))
+          if (reset === 'hide') {
+            Object.defineProperty(document, 'hidden', {value:true, configurable:true})
+            document.dispatchEvent(new Event('visibilitychange'))
+            delete document.hidden
+          }
+          fire('F7', 'keyup')
+          fire('ShiftLeft', 'keyup')
+          fire('F7', 'keydown', true)
+          return packets.filter(p => [5,6].includes(p[0])).map(p => p[0] + String.fromCharCode(...p.slice(4))).sort()
+        }, reset)
+        assert.deepEqual(keys, ['5F7','5ShiftLeft','6F7','6ShiftLeft'])
+      }
+      console.log('PASS repeat with modifier, blur, hide and reset')
+      const packets = await page.evaluate(async () => {
+        window.packets.length = 0
+        const stage = document.querySelector('#stage')
+        function caps(event) {
+          event.getModifierState = key => key === 'CapsLock'
+          stage.dispatchEvent(event)
+        }
+        const opts = {bubbles:true, cancelable:true, clientX:160, clientY:320}
+        for (const type of ['mousemove','mousedown','mouseup']) caps(new MouseEvent(type, opts))
+        caps(new WheelEvent('wheel', {...opts, deltaY:10}))
+        for (const code of ['BrowserBack', 'F10']) {
+          for (const type of ['keydown','keyup']) caps(new KeyboardEvent(type, {...opts,code}))
+        }
+        await new Promise(resolve => requestAnimationFrame(resolve))
+        return window.packets
+      })
+      assert.deepEqual([...new Set(packets.map(p => p[0]))].sort(), [1,2,3,4,5,6])
+      assert.ok(packets.every(p => p[1] === 0))
+      assert.deepEqual(packets.filter(p => p[0] >= 5).map(p => String.fromCharCode(...p.slice(4))), ['F10','F10'])
       await page.mouse.wheel(0, 50)
       await page.keyboard.press('Shift+F9')
       await until(() => events().slice(offset).includes('SCROLL '), 'wheel')
@@ -232,6 +280,7 @@ async function main() {
       assert.ok(await page.evaluate(() => relayBytes) > relayed)
       const offset = events().length
       await page.evaluate(() => {
+        document.querySelector('#stage').dispatchEvent(new KeyboardEvent('keydown', {code:'F7',repeat:true}))
         // Replay a well-formed key press from the previous route.
         const epoch = records.findLast(m => m.t === 'sync').epoch
         transport.send(JSON.stringify({t:'input', epoch:epoch-1, data:btoa(String.fromCharCode(5,0,0,2,70,55))}))

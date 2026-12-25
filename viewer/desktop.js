@@ -1,5 +1,22 @@
 'use strict'
 
+const privateKeys = new Set(`
+Escape Minus Equal Backspace Tab BracketLeft
+BracketRight Enter ControlLeft Semicolon Quote Backquote
+ShiftLeft Backslash IntlHash Comma Period Slash
+ShiftRight NumpadMultiply AltLeft Space CapsLock NumLock
+ScrollLock NumpadSubtract NumpadAdd NumpadDecimal IntlBackslash IntlRo
+Convert KanaMode NonConvert NumpadEnter ControlRight NumpadDivide
+PrintScreen AltRight Home ArrowUp PageUp ArrowLeft
+ArrowRight End ArrowDown PageDown Insert Delete
+AudioVolumeMute AudioVolumeDown AudioVolumeUp NumpadEqual Pause NumpadComma
+Lang1 Lang2 IntlYen MetaLeft MetaRight ContextMenu
+MediaTrackNext MediaPlayPause MediaTrackPrevious MediaStop
+  `.trim().split(/\s+/))
+function supportsPrivateKey(code) {
+  return privateKeys.has(code) || /^(Key[A-Z]|(Digit|Numpad)[0-9]|F([1-9]|1[0-9]|2[0-4]))$/.test(code)
+}
+
 // Read SPS and PPS from Annex B. Leave start codes in the access unit for WebCodecs.
 function parameters(bytes) {
   let start = 0, codec = '', signature = '', pps = false, idr = false
@@ -111,22 +128,9 @@ function bindInput(canvas, send, signal) {
     move(event)
     emit({t:'wheel', dx:pixels(event.deltaX), dy:pixels(event.deltaY)})
   })
-  const keys = new Set(`
-Escape Minus Equal Backspace Tab BracketLeft
-BracketRight Enter ControlLeft Semicolon Quote Backquote
-ShiftLeft Backslash IntlHash Comma Period Slash
-ShiftRight NumpadMultiply AltLeft Space CapsLock NumLock
-ScrollLock NumpadSubtract NumpadAdd NumpadDecimal IntlBackslash IntlRo
-Convert KanaMode NonConvert NumpadEnter ControlRight NumpadDivide
-PrintScreen AltRight Home ArrowUp PageUp ArrowLeft
-ArrowRight End ArrowDown PageDown Insert Delete
-AudioVolumeMute AudioVolumeDown AudioVolumeUp NumpadEqual Pause NumpadComma
-Lang1 Lang2 IntlYen MetaLeft MetaRight ContextMenu
-MediaTrackNext MediaPlayPause MediaTrackPrevious MediaStop
-  `.trim().split(/\s+/))
   for (const type of ['keydown','keyup']) listen(canvas, type, event => {
     const code = event.code
-    if (!keys.has(code) && !/^(Key[A-Z]|(Digit|Numpad)[0-9]|F([1-9]|1[0-9]|2[0-4]))$/.test(code)) return
+    if (!supportsPrivateKey(code)) return
     event.preventDefault()
     if (event.repeat) return
     const mods = +event.shiftKey | event.ctrlKey << 1 | event.altKey << 2 | event.metaKey << 3

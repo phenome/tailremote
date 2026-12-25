@@ -796,9 +796,7 @@ export function privateVideo(video, send, fail, control, resetInput) {
   }
   return {
     clear,
-    // Linux repeats a held key itself. A repeat from before a route change
-    // must never become a new key press after the first fresh picture.
-    input: event => !event.repeat && (sender?.(event) ?? false),
+    input: event => sender?.(event) ?? false,
     cancelPending: () => sender?.cancelPending(),
     start(selection) {
       clear();
@@ -826,6 +824,8 @@ export function privateVideo(video, send, fail, control, resetInput) {
                   if (stream !== video.srcObject || data.byteLength > 200) return;
                   const bytes = new Uint8Array(data);
                   if (bytes[0] === 8) return;
+                  // Byte 1 is a length for text. Only pointer, wheel and key packets carry modifiers.
+                  if (bytes[0] >= 1 && bytes[0] <= 6) bytes[1] &= 0x0f;
                   if (bytes[0] === 4) {
                     const wheel = new DataView(bytes.buffer, bytes.byteOffset);
                     for (const offset of [7, 11]) {
