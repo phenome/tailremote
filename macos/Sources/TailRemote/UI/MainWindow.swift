@@ -17,6 +17,7 @@ final class HubViewController: NSViewController {
     let titlebarTabsContainer = ThemedView(style: .fill(.labelColor, alpha: 0.06))
     var tailscaleTabBtn: ShareTabButton!
     var directTabBtn: ShareTabButton!
+    var tailcatTabBtn: ShareTabButton!
     let statusPill = ThemedView(pill: true)
     private let statusDot = HubTheme.makeDot(size: 7, color: .systemGreen)
     let statusLabel = HubTheme.makeLabel("", size: 12, weight: .semibold)
@@ -32,6 +33,7 @@ final class HubViewController: NSViewController {
     let shareCard = HubTheme.makeCard(cornerRadius: 14, hasShadow: true)
     let tailscaleCard = TailscaleShareCard()
     let directCard = DirectShareCard()
+    let tailcatCard = TailcatShareCard()
 
     // Devices section
     private let devicesTitleLabel = HubTheme.makeLabel("", size: 12, weight: .semibold, color: .secondaryLabelColor)
@@ -101,9 +103,10 @@ final class HubViewController: NSViewController {
 
         tailscaleTabBtn = ShareTabButton(title: "Tailscale") { [weak self] in self?.model.shareTab = .tailscale }
         directTabBtn = ShareTabButton(title: "LAN / VPN") { [weak self] in self?.model.shareTab = .direct }
+        tailcatTabBtn = ShareTabButton(title: "Tailcat") { [weak self] in self?.model.shareTab = .tailcat }
         titlebarTabsContainer.layer?.cornerRadius = 8
         titlebarTabsContainer.layer?.cornerCurve = .continuous
-        let tabsStack = HubTheme.makeStack([tailscaleTabBtn.control, directTabBtn.control], orientation: .horizontal, alignment: .centerY, spacing: 2)
+        let tabsStack = HubTheme.makeStack([tailscaleTabBtn.control, directTabBtn.control, tailcatTabBtn.control], orientation: .horizontal, alignment: .centerY, spacing: 2)
         titlebarTabsContainer.addSubview(tabsStack)
         tabsStack.pinEdges(to: titlebarTabsContainer, inset: 2)
 
@@ -126,7 +129,7 @@ final class HubViewController: NSViewController {
             titlebarBar.trailingAnchor.constraint(equalTo: titlebarContainer.trailingAnchor),
             titlebarBar.heightAnchor.constraint(equalToConstant: 36),
 
-            titlebarTabsContainer.centerXAnchor.constraint(equalTo: titlebarBar.centerXAnchor),
+            titlebarTabsContainer.centerXAnchor.constraint(equalTo: titlebarBar.centerXAnchor, constant: -16), // room for the status
             titlebarTabsContainer.centerYAnchor.constraint(equalTo: titlebarBar.centerYAnchor),
 
             statusPill.leadingAnchor.constraint(greaterThanOrEqualTo: titlebarTabsContainer.trailingAnchor, constant: 8),
@@ -151,7 +154,7 @@ final class HubViewController: NSViewController {
 
         // Share section
         permissionsBanner = PermissionsBanner { [weak self] kind in self?.model.requestPermission(kind) }
-        let shareCardContent = HubTheme.makeStack([tailscaleCard.view, directCard.view], orientation: .vertical, alignment: .width, spacing: 0)
+        let shareCardContent = HubTheme.makeStack([tailscaleCard.view, directCard.view, tailcatCard.view], orientation: .vertical, alignment: .width, spacing: 0)
         shareCard.addSubview(shareCardContent)
         shareCardContent.pinEdges(to: shareCard, inset: 16)
 
@@ -235,7 +238,7 @@ final class HubViewController: NSViewController {
     }
 
     private func bindCallbacks() {
-        tailscaleCard.onCopyLink = { [weak self] in self?.model.copyURL() }
+        tailscaleCard.onCopyLink = { [weak self] in self?.model.copyURL(self?.model.remoteURL) }
         tailscaleCard.onCopyErrorForAI = { [weak self] in self?.model.copyTroubleshootingForAI(.tailscale) }
 
         directCard.onToggleEnabled = { [weak self] in self?.model.setDirectEnabled($0) }
@@ -247,6 +250,9 @@ final class HubViewController: NSViewController {
             guard let self else { done(nil); return }
             self.model.setDirectPort(port, completion: done)
         }
+
+        tailcatCard.copyButton.onClick = { [weak self] in self?.model.copyURL(self?.model.tailcatURL) }
+        tailcatCard.rotateButton.onClick = { [weak self] in self?.model.rotateDirectToken() }
 
         model.onChange = { [weak self] state in self?.render(state) }
 
@@ -277,9 +283,10 @@ final class HubViewController: NSViewController {
         let dnActive = state.directEnabled && state.directError == nil
         tailscaleTabBtn.update(selected: state.shareTab == .tailscale, active: tsActive)
         directTabBtn.update(selected: state.shareTab == .direct, active: dnActive)
+        tailcatTabBtn.update(selected: state.shareTab == .tailcat, active: state.tailcatURL != nil)
         titlebarTabsContainer.isHidden = !permissionsReady
 
-        let online = tsActive || dnActive
+        let online = tsActive || dnActive || state.tailcatURL != nil
         let ready = online && permissionsReady
         statusLabel.stringValue = !online
             ? lang.t("status.offline")
@@ -301,14 +308,14 @@ final class HubViewController: NSViewController {
             directCard.closePortPopover()
             permissionsBanner.update(state: state, lang: lang)
         } else {
-            let showTailscale = state.shareTab == .tailscale
-            tailscaleCard.view.isHidden = !showTailscale
-            directCard.view.isHidden = showTailscale
-            if showTailscale {
-                directCard.closePortPopover()
-                tailscaleCard.update(state: state, lang: lang)
-            } else {
-                directCard.update(state: state, lang: lang)
+            tailscaleCard.view.isHidden = state.shareTab != .tailscale
+            directCard.view.isHidden = state.shareTab != .direct
+            tailcatCard.view.isHidden = state.shareTab != .tailcat
+            if state.shareTab != .direct { directCard.closePortPopover() }
+            switch state.shareTab {
+            case .tailscale: tailscaleCard.update(state: state, lang: lang)
+            case .direct: directCard.update(state: state, lang: lang)
+            case .tailcat: tailcatCard.update(state: state, lang: lang)
             }
         }
 

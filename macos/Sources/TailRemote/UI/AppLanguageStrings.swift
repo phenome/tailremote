@@ -38,6 +38,9 @@ extension AppLanguage {
         "ai.directFailed": "Direct network couldn’t start on this port.",
         "ai.tailscaleFailed": "Tailscale connection hit an unexpected issue.",
         "tailscale.tunRequired": "Tailscale requires TUN mode (userspace unsupported).",
+        "tailcat.starting": "Starting Tailcat…",
+        "tailcat.rotateHelp": "Replace the Tailcat and LAN links",
+        "tailcat.rotateFailed": "Could not replace the links",
         "ai.updateFailed": "Couldn’t complete the update.",
     ]
 

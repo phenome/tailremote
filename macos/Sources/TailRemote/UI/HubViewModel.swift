@@ -36,6 +36,8 @@ struct HubState: Equatable {
     let aiCopiedTarget: AICopyTarget?
     let updaterState: AppUpdater.State
     let appVersion: String
+    var tailcatURL: String? = nil
+    var tailcatError: String? = nil
 
     static func activeDirectIP(
         enabled: Bool,
@@ -176,14 +178,20 @@ final class HubViewModel {
     var directCopied = false {
         didSet { if directCopied != oldValue { notifyChange() } }
     }
-    var shareTab: ShareTab = (UserDefaults.standard.string(forKey: "ShareTab") == "direct" ? .direct : .tailscale) {
+    var tailcatURL: String? {
+        didSet { if tailcatURL != oldValue { notifyChange() } }
+    }
+    var tailcatError: String? {
+        didSet { if tailcatError != oldValue { notifyChange() } }
+    }
+    var shareTab = HubViewModel.savedShareTab() {
         didSet {
             #if !TAILREMOTE_RELEASE_APP || TAILREMOTE_UI_TEST
             if !UITestHarness.isEnabled(CommandLine.arguments) {
-                UserDefaults.standard.set(shareTab == .direct ? "direct" : "tailscale", forKey: "ShareTab")
+                UserDefaults.standard.set(shareTab.rawValue, forKey: "ShareTab")
             }
             #else
-            UserDefaults.standard.set(shareTab == .direct ? "direct" : "tailscale", forKey: "ShareTab")
+            UserDefaults.standard.set(shareTab.rawValue, forKey: "ShareTab")
             #endif
             if shareTab != oldValue { notifyChange() }
         }
@@ -196,8 +204,15 @@ final class HubViewModel {
     private var peerCopyResetWork: DispatchWorkItem?
     private var aiCopyResetWork: DispatchWorkItem?
 
-    enum ShareTab: Equatable {
-        case tailscale, direct
+    enum ShareTab: String {
+        case tailscale, direct, tailcat
+    }
+
+    private static func savedShareTab() -> ShareTab {
+        guard let saved = UserDefaults.standard.string(forKey: "ShareTab") else {
+            return TSAccess.isInstalled() ? .tailscale : .tailcat
+        }
+        return ShareTab(rawValue: saved) ?? .tailscale
     }
 
     var directShareURL: String? {
@@ -273,7 +288,9 @@ final class HubViewModel {
             shareTab: shareTab,
             aiCopiedTarget: aiCopiedTarget,
             updaterState: updater.state,
-            appVersion: updater.currentVersion
+            appVersion: updater.currentVersion,
+            tailcatURL: tailcatURL,
+            tailcatError: tailcatError
         )
     }
 
@@ -317,6 +334,8 @@ final class HubViewModel {
             directPort = host.directConfig.port
             directToken = host.directConfig.token
             directError = host.directError
+            tailcatURL = host.tailcat.url
+            tailcatError = host.tailcat.error
             let ifaces = DirectNetwork.interfaces()
             directInterfaces = ifaces
             if !ifaces.contains(where: { $0.address == selectedDirectAddress }) {
@@ -436,10 +455,10 @@ final class HubViewModel {
         }
     }
 
-    func copyURL() {
-        guard let remoteURL else { return }
+    func copyURL(_ url: String?) {
+        guard let url else { return }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(remoteURL, forType: .string)
+        NSPasteboard.general.setString(url, forType: .string)
         copied = true
         copyResetWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
@@ -485,6 +504,10 @@ final class HubViewModel {
         host.updateDirect(rotateToken: true) { [weak self] result in
             if case .failure(let error) = result {
                 NSLog("TailRemote Direct Network: %@", error.localizedDescription)
+                self?.serviceHooks.presentError(
+                    "rotate-failed", AppLanguage.t("tailcat.rotateFailed"), error.localizedDescription,
+                    "Replace the LAN and Tailcat links", error.localizedDescription, ""
+                )
             }
             self?.refreshLocal()
         }

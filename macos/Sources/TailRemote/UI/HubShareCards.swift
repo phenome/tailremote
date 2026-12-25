@@ -143,24 +143,25 @@ enum QRCodeImage {
 
 @MainActor
 private struct QRCodeBadge {
-    static let badgeSize: CGFloat = 88
+    private let badgeSize: CGFloat
 
     let view = ThemedView()
     private let qrView = QRCodeImage.makeCrispView()
     private var currentURL: String?
 
-    init() {
-        view.pinSize(width: Self.badgeSize, height: Self.badgeSize)
+    init(size badgeSize: CGFloat = 88) {
+        self.badgeSize = badgeSize
+        view.pinSize(width: badgeSize, height: badgeSize)
         view.layer?.cornerRadius = 8
         view.layer?.cornerCurve = .continuous
         view.addSubview(qrView)
         qrView.pinCenter(in: view)
-        let qrWidth = qrView.widthAnchor.constraint(equalToConstant: Self.badgeSize)
-        let qrHeight = qrView.heightAnchor.constraint(equalToConstant: Self.badgeSize)
+        let qrWidth = qrView.widthAnchor.constraint(equalToConstant: badgeSize)
+        let qrHeight = qrView.heightAnchor.constraint(equalToConstant: badgeSize)
         NSLayoutConstraint.activate([qrWidth, qrHeight])
         view.onAppearance = { container, dark in
             container.layer?.backgroundColor = dark ? NSColor.white.cgColor : nil
-            let size: CGFloat = dark ? (Self.badgeSize - 8) : Self.badgeSize
+            let size: CGFloat = dark ? (badgeSize - 8) : badgeSize
             qrWidth.constant = size
             qrHeight.constant = size
         }
@@ -396,6 +397,46 @@ final class TailscaleShareCard {
             configureShareCopyButton(copyButton, copied: state.copied, lang: lang)
         }
         qrBadge.update(url: state.remoteURL)
+    }
+}
+
+// MARK: - Tailcat Share Card
+
+@MainActor
+final class TailcatShareCard {
+    let view = NSView()
+    let copyButton = ModernButton(variant: .primary, compact: false)
+    let rotateButton = ModernButton(variant: .icon, compact: false, leadingSymbol: "arrow.clockwise")
+    private let deviceNameLabel = HubTheme.makeLabel("", size: 15, weight: .semibold)
+    private let subtitleLabel = HubTheme.makeLabel("", size: 12.5, color: .secondaryLabelColor, singleLine: false)
+    private var qrBadge = QRCodeBadge(size: 176) // its link is much longer
+
+    init() {
+        let iconBadge = IconBadge(
+            size: 40, cornerRadius: 11, symbol: "globe", symbolSize: 18, symbolWeight: .medium, tone: .accent
+        )
+        view.translatesAutoresizingMaskIntoConstraints = false
+        deviceNameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        subtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        subtitleLabel.preferredMaxLayoutWidth = 220
+
+        let buttons = HubTheme.makeStack([copyButton, rotateButton], orientation: .horizontal, alignment: .centerY, spacing: 8)
+        let leftStack = HubTheme.makeStack([iconBadge.view, deviceNameLabel, subtitleLabel, buttons], orientation: .vertical, alignment: .leading, spacing: 10)
+        let spacer = HubTheme.makeSpacer(minWidth: 8, priority: .init(1))
+        let mainRow = HubTheme.makeStack([leftStack, spacer, qrBadge.view], orientation: .horizontal, alignment: .centerY, spacing: 14)
+        view.addSubview(mainRow)
+        mainRow.pinEdges(to: view)
+    }
+
+    func update(state: HubState, lang: AppLanguage) {
+        deviceNameLabel.stringValue = state.deviceName
+        subtitleLabel.stringValue = state.tailcatError ?? lang.t(state.tailcatURL == nil ? "tailcat.starting" : "share.scanOrCopy")
+        subtitleLabel.textColor = state.tailcatError == nil ? .secondaryLabelColor : .systemOrange
+        copyButton.isHidden = state.tailcatURL == nil
+        configureShareCopyButton(copyButton, copied: state.copied, lang: lang)
+        rotateButton.toolTip = lang.t("tailcat.rotateHelp")
+        rotateButton.customAccessibilityLabel = lang.t("tailcat.rotateHelp")
+        qrBadge.update(url: state.tailcatURL)
     }
 }
 
