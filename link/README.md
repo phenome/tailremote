@@ -1,5 +1,28 @@
 # TailRemote private desktop
 
+## Native display chooser
+
+The development build now includes `tailremote`. Place the Linux CMake
+`tailremote` executable built with `-DTR_BUILD_CAPTURE=ON` next to it as
+`tailremote-host`. The native executable still accepts the usual LAN and
+Tailscale commands. Run the launcher in a private terminal as the desktop
+user. The link expires in five minutes. Send the code separately.
+
+- `tailremote` permits all displays and reserves permission for one temporary
+  display. Use `tailremote --display DP-1` to restrict the invitation to one
+  output and prohibit temporary displays.
+- `--control` grants keyboard and pointer access to the entire login session,
+  independently of display permissions. The default is view only.
+
+This development milestone stops at a read-only display chooser. No capture,
+input or display changes are available. Use the matching staged Pages assets
+for testing. The viewer polls scoped status every three seconds over Tailcat,
+with one request at a time. A lock, lost verification, heartbeat timeout,
+disconnect or the one-hour limit ends the grant. Start over with a fresh link.
+The lab test uses simulated login and lock replies on headless Sway.
+
+## Previous preview
+
 A Linux x86-64 host shares one Wayland output through an authenticated
 Tailcat relay and attempts a [direct WebRTC connection](DIRECT.md) once
 the desktop is ready. The viewer needs a secure context and WebCodecs with H.264

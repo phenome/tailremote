@@ -83,6 +83,8 @@ func TestMain(m *testing.M) {
 }
 
 func TestSlowRelay(t *testing.T) {
+	preview = "true"
+	defer func() { preview = "" }()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

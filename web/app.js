@@ -1,4 +1,4 @@
-import { api } from './api.js';
+import { api, statusTransport } from './api.js';
 import { setAudioOffer } from './codec.js';
 import { resolveOfferMaxSize, sameOfferMaxSize, viewerMatchTarget } from './display-mode.js';
 import { installDisplaySwitcher } from './display-switcher.js';
@@ -7,7 +7,7 @@ import { createZoom, createDesktopView } from './zoom.js';
 import { installInput } from './input.js';
 import { installTransfer } from './transfer.js';
 import { installMobileUI } from './mobile-ui.js';
-import { installPanels } from './panels.js';
+import { installPanels, showDisplayChooser } from './panels.js';
 import { $, initOverlay } from './overlay.js';
 import { codecName, initSession } from './session.js';
 
@@ -50,7 +50,58 @@ const DEFAULTS = {
   hdr: false,
 };
 
-startViewer();
+const privateTemplate = $('tailcatViewer');
+if (!privateTemplate) startViewer();
+
+export function openPrivateViewer(send, fail, disconnect, grant) {
+  const transport = statusTransport(send, fail);
+  const style = document.createElement('link');
+  style.rel = 'stylesheet';
+  style.href = './web/style.css';
+  style.onerror = () => fail('load');
+  document.head.append(style);
+  const root = privateTemplate.content.querySelector('#viewer').cloneNode(true);
+  root.classList.add('chooser');
+  document.body.append(root);
+  const panel = $('panel');
+  const title = document.createElement('h2');
+  title.textContent = 'Displays';
+  const permissions = document.createElement('p');
+  permissions.className = 'sub';
+  permissions.textContent = [grant.control ? 'Control permitted' : 'View only',
+    grant.pinned ? 'One display permitted' : 'All displays permitted'].join(' · ');
+  panel.prepend(title, permissions);
+  const end = document.createElement('button');
+  end.textContent = 'Disconnect';
+  end.onclick = disconnect;
+  panel.append(end);
+  $('panelContent').textContent = 'Reading displays…';
+  panel.show();
+  let timer;
+  async function refresh() {
+    try {
+      const host = await transport.status();
+      if (root.isConnected) showDisplayChooser(panel, host.displays);
+    } catch (error) {
+      if (root.isConnected) showDisplayChooser(panel, [], error.message);
+    }
+    if (root.isConnected) timer = setTimeout(refresh, 3000);
+  }
+  // Install the close handler before a synchronous send failure can revoke us.
+  queueMicrotask(() => {
+    if (root.isConnected) refresh().catch(() => fail('read_failed'));
+  });
+  return {
+    receive: transport.receive,
+    close() {
+      clearTimeout(timer);
+      transport.close();
+      root.remove();
+      style.onerror = null;
+      style.remove();
+    },
+  };
+}
 
 function startViewer() {
   initLanguage();

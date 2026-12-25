@@ -26,6 +26,7 @@ if grep -q TR_CAPTURE_TEST_SWAY /src/linux/CMakeLists.txt; then
 fi
 if [[ -d /release ]]; then
   install /release/{host,tailremote-capture} "$bin"
+  if [[ $1 == tests/chooser.cjs ]]; then install /release/{tailremote,tailremote-host} "$bin"; fi
   if [[ -d /release/viewer ]]; then
     mv "$bin/viewer" /work/source-viewer
     cp -r /release/viewer "$bin/"
@@ -33,6 +34,11 @@ if [[ -d /release ]]; then
 else
   build_worker /work/build "$worker" "${test_flags[@]}"
   cp "/work/build/$worker" "$bin/tailremote-capture"
+  if [[ $1 == tests/chooser.cjs ]]; then
+    bash tests/host.sh "$bin/tailremote"
+    cmake --build /work/build --target tailremote -j6 >/work/native.log || { tail -40 /work/native.log; exit 1; }
+    cp /work/build/tailremote "$bin/tailremote-host"
+  fi
 fi
 gcc -Wall -o /work/window /lab/window.c $(pkg-config --cflags --libs gtk+-3.0)
 export WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1

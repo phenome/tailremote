@@ -9,6 +9,11 @@ link/tests/lab/run.sh "$PWD" tests/relay.cjs
 link/tests/lab/run.sh "$PWD" tests/direct.cjs
 ```
 
+Run `LAB_GUARD=1 link/tests/lab/run.sh "$PWD" tests/chooser.cjs` for the
+native display chooser. This uses the simulated login and lock fixture.
+It checks the staged viewer and launcher, status restrictions, a disappearing
+Wayland socket, lock and verification loss before capture.
+
 The first argument defaults to the harness checkout. With no second argument
 the lab runs the capture worker and pairing suites. On source checkouts with
 the regression tests it also runs the Go handshake and stalled relay tests,
@@ -76,6 +81,7 @@ Run from the repository root with the same Docker images as above.
 LAB_GUARD=1 link/tests/lab/run.sh
 LAB_GUARD=1 LAB_RELEASE=/path/to/unpacked/release link/tests/lab/run.sh
 LAB_GUARD=1 link/tests/lab/run.sh "$PWD" tests/relay.cjs
+LAB_GUARD=1 link/tests/lab/run.sh "$PWD" tests/chooser.cjs
 ```
 
 The first command builds only the production capture target. The second

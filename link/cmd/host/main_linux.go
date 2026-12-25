@@ -21,6 +21,9 @@ import (
 	"tailscale.com/types/logger"
 )
 
+// Only the original preview build launches the v1 capture worker.
+var preview string
+
 var deliveryFailed = errors.New("Could not display the private link. Sharing stopped.")
 
 func main() {
@@ -37,11 +40,22 @@ func run() error {
 	}
 	defer tty.Close()
 	log.SetOutput(io.Discard)
-	display := flag.String("display", "", "Wayland output name")
+	var display string
+	valid := regexp.MustCompile(`^[a-zA-Z0-9_.:][a-zA-Z0-9_.:-]{0,62}$`)
+	flag.Func("display", "restrict sharing to one Wayland output", func(value string) error {
+		if display != "" || !valid.MatchString(value) {
+			return errors.New("expected one nonempty Wayland output name")
+		}
+		display = value
+		return nil
+	})
 	control := flag.Bool("control", false, "allow control of your entire session")
 	flag.Parse()
-	if os.Geteuid() == 0 || flag.NArg() != 0 || !regexp.MustCompile(`^[a-zA-Z0-9_.:-]{1,63}$`).MatchString(*display) {
-		return errors.New("Run as your desktop user with --display OUTPUT and optional --control.")
+	if preview == "true" && display == "" {
+		return errors.New("The preview requires --display OUTPUT.")
+	}
+	if os.Geteuid() == 0 || flag.NArg() != 0 {
+		return errors.New("Run as your desktop user with optional --display OUTPUT and --control.")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
@@ -68,7 +82,11 @@ func run() error {
 	if *control {
 		rights = "control of the entire session"
 	}
-	_, err = fmt.Fprintf(tty, "TailRemote · %s · %s · Ctrl+C to stop\nPrivate link (expires %s):\nhttps://phenome.github.io/tailremote/#v=1&a=%s&e=%d\nSend separately. Pairing code: %s\n", *display, rights, expires.Format(time.RFC3339), key.Public.Addr(), expires.Unix(), base64.RawURLEncoding.EncodeToString(code[:]))
+	scope := "only " + display + " (no temporary display)"
+	if display == "" {
+		scope = "all displays and permission for one temporary display (creation unavailable in this build)"
+	}
+	_, err = fmt.Fprintf(tty, "TailRemote · %s · %s · --control permits keyboard and pointer access to the entire login session · Ctrl+C to stop\nPrivate link (expires %s):\nhttps://phenome.github.io/tailremote/#v=1&a=%s&e=%d\nSend separately. Pairing code: %s\n", scope, rights, expires.Format(time.RFC3339), key.Public.Addr(), expires.Unix(), base64.RawURLEncoding.EncodeToString(code[:]))
 	if err != nil {
 		return deliveryFailed
 	}
@@ -82,5 +100,5 @@ func run() error {
 	if _, err = fmt.Fprintln(tty, "Paired. Ctrl+C to stop."); err != nil {
 		return deliveryFailed
 	}
-	return session(ctx, conn, *display, *control)
+	return session(ctx, conn, display, *control)
 }

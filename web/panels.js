@@ -12,6 +12,37 @@ function formatDisplayMeta(d) {
   return `${d.width} × ${d.height} · ${scaleText}`;
 }
 
+function displayRow(d, isCurrent) {
+  const row = el('div', null, 'displayRow' + (isCurrent ? ' active' : ''));
+  const main = el('button', null, 'displayRowMain');
+  main.type = 'button';
+  main.disabled = isCurrent;
+  if (isCurrent) main.setAttribute('aria-current', 'true');
+  const info = el('span', null, 'rowInfo');
+  info.append(
+    el('span', d.name, 'rowTitle'),
+    el('span', formatDisplayMeta(d), 'rowMeta'),
+  );
+  main.append(info);
+  return { row, main };
+}
+
+// Before capture there is no selected display, mode editor or HTTP session.
+export function showDisplayChooser(panel, displays, error) {
+  const list = el('div', null, 'displaySection');
+  if (error || !displays.length) list.append(el('p', error || 'No displays connected', 'sub'));
+  for (const display of displays) {
+    const { row, main } = displayRow(display, false);
+    main.disabled = true;
+    row.append(main);
+    list.append(row);
+  }
+  panel.dataset.kind = 'display';
+  panel.setAttribute('aria-label', t('toolbar.display'));
+  $('panelContent').replaceChildren(list);
+  if (!panel.open) panel.show();
+}
+
 function rowIconSvg(d) {
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg');
@@ -209,17 +240,7 @@ export function installPanels({
       const activeDisplay = getDisplay();
       for (const d of hostData.displays || []) {
         const isCurrent = d.id === activeDisplay?.id;
-        const row = el('div', null, 'displayRow' + (isCurrent ? ' active' : ''));
-        const main = el('button', null, 'displayRowMain');
-        main.type = 'button';
-        main.disabled = isCurrent;
-        if (isCurrent) main.setAttribute('aria-current', 'true');
-        const info = el('span', null, 'rowInfo');
-        info.append(
-          el('span', d.name, 'rowTitle'),
-          el('span', formatDisplayMeta(d), 'rowMeta'),
-        );
-        main.append(info);
+        const { row, main } = displayRow(d, isCurrent);
         main.onclick = () => {
           if (d.id === getDisplay()?.id) return;
           closePanel();

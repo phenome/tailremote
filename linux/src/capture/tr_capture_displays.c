@@ -97,6 +97,7 @@ typedef struct {
     struct zxdg_output_v1 *xdg_output;
     uint32_t               global_name;
     uint32_t               version;
+    bool                   truncated_name;
     char                   name[64];
     char                   xdg_name[64];
     char                   description[128];
@@ -165,6 +166,7 @@ static void disp_wl_name(void *data, struct wl_output *o, const char *name) {
     (void)o;
     wl_disp_entry_t *e = (wl_disp_entry_t *)data;
     if (name) {
+        if (strlen(name) >= sizeof(e->name)) e->truncated_name = true;
         snprintf(e->name, sizeof(e->name), "%s", name);
     }
 }
@@ -212,6 +214,7 @@ static void disp_xdg_name(void *data, struct zxdg_output_v1 *xo, const char *nam
     (void)xo;
     wl_disp_entry_t *e = (wl_disp_entry_t *)data;
     if (name) {
+        if (strlen(name) >= sizeof(e->xdg_name)) e->truncated_name = true;
         snprintf(e->xdg_name, sizeof(e->xdg_name), "%s", name);
     }
 }
@@ -265,8 +268,7 @@ static const struct wl_registry_listener k_disp_registry_listener = {
     .global_remove = disp_registry_global_remove,
 };
 
-static int list_displays_wayland(tr_display_t *out, int max_out) {
-    struct wl_display *dpy = wl_display_connect(NULL);
+static int list_displays_wayland(struct wl_display *dpy, tr_display_t *out, int max_out, bool strict) {
     if (!dpy) {
         return -1;
     }
@@ -280,7 +282,7 @@ static int list_displays_wayland(tr_display_t *out, int max_out) {
         wl_display_disconnect(dpy);
         return -1;
     }
-    wl_registry_add_listener(reg, &k_disp_registry_listener, &probe);
+    if (wl_registry_add_listener(reg, &k_disp_registry_listener, &probe)) goto cleanup;
 
     if (wl_display_roundtrip(dpy) < 0) {
         goto cleanup;
@@ -304,6 +306,11 @@ static int list_displays_wayland(tr_display_t *out, int max_out) {
     count = 0;
     for (int i = 0; i < probe.count && count < max_out; ++i) {
         const wl_disp_entry_t *e = &probe.entries[i];
+        // A truncated or synthesized name could alias a different pinned output.
+        if (strict && (!e->output || e->truncated_name || (!e->name[0] && !e->xdg_name[0]))) {
+            count = -1;
+            goto cleanup;
+        }
         bool rotated = (e->transform == WL_OUTPUT_TRANSFORM_90 ||
                         e->transform == WL_OUTPUT_TRANSFORM_270 ||
                         e->transform == WL_OUTPUT_TRANSFORM_FLIPPED_90 ||
@@ -317,6 +324,10 @@ static int list_displays_wayland(tr_display_t *out, int max_out) {
                 phys_w = (int32_t)lroundf((float)e->logical_w * scale);
                 phys_h = (int32_t)lroundf((float)e->logical_h * scale);
             } else {
+                if (strict) {
+                    count = -1;
+                    goto cleanup;
+                }
                 continue;
             }
         } else if (e->has_logical_size && e->logical_w > 0 && e->logical_h > 0) {
@@ -381,6 +392,10 @@ cleanup:
     return count;
 }
 
+int tr_capture_list_connected(struct wl_display *dpy, tr_display_t *out, int max_out) {
+    return list_displays_wayland(dpy, out, max_out, true);
+}
+
 int tr_capture_list_displays(tr_display_t *out, int max_out) {
     if (!out || max_out <= 0) {
         return -1;
@@ -396,7 +411,7 @@ int tr_capture_list_displays(tr_display_t *out, int max_out) {
             return n;
         }
     }
-    int n = list_displays_wayland(out, max_out);
+    int n = list_displays_wayland(wl_display_connect(NULL), out, max_out, false);
     if (n >= 0 && n < max_out && tr_capture_detect_backend() == TR_CAPTURE_BACKEND_PORTAL) {
         int32_t vw = 0, vh = 0, vfps = 60;
         float vscale = 1.0f;

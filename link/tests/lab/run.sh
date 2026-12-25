@@ -15,7 +15,7 @@ trap cleanup EXIT
 trap 'exit 1' INT TERM
 opts=(--name "$name" --rm --pull=never --security-opt no-new-privileges
       -v "$volume:/work" -v "$lab:/lab:ro" -v "$src/link:/src/link:ro"
-      -v "$src/viewer:/src/viewer:ro" -w /src/link)
+      -v "$src/viewer:/src/viewer:ro" -v "$src/web:/src/web:ro" -w /src/link)
 docker run "${opts[@]}" --network none --user 0 "$web" chown 1000:1000 /work
 opts+=(--user 1000:1000 --cap-drop ALL)
 docker run "${opts[@]}" "$web" bash /lab/build.sh

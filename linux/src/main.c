@@ -652,6 +652,13 @@ static int cmd_panel(int argc, char **argv) {
 }
 
 int main(int argc, char **argv) {
+    if (argc > 1 && !strcmp(argv[1], "--tailcat-stdio")) {
+#ifdef TR_TAILCAT_STDIO
+        return tr_host_stdio(argc - 2, argv + 2);
+#else
+        return 1;
+#endif
+    }
     if (argc < 2) {
         const char *wl = getenv("WAYLAND_DISPLAY");
         if (wl && wl[0] != '\0') {

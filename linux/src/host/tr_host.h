@@ -21,6 +21,10 @@ typedef struct {
 
 typedef struct tr_host tr_host_t;
 
+#ifdef TR_TAILCAT_STDIO
+int tr_host_stdio(int argc, char **argv);
+#endif
+
 tr_host_t *tr_host_create(const tr_host_config_t *cfg);
 int tr_host_start(tr_host_t *host);
 void tr_host_stop(tr_host_t *host);

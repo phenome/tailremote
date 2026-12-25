@@ -3,9 +3,10 @@ set -euo pipefail
 source "$(dirname "$0")/version.sh"
 cmake -S src/linux -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DTR_BUILD_CAPTURE=ON -DTR_CAPTURE_TEST_SWAY=OFF
-cmake --build build --target tailremote-capture -j6
+cmake --build build --target tailremote tailremote-capture -j6
 mkdir "$name"
-mv host build/tailremote-capture "$name/"
+mv build/tailremote "$name/tailremote-host"
+mv tailremote host build/tailremote-capture "$name/"
 cp src/LICENSE "$name/"
 # Include copyright notices from the Wayland protocol definitions.
 for xml in src/linux/protocols/*.xml /usr/share/wayland-protocols/{unstable/{linux-dmabuf,idle-inhibit,xdg-output,xdg-decoration},stable/xdg-shell,staging/fractional-scale,stable/viewporter}/*.xml; do

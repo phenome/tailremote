@@ -187,6 +187,8 @@ bool tr_capture_sway_is_owned_headless(const char *display_id);
 int  tr_capture_parse_sway_outputs_json(const char *json, size_t json_len,
                                         const char *owned_headless,
                                         tr_display_t *out, int max_out);
+/* Consumes the supplied connection, including on enumeration failure. */
+int tr_capture_list_connected(struct wl_display *dpy, tr_display_t *out, int max_out);
 int  tr_capture_sway_list_displays(tr_display_t *out, int max_out);
 int  tr_capture_sway_ensure_headless(int width, int height, int fps, float scale,
                                      char *out_name, size_t out_cap, bool *out_created);

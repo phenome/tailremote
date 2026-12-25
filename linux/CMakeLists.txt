@@ -262,6 +262,10 @@ if(TR_BUILD_CAPTURE)
   endif()
   option(TR_CAPTURE_TEST_SWAY "Also build an isolated, unguarded Sway test executable" OFF)
   tr_add_wayland_protocol("${CMAKE_CURRENT_SOURCE_DIR}/protocols/hyprland-lock-notify-v1.xml" "hyprland-lock-notify-v1")
+  target_sources(tailremote PRIVATE src/host/tr_host_stdio.c src/worker/session.c
+    ${TR_WL_GENERATED_SRCS} ${TR_WL_GENERATED_HDRS})
+  target_link_libraries(tailremote PRIVATE PkgConfig::JANSSON)
+  target_compile_definitions(tailremote PRIVATE TR_TAILCAT_STDIO)
   function(add_capture_worker target session_source)
     add_executable(${target}
       src/worker/main.c src/worker/video.c src/worker/commands.c ${session_source}

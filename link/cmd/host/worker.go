@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,7 +18,7 @@ type worker struct {
 	input   *os.File
 	frames  chan wire.Record
 	needIDR chan struct{}
-	started chan struct{}
+	started chan wire.Record
 	failed  chan string
 	revoked atomic.Bool
 }
@@ -27,7 +28,13 @@ func launch(ctx context.Context, display string, control bool) (*worker, error) 
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(filepath.Join(filepath.Dir(exe), "tailremote-capture"), "--display", display)
+	cmd := exec.Command(filepath.Join(filepath.Dir(exe), "tailremote-host"), "--tailcat-stdio")
+	if preview == "true" {
+		cmd = exec.Command(filepath.Join(filepath.Dir(exe), "tailremote-capture"))
+	}
+	if display != "" {
+		cmd.Args = append(cmd.Args, "--display", display)
+	}
 	if control {
 		cmd.Args = append(cmd.Args, "--control")
 	}
@@ -47,7 +54,7 @@ func launch(ctx context.Context, display string, control bool) (*worker, error) 
 	w := &worker{
 		cmd: cmd, input: in.(*os.File),
 		frames: make(chan wire.Record, 1), needIDR: make(chan struct{}, 1),
-		started: make(chan struct{}), failed: make(chan string, 1),
+		started: make(chan wire.Record, 1), failed: make(chan string, 1),
 	}
 	go func() {
 		ready, waiting := false, false
@@ -66,9 +73,23 @@ func launch(ctx context.Context, display string, control bool) (*worker, error) 
 					Code string `json:"code"`
 				}
 				if json.Unmarshal(r.Body, &m) == nil {
-					if m.T == "started" && !ready {
+					if preview != "true" && m.T == "bridge" && !ready && string(r.Body) == fmt.Sprintf(`{"t":"bridge","v":2,"control":%t,"pinned":%t}`, control, display != "") {
 						ready = true
-						close(w.started)
+						w.started <- r
+						continue
+					}
+					if preview != "true" && ready && m.T == "result" {
+						select {
+						case w.frames <- r:
+						default:
+							w.revoke("protocol_failed")
+							return
+						}
+						continue
+					}
+					if preview == "true" && m.T == "started" && !ready {
+						ready = true
+						w.started <- wire.Control(fmt.Sprintf(`{"t":"ready","control":%t}`, control))
 						continue
 					}
 					if m.T == "error" && m.Code != "" {
@@ -79,7 +100,7 @@ func launch(ctx context.Context, display string, control bool) (*worker, error) 
 				w.revoke("protocol_failed")
 				return
 			}
-			if !ready {
+			if !ready || preview != "true" {
 				w.revoke("protocol_failed")
 				return
 			}

@@ -8,6 +8,7 @@ import (
 	"net"
 	"time"
 
+	strict "github.com/go-json-experiment/json"
 	"github.com/phenome/tailremote/link/internal/direct"
 	"github.com/phenome/tailremote/link/internal/wire"
 )
@@ -108,6 +109,8 @@ func desktop(parent context.Context, path stream, display string, control bool) 
 	defer startup.Stop()
 	started := w.started
 	ready, ping := false, false
+	var lastID uint32
+	var pending bool
 	var count int
 	window := time.Now()
 	for {
@@ -136,11 +139,11 @@ func desktop(parent context.Context, path stream, display string, control bool) 
 			return fail(code)
 		case <-startup.C:
 			return fail("startup_timeout")
-		case <-started:
+		case hello := <-started:
 			startup.Stop()
 			started = nil
 			ready = true
-			write(wire.Control(fmt.Sprintf(`{"t":"ready","control":%t}`, control)))
+			write(hello)
 		case <-needIDR:
 			// Wait for the previous write before asking for a recovery frame.
 			w.input.SetWriteDeadline(time.Now().Add(time.Second))
@@ -148,6 +151,15 @@ func desktop(parent context.Context, path stream, display string, control bool) 
 				return fail("write_failed")
 			}
 		case r := <-frames:
+			if preview != "true" {
+				var result struct {
+					ID uint32 `json:"id"`
+				}
+				if !pending || strict.Unmarshal(r.Body, &result) != nil || result.ID != lastID {
+					return fail("protocol_failed")
+				}
+				pending = false
+			}
 			write(r)
 		case err := <-sent:
 			if err != nil {
@@ -182,7 +194,19 @@ func desktop(parent context.Context, path stream, display string, control bool) 
 				if w.revoked.Load() {
 					return fail(<-w.failed)
 				}
-				if code := validate(msg, control); code != "" {
+				if preview != "true" {
+					var req struct {
+						T  string `json:"t"`
+						ID uint32 `json:"id"`
+						Op string `json:"op"`
+					}
+					if pending || len(msg) > 256 || strict.Unmarshal([]byte(msg), &req, strict.RejectUnknownMembers(true)) != nil ||
+						req.T != "rpc" || req.Op != "status" || req.ID <= lastID {
+						return fail("protocol_failed")
+					}
+					lastID, pending = req.ID, true
+					msg = fmt.Sprintf(`{"t":"rpc","id":%d,"op":"status"}`, lastID)
+				} else if code := validate(msg, control); code != "" {
 					return fail(code)
 				}
 				w.input.SetWriteDeadline(time.Now().Add(time.Second))

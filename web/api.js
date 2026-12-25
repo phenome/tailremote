@@ -40,6 +40,40 @@ export function getClientId(storage) {
   return id;
 }
 
+// Private links carry typed operations only. Never fall through to Pages fetch.
+export function statusTransport(send, fail) {
+  let id = 0;
+  let pending;
+  return {
+    status() {
+      if (pending) return pending.promise;
+      let resolve, reject;
+      const promise = new Promise((ok, bad) => { resolve = ok; reject = bad; });
+      const timer = setTimeout(() => fail('read_failed'), 8000);
+      pending = { promise, resolve, reject, timer };
+      send(JSON.stringify({ t: 'rpc', id: ++id, op: 'status' }));
+      return promise;
+    },
+    receive(msg) {
+      if (!pending || msg.t !== 'result' || msg.id !== id) return fail('read_failed');
+      const call = pending;
+      clearTimeout(call.timer);
+      pending = null;
+      if (msg.status === 200 && Array.isArray(msg.body?.displays)) call.resolve(msg.body);
+      else if (msg.status === 503 && msg.body?.code === 'displays_failed') call.reject(Error('Could not read displays'));
+      else {
+        call.reject(Error('Invalid status'));
+        fail('read_failed');
+      }
+    },
+    close() {
+      clearTimeout(pending?.timer);
+      pending?.reject(Error('Disconnected'));
+      pending = null;
+    },
+  };
+}
+
 export async function api(path, method = 'GET', body, { signal } = {}) {
   if (method === 'GET' && path === '/api/status' && body === undefined && window.__trInitialStatus) {
     const initial = window.__trInitialStatus;
