@@ -71,7 +71,7 @@ Output artifacts are written to `macos/dist/`.
 ## Publishing a Release of This Fork
 
 1. Set `pkgver` in `linux/packaging/arch/PKGBUILD` above the last release, for example `2.4.1`, and run `makepkg` there.
-2. Publish the files in `src/tailcat/viewer/` as `https://phenome.github.io/tailremote/`.
+2. Publish all files in `src/tailcat/viewer/`, with `.nojekyll`, as `https://phenome.github.io/tailremote/`.
 3. Create the GitHub release `v2.4.1` with the package and this `latest.json`, which installed hosts check for updates:
 
 ```json
