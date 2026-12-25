@@ -1,4 +1,3 @@
-#include "monotonic.h"
 #include "tr_host_internal.h"
 #include "tr_serve_error_log.h"
 #include "tr_settings.h"
@@ -58,7 +57,9 @@ static const char *detect_device_type(void) {
 }
 
 uint64_t tr_host_now_ms(void) {
-    return (uint64_t)monotonic_ms();
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1000000ULL);
 }
 
 static const char TR_CROCKFORD_ALPHABET[] = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";

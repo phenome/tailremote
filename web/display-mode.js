@@ -119,7 +119,7 @@ export function sameOfferMaxSize(a, b) {
   return a.maxWidth === b.maxWidth && a.maxHeight === b.maxHeight;
 }
 
-export function displayModeControls(content, id, onChange, initialHost, resize) {
+export function displayModeControls(content, id, onChange, initialHost) {
   const box = document.getElementById('displayMode').content.firstElementChild.cloneNode(true);
   applyDomI18n(box);
   content.append(box);
@@ -196,7 +196,7 @@ export function displayModeControls(content, id, onChange, initialHost, resize) 
     message.hidden = !text;
   }
   async function refresh() {
-    if (resize || !active() || busy) return;
+    if (!active() || busy) return;
     const version = getDisplayModeVersion();
     try {
       const host = await api('/api/status');
@@ -233,7 +233,6 @@ export function displayModeControls(content, id, onChange, initialHost, resize) 
           : action === 'scale'
             ? { width: display.width, height: display.height, hiDPI: nextScale === '2' }
             : target();
-      if (resize) return await resize(body);
       display = await api(path, 'POST', body);
       bumpDisplayModeVersion();
       if (active()) {

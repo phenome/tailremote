@@ -130,7 +130,7 @@ void tr_input_text(tr_input_t *in, const char *utf8_text) {
     g_rec.text_buf[n] = '\0';
 }
 
-bool tr_input_release_all(tr_input_t *in) { (void)in; return true; }
+void tr_input_release_all(tr_input_t *in) { (void)in; }
 void tr_input_set_portal_session(tr_input_t *in, struct tr_portal_session *portal) { (void)in; (void)portal; }
 void tr_input_destroy(tr_input_t *in) { (void)in; }
 

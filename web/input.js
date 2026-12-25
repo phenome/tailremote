@@ -9,13 +9,12 @@ export { canSwapCtrlCmd };
 const buttonBits = [1, 4, 2, 8, 16];
 const clamp = (n) => Math.max(0, Math.min(1, n));
 
-export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboard, acceptKey, send, cancelPending, mode, getHost, getSwapCtrlCmd, inputReady, onInputRejected, snapshotPaste = extractClipboardData, onBeforePaste, onRemoteClipboardAction, pasteTimeoutMs = 10000 }) {
+export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboard, send, cancelPending, mode, getHost, getSwapCtrlCmd, onBeforePaste, onRemoteClipboardAction, pasteTimeoutMs = 10000 }) {
   const rawTransmit = send;
   let wireButtons = 0;
   let flushPendingTapRef = null;
   function transmit(event) {
     const ok = rawTransmit(event);
-    if (onInputRejected && pendingInput) sentInCommand++;
     if (event?.type === 'pointer') {
       if (ok === false) {
         if (event.action === 'down' || event.action === 'up') wireButtons = 0;
@@ -31,58 +30,14 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   let inputGeneration = 0;
   let queuedMove = null;
   const queuedTaps = [];
-  // Only private clipboard sessions opt in. A queued down reserves its
-  // matching up even when the normal admission budget is exhausted.
-  const releases = new Set();
-  const full = () => queued >= 768;
-  const rejectInput = () => onInputRejected('Input queue full. Input skipped');
-  let queued = 0, sentInCommand = 0;
-  async function waitForCredit(generation, signal) {
-    do {
-      // A mobile shortcut can emit several records, including modifier ups.
-      const delay = 10 * Math.max(1, sentInCommand);
-      sentInCommand = 0;
-      await new Promise(resolve => setTimeout(resolve, delay));
-      if (generation !== inputGeneration || signal?.aborted) return false;
-    } while (inputReady && !inputReady());
-    return generation === inputGeneration;
-  }
-  function canUseReleaseReserve(reserved, action) {
-    // Bulk can fill 24 of the 32 relay slots. Keep the second half
-    // of this allowance for ups when taps overlap or include a drag.
-    if (reserved) return sentInCommand < 8;
-    if (!sentInCommand || sentInCommand >= 4 || (action !== 'down' && action !== 'move')) return false;
-    if (wireButtons & ~state.buttons) return true;
-    for (const code of wireHeld)
-      if (!modifierBits[code] && !held.has(code)) return true;
-    return false;
-  }
-  function enqueue(command, action, code) {
+  function enqueue(command) {
     if (!pendingInput) {
       const result = command();
       if (!result?.then) return result;
       pendingInput = result;
     } else {
       const generation = inputGeneration;
-      const reserved = onInputRejected && action === 'up' && releases.delete(code);
-      if (onInputRejected) {
-        if (!reserved && full()) {
-          rejectInput();
-          return false;
-        }
-        if (action === 'down') releases.add(code);
-        queued++;
-      }
-      pendingInput = pendingInput.then(async () => {
-        if (generation !== inputGeneration) return;
-        if (onInputRejected) {
-          // The soft route thresholds leave room for matching releases.
-          // Send them in order in this turn and charge their pacing to
-          // the next ordinary command, so a tap cannot turn into a hold.
-          if (!canUseReleaseReserve(reserved, action) && !await waitForCredit(generation)) return;
-          if (generation !== inputGeneration) return;
-          queued--;
-        }
+      pendingInput = pendingInput.then(() => {
         if (generation === inputGeneration) return command();
       });
     }
@@ -95,7 +50,6 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       emitTap(tap, false);
       return;
     }
-    if (onInputRejected && full()) return rejectInput();
     queuedTaps.push({ tap, emitTap });
     enqueue(() => {
       const idx = queuedTaps.findIndex((entry) => entry.tap === tap);
@@ -118,32 +72,18 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
         enqueue(() => {
           if (queuedMove === slot) queuedMove = null;
           transmit(slot.event);
-        }, 'move');
+        });
       }
       return;
     }
     queuedMove = null;
-    enqueue(() => transmit(event), event.action, event.button);
+    enqueue(() => transmit(event));
   };
   const activePasteControllers = new Set();
-  function pasteBusy() {
-    if (!onInputRejected || !pendingInput) return false;
-    onInputRejected('Paste busy. Try again after queued input');
-    return true;
-  }
   function paste(command, payloadPromise, onCancel) {
-    if (pasteBusy()) return onCancel?.(key);
     flushPendingTapRef?.();
     const generation = inputGeneration;
     const prev = pendingInput;
-    if (onInputRejected) {
-      sentInCommand = 0;
-      releases.clear();
-      for (const code of wireHeld) releases.add(code);
-      for (let button = 0; button < buttonBits.length; button++)
-        if (wireButtons & buttonBits[button]) releases.add(button);
-      releases.add('KeyV');
-    }
     const controller = new AbortController();
     activePasteControllers.add(controller);
     const ready = (async () => {
@@ -156,10 +96,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     let syncPromise;
     try {
       syncPromise = Promise.resolve(
-        onBeforePaste(ready, {
-          signal: controller.signal, keepAlive: () => resetTimer?.(),
-          waitForInput: () => !inputReady || inputReady() || waitForCredit(generation, controller.signal),
-        }),
+        onBeforePaste(ready, { signal: controller.signal, keepAlive: () => resetTimer?.() }),
       ).catch(() => false);
     } catch {
       syncPromise = Promise.resolve(false);
@@ -278,7 +215,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     return mask;
   }
   function emitKey(action, code, flags = 0, repeat = false) {
-    if (!code || code === 'Unidentified' || (acceptKey && !acceptKey(code, repeat))) return false;
+    if (!code || code === 'Unidentified') return false;
     const bit = modifierBits[code] || 0;
     const caps = flags & 16;
     if (action === 'up') {
@@ -323,7 +260,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   function key(action, code, flags = 0, repeat = false) {
     flushPendingTapRef?.();
     queuedMove = null;
-    return enqueue(() => emitKey(action, code, flags, repeat), action, code);
+    enqueue(() => emitKey(action, code, flags, repeat));
   }
   function consumeLatched() {
     if (!latched.size) return [];
@@ -362,8 +299,8 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       latched.delete(code);
       if (!held.has(code)) key('up', code, 0);
     } else {
-      if (key('down', code, 0) === false && onInputRejected) return;
       latched.add(code);
+      key('down', code, 0);
     }
     onModifiersChange?.();
   }
@@ -551,7 +488,6 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     return matchesResolvedEntry(raw, event, resolvedCodes.get(raw));
   }
   function hardwareKey(event) {
-    if (acceptKey && !acceptKey(event.code, event.repeat)) { event.preventDefault(); return; }
     const down = event.type === 'keydown';
     const raw = rawKeyCode(event);
     let code;
@@ -599,10 +535,6 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     }
     const clipAction = down && !event.repeat ? isClipboardShortcut(code, rawMods) : null;
     if (clipAction === 'paste' && onBeforePaste) {
-      if (pasteBusy()) {
-        event.preventDefault();
-        return;
-      }
       const isNativePaste = isMacClient
         ? (event.metaKey && !event.ctrlKey && !event.shiftKey)
         : (event.ctrlKey && !event.metaKey);
@@ -670,7 +602,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     !node || node === window || node === document ||
     node === document.body || node === document.documentElement;
   function fallbackHardwareKey(event) {
-    if (stage.isConnected === false || event.defaultPrevented || !hasResolvedKey(event)) return;
+    if (event.defaultPrevented || !hasResolvedKey(event)) return;
     if (!isUnclaimedFocus(document.activeElement) || !isUnclaimedFocus(event.target)) return;
     if (connectionEl && !connectionEl.hidden) return;
     if (panelEl?.open) return;
@@ -685,7 +617,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     if (!onBeforePaste || !pendingPaste) return;
     if (document.activeElement !== stage && !stage.contains(document.activeElement)) return;
     event.preventDefault();
-    pendingPaste.resolve(snapshotPaste(event.clipboardData));
+    pendingPaste.resolve(extractClipboardData(event.clipboardData));
   });
 
   const {
@@ -737,8 +669,6 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     activePasteControllers.clear();
     clearPendingPaste();
     pendingInput = null;
-    queued = 0;
-    releases.clear();
     queuedMove = null;
     queuedTaps.length = 0;
     endPinch();
@@ -775,7 +705,6 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     flushPendingTap();
     const surviving = queuedTaps.splice(0);
     releaseAll();
-    if (onInputRejected && surviving.length) return onInputRejected('Focus lost. Queued taps canceled');
     for (const { tap, emitTap } of surviving) emitTap(tap, true);
   });
   document.addEventListener('visibilitychange', () => {
@@ -806,17 +735,16 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
         if (consumed.length) releaseLatchedCodes(consumed, emitKey);
       };
       if (onBeforePaste && keyCode === 'KeyV' && (bit === 2 || bit === 8)) {
-        paste(combo, undefined, (release = emitKey) => {
-          if (consumed.length) releaseLatchedCodes(consumed, release);
+        paste(combo, undefined, () => {
+          if (consumed.length) releaseLatchedCodes(consumed, emitKey);
         });
-        return;
       }
-      const copy = (keyCode === 'KeyC' || keyCode === 'KeyX') && (bit === 2 || bit === 8);
-      const admitted = enqueue(() => {
-        if (copy) onRemoteClipboardAction?.();
-        combo();
-      });
-      if (admitted === false) releaseLatchedCodes(consumed, key);
+      else if (onRemoteClipboardAction && (keyCode === 'KeyC' || keyCode === 'KeyX') && (bit === 2 || bit === 8)) {
+        enqueue(() => {
+          onRemoteClipboardAction();
+          combo();
+        });
+      } else enqueue(combo);
     },
     toggleModifier,
     clearLatched,

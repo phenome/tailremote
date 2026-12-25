@@ -9,7 +9,7 @@
 #include <string.h>
 #include <sys/types.h>
 
-#define TR_DISPLAY_OVERFLOW (-2)
+#define TR_MAX_OUTPUTS 16
 #define TR_BUF_SLOTS 3
 
 struct gbm_device;
@@ -90,12 +90,6 @@ struct tr_capture {
 
     pthread_t    thread;
     bool         started;
-    bool         pinned; /* Only capture the named wl_output for its original lifetime. */
-#if defined(TR_CAPTURE_WORKER) || defined(TR_TAILCAT_STDIO)
-    struct hyprland_lock_notification_v1 *lock_notification;
-    atomic_bool lock_seen;
-#endif
-    atomic_bool  display_failed;
     atomic_bool  active;
     atomic_bool  is_headless;
     bool         cursor_hidden_acquired;
@@ -187,8 +181,6 @@ bool tr_capture_sway_is_owned_headless(const char *display_id);
 int  tr_capture_parse_sway_outputs_json(const char *json, size_t json_len,
                                         const char *owned_headless,
                                         tr_display_t *out, int max_out);
-/* Consumes the supplied connection, including on enumeration failure. */
-int tr_capture_list_connected(struct wl_display *dpy, tr_display_t *out, int max_out);
 int  tr_capture_sway_list_displays(tr_display_t *out, int max_out);
 int  tr_capture_sway_ensure_headless(int width, int height, int fps, float scale,
                                      char *out_name, size_t out_cap, bool *out_created);

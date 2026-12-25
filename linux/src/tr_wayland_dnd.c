@@ -1,4 +1,3 @@
-#include "util/tr_wayland_sync.h"
 #include "tr_wayland_dnd_internal.h"
 #include "util/tr_hypr.h"
 static pthread_mutex_t g_dnd_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -126,8 +125,6 @@ static void cleanup_interactive_resources(dnd_ctx_t *ctx, bool button_pressed) {
                                        WL_POINTER_BUTTON_STATE_RELEASED);
         zwlr_virtual_pointer_v1_frame(ctx->vptr);
     }
-    if (ctx->vptr && ctx->display && !tr_wayland_sync_releases(ctx->display))
-        fputs("Input release unconfirmed.\n", stderr);
     if (ctx->layer_surface) {
         zwlr_layer_surface_v1_destroy(ctx->layer_surface);
         ctx->layer_surface = NULL;

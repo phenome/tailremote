@@ -2046,38 +2046,3 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden]):not(.dock-hidden)) #transfe
     transition-delay: 0s !important;
   }
 }
-
-/* The paired chooser has no active stream or toolbar yet. */
-#viewer.chooser { background: var(--bg); }
-#viewer.chooser > :not(#panel) {
-  display: none;
-}
-.chooser .displayRowMain {
-  margin: 0;
-  opacity: 1;
-  cursor: pointer;
-}
-.chooser #panel > button {
-  margin-top: 16px;
-  width: 100%;
-}
-#viewer.private {
-  width: 100%;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  text-align: left;
-}
-.private .privateRoute {
-  padding: 0 8px;
-  color: #aff4cf;
-  font-size: 13px;
-}
-.private #toolbar { overflow-x: auto; }
-.private #panel h2 { font-size: 18px; margin: 0 0 12px; }
-.private #panel > .sub { margin-bottom: 12px; }
-@media (max-width: 600px) {
-  .private #toolbar .btnLabel { display: none; }
-  .private #toolbar button { padding: 0 7px; }
-  .private #toolbar .divider { display: none; }
-}

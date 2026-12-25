@@ -142,10 +142,6 @@ static uint32_t dom_code_to_evdev(const char *code) {
     return 0;
 }
 
-bool tr_input_supports_key(const char *code) {
-    return dom_code_to_evdev(code) != 0;
-}
-
 static bool is_modifier_keycode(uint32_t keycode) {
     return keycode == TR_KEY_LEFTSHIFT || keycode == TR_KEY_RIGHTSHIFT ||
            keycode == TR_KEY_LEFTCTRL  || keycode == TR_KEY_RIGHTCTRL  ||
@@ -378,7 +374,8 @@ void tr_input_key(tr_input_t *in, const char *dom_code, bool down, uint8_t mods)
         return;
     }
 
-    if (!tr_input_begin_event(in, true)) return;
+    pthread_mutex_lock(&in->lock);
+    tr_input_sync_events_locked(in, false, true);
     if (in->vkbd && in->display) {
         const uint32_t ts = tr_input_now_ms();
         const bool was_down = tr_input_key_bitset_get(in->pressed_keys, keycode) ||
@@ -447,7 +444,8 @@ void tr_input_text(tr_input_t *in, const char *utf8_text) {
         return;
     }
 
-    if (!tr_input_begin_event(in, true)) return;
+    pthread_mutex_lock(&in->lock);
+    tr_input_sync_events_locked(in, false, true);
     if (in->vkbd && in->display) {
         const uint32_t saved_locked = in->mods_locked;
         const uint32_t saved_group = in->active_group;

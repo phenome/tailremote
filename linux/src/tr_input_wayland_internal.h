@@ -24,9 +24,6 @@
 #include "wlr-virtual-pointer-unstable-v1-client-protocol.h"
 #include "xdg-output-unstable-v1-client-protocol.h"
 
-/* Takes ownership of an already verified connection, including on failure. */
-tr_input_t *tr_input_create_connected(const char *display_id, struct wl_display *display);
-
 enum {
     TR_XKB_MOD_SHIFT = 1u << 0,
     TR_XKB_MOD_LOCK  = 1u << 1,
@@ -83,7 +80,6 @@ struct tr_input {
     tr_input_output_t outputs[TR_INPUT_MAX_OUTPUTS];
     char target_output_name[64];
     bool bound_to_output;
-    bool require_bound_output;
     uint32_t bound_output_global;
     bool outputs_dirty;
     bool new_output_added;
@@ -116,18 +112,6 @@ uint32_t tr_input_now_ms(void);
 bool tr_input_key_bitset_get(const uint64_t bits[4], uint32_t keycode);
 void tr_input_key_bitset_set(uint64_t bits[4], uint32_t keycode, bool down);
 void tr_input_sync_events_locked(struct tr_input *in, bool force_roundtrip, bool poll_hypr);
-
-/* Dispatch may remove the selected output. A successful call holds the
- * input lock through emission. Never fall back to a different device. */
-static inline bool tr_input_begin_event(struct tr_input *in, bool poll_hypr) {
-    pthread_mutex_lock(&in->lock);
-    tr_input_sync_events_locked(in, false, poll_hypr);
-    if (!in->require_bound_output || (in->bound_to_output && in->display &&
-                                     !wl_display_get_error(in->display))) return true;
-    pthread_mutex_unlock(&in->lock);
-    return false;
-}
-
 void tr_input_ensure_default_keymap(struct tr_input *in);
 int tr_input_upload_xkb_keymap(struct tr_input *in);
 void tr_input_push_modifiers_locked(struct tr_input *in, uint32_t dep, uint32_t lat,

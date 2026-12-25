@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall/js"
 	"time"
 
@@ -22,6 +23,7 @@ type tunnel struct {
 	http *http.Client
 	mu   sync.Mutex
 	cl   *tailcat.Client
+	up   atomic.Bool
 }
 
 func (t *tunnel) client() *tailcat.Client {
@@ -33,7 +35,7 @@ func (t *tunnel) client() *tailcat.Client {
 	return t.cl
 }
 
-// reset drops a client whose host went away. A restarted host does not know
+// reset drops a client whose host went away. A restarted helper does not know
 // it, so the next request has to register again.
 func (t *tunnel) reset(old *tailcat.Client) {
 	t.mu.Lock()
@@ -46,7 +48,11 @@ func (t *tunnel) reset(old *tailcat.Client) {
 
 func (t *tunnel) dial(ctx context.Context, _, _ string) (net.Conn, error) {
 	cl := t.client()
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	limit := 12 * time.Second
+	if t.up.Load() {
+		limit /= 2 // the app gives up after 8 seconds
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	if _, err := cl.Ping(ctx); err != nil {
 		defer t.reset(cl)
@@ -60,8 +66,9 @@ func (t *tunnel) dial(ctx context.Context, _, _ string) (net.Conn, error) {
 	c, err := cl.DialTCPPort(ctx, 80)
 	if err != nil {
 		t.reset(cl)
-		return nil, errors.New("revoked")
+		return nil, errors.New("offline")
 	}
+	t.up.Store(true)
 	return c, nil
 }
 

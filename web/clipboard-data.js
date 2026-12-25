@@ -1,7 +1,3 @@
-export function protectedClipboard(types) {
-  return Array.from(types || []).some(type => type.toLowerCase() === 'x-kde-passwordmanagerhint');
-}
-
 export const hasHtmlMedia = (html) => /<(?:img|svg|picture|canvas|video|object)\b|data:image\//i.test(html);
 
 export function mimeToExt(type) {

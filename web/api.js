@@ -40,69 +40,6 @@ export function getClientId(storage) {
   return id;
 }
 
-// Private links carry typed operations only. Never fall through to Pages fetch.
-export function privateTransport(send, fail, reconcile) {
-  let id = 0;
-  let pending, paused, closed;
-  return {
-    pause() {
-      paused = true;
-      clearTimeout(pending?.timer);
-    },
-    resume(state) {
-      paused = false;
-      if (!pending) return;
-      if (state.last?.id !== id) {
-        clearTimeout(pending.timer);
-        pending.timer = setTimeout(() => fail('read_failed'), 12000);
-        return send(pending.message);
-      }
-      const result = state.last;
-      if (pending.op === 'select' && result.status === 200) {
-        if (result.body.displayID !== state.displayID) {
-          result.status = 404;
-          result.body = {error: 'Could not switch display'};
-        } else result.body.epoch = state.epoch;
-      }
-      this.receive(result);
-    },
-    call(op, body) {
-      if (closed) return Promise.reject(Error('Disconnected'));
-      if (pending) return pending.promise.catch(() => {}).then(() => this.call(op, body));
-      let resolve, reject;
-      const promise = new Promise((ok, bad) => { resolve = ok; reject = bad; });
-      const mutation = ['select', 'create', 'mode', 'remove'].includes(op);
-      const timer = paused ? null : setTimeout(() => {
-        if (mutation) reconcile();
-        else fail('read_failed');
-      }, 12000);
-      const message = JSON.stringify({ t: 'rpc', id: ++id, op, body });
-      pending = { promise, resolve, reject, timer, op, message };
-      if (!paused) send(message);
-      return promise;
-    },
-    receive(msg) {
-      if (paused) return;
-      if (!pending || msg.t !== 'result' || msg.id !== id) return fail('read_failed');
-      const call = pending;
-      clearTimeout(call.timer);
-      pending = null;
-      if (msg.status === 200 && (call.op !== 'status' || Array.isArray(msg.body?.displays))) call.resolve(msg.body);
-      else if (msg.body?.error) call.reject(Error(msg.body.error));
-      else {
-        call.reject(Error('Invalid status'));
-        fail('read_failed');
-      }
-    },
-    close() {
-      closed = true;
-      clearTimeout(pending?.timer);
-      pending?.reject(Error('Disconnected'));
-      pending = null;
-    },
-  };
-}
-
 export async function api(path, method = 'GET', body, { signal } = {}) {
   if (method === 'GET' && path === '/api/status' && body === undefined && window.__trInitialStatus) {
     const initial = window.__trInitialStatus;

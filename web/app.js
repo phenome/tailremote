@@ -1,5 +1,4 @@
-import { privateAux } from './private-aux.js';
-import { api, privateTransport } from './api.js';
+import { api } from './api.js';
 import { setAudioOffer } from './codec.js';
 import { resolveOfferMaxSize, sameOfferMaxSize, viewerMatchTarget } from './display-mode.js';
 import { installDisplaySwitcher } from './display-switcher.js';
@@ -8,10 +7,9 @@ import { createZoom, createDesktopView } from './zoom.js';
 import { installInput } from './input.js';
 import { installTransfer } from './transfer.js';
 import { installMobileUI } from './mobile-ui.js';
-import { privateStreamPanel } from './panel-stream.js';
-import { installPanels, showDisplayChooser } from './panels.js';
+import { installPanels } from './panels.js';
 import { $, initOverlay } from './overlay.js';
-import { codecName, initSession, privateVideo } from './session.js';
+import { codecName, initSession } from './session.js';
 
 function measureViewerHz() {
   return new Promise((resolve) => {
@@ -52,289 +50,7 @@ const DEFAULTS = {
   hdr: false,
 };
 
-function viewerInput(options) {
-  return installInput({ touchCursor: $('touchCursor'), softKeyboard: $('softKeyboard'), ...options });
-}
-
-function viewerSwitcher(options) {
-  return installDisplaySwitcher({
-    container: $('displaySwitcher'), items: $('displaySwitcherItems'),
-    moreButton: $('displayMoreButton'), ...options,
-  });
-}
-
-const privateTemplate = $('tailcatViewer');
-if (!privateTemplate) startViewer();
-
-export function openPrivateViewer(send, fail, disconnect, grant, upgrade, trySend, active = () => true, inputReady) {
-  const transport = privateTransport(send, fail, () => {
-    title.textContent = 'Display result unknown. Checking host…';
-    if (!panel.open) panel.show();
-    synchronize(route.textContent);
-  });
-  const style = document.createElement('link');
-  style.rel = 'stylesheet';
-  style.href = './web/style.css';
-  style.onerror = () => fail('load');
-  document.head.append(style);
-  const root = privateTemplate.content.querySelector('#viewer').cloneNode(true);
-  root.classList.remove('booting');
-  root.classList.add('chooser', 'private');
-  document.body.classList.add('view-mode');
-  document.body.append(root);
-  const panel = $('panel');
-  const title = document.createElement('h2');
-  title.textContent = 'Displays';
-  const permissions = document.createElement('p');
-  permissions.className = 'sub';
-  function showGrants(caps) {
-    const rights = [grant.control ? 'Control permitted' : 'Keyboard and pointer off',
-      grant.pinned ? 'One display permitted' : 'All displays permitted'];
-    if (caps?.v === 1) {
-      rights.push(caps.audio ? 'Sound permitted' : 'Sound not permitted',
-        caps.clipboard ? 'Clipboard permitted' : 'Clipboard not permitted',
-        caps.files ? 'File sharing permitted' : 'File sharing not permitted');
-    } else rights.push('Sound, clipboard and file sharing unavailable. Update the host.');
-    permissions.textContent = rights.join(' · ');
-  }
-  panel.prepend(title, permissions);
-  const end = document.createElement('button');
-  end.textContent = 'Disconnect';
-  end.onclick = disconnect;
-  panel.append(end);
-  $('panelContent').textContent = 'Reading displays…';
-  panel.show();
-  const stage = $('stage');
-  const video = $('screen');
-  const touchViewer = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
-  document.body.classList.toggle('touch-mode', touchViewer);
-  let zoom;
-  const prefs = { touch: 'mouse', dataSaver: false, hud: false };
-  let input, host, mobile;
-  const toolbar = $('toolbar');
-  const aux = privateAux({
-    root, toolbar, stage, active, control: grant.control,
-  }, trySend, fail);
-  const media = privateVideo(video, send, fail, grant.control, () => input?.releaseAll(false), aux, active);
-  function initializeInput() {
-    if (input) return;
-    zoom = touchViewer ? createZoom(stage, video) : createDesktopView(stage, video, $('desktopExtent'), () => 1);
-    input = viewerInput({
-      ...aux.inputHooks(), inputReady,
-      stage, zoom, touchViewer,
-      getHost: () => host, mode: () => prefs.touch, getSwapCtrlCmd: () => false,
-      // Linux repeats held keys. Ignore repeats before tracking a down, even after a route reset.
-      acceptKey: (code, repeat) => !repeat && window.supportsPrivateKey(code),
-      send: media.input, cancelPending: media.cancelPending,
-    });
-    mobile = installMobileUI({
-      touchViewer: touchViewer && grant.control, zoom, input, getHost: () => host, getPrefs: () => prefs,
-      save() {}, closePanel: () => panel.close(), restoreStageFocus: () => stage.focus(),
-    });
-  }
-  $('mouseButton').hidden = !grant.control || !touchViewer;
-  for (const id of ['sound', 'pinBarButton', 'revealBar', 'connection']) $(id).hidden = true;
-  const route = document.createElement('span');
-  route.className = 'privateRoute';
-  route.textContent = 'Relay';
-  toolbar.prepend(route);
-  let timer, switching = false, selected, nonce = 0, syncing, syncTimer, refreshID = 0;
-  video.addEventListener('playing', upgrade, { once: true });
-  let current, readout, disposeModes, mutating = false;
-  const hud = $('statsHud');
-  const switcher = viewerSwitcher({
-    toolbar, getHost: () => host, getDisplay: () => selected,
-    onSelectDisplay: selectDisplay, onOpenPanel: openDisplays, onClosePanel: closePanel,
-    restoreStageFocus: () => stage.focus(), getMoreLabel: () => 'Displays',
-  });
-  function closePanel() {
-    disposeModes?.();
-    clearTimeout(timer);
-    refreshID++;
-    panel.close();
-    stage.focus();
-  }
-  function openDisplays() {
-    if (panel.open && panel.dataset.kind === 'display') return closePanel();
-    title.textContent = 'Displays';
-    refresh();
-  }
-  function switchFailed(cause) {
-    const message = 'Could not switch display';
-    chooser(!cause || cause.startsWith(message) ? cause || message : message + '. ' + cause);
-  }
-  function chooser(message) {
-    media.clear();
-    current = selected = null;
-    root.classList.add('chooser');
-    title.textContent = 'Displays';
-    panel.append(end);
-    clearTimeout(timer);
-    refresh(message);
-  }
-  $('displayButton').setAttribute('aria-label', 'Displays');
-  $('qualityButton').setAttribute('aria-label', 'Stream');
-  $('displayButton').onclick = openDisplays;
-  $('full').hidden = !document.fullscreenEnabled;
-  $('full').onclick = () => document.fullscreenElement ? document.exitFullscreen() : root.requestFullscreen();
-  stage.addEventListener('pointerdown', () => { if (panel.open) closePanel(); });
-  $('qualityButton').onclick = () => {
-    if (!input) return;
-    if (panel.open && panel.dataset.kind === 'stream') return closePanel();
-    clearTimeout(timer);
-    refreshID++;
-    disposeModes?.();
-    title.textContent = 'Stream';
-    panel.dataset.kind = 'stream';
-    panel.setAttribute('aria-label', 'Stream');
-    readout = privateStreamPanel($('panelContent'), prefs, zoom, async dataSaver => {
-      if (syncing || switching || !current) throw Error('Selection changed');
-      const stats = await transport.call('stream', { ...current, dataSaver });
-      prefs.dataSaver = stats.fps === 30;
-    }, hud);
-    if (!panel.open) panel.show();
-  };
-  let lastFrames = 0, lastTime = performance.now();
-  const statsTimer = setInterval(() => {
-    const frames = video.getVideoPlaybackQuality().totalVideoFrames;
-    const now = performance.now();
-    const fps = Math.max(0, Math.round((frames - lastFrames) * 1000 / (now - lastTime)));
-    lastFrames = frames;
-    lastTime = now;
-    const text = 'H.264 · ' + video.videoWidth + ' × ' + video.videoHeight + ' · ' + fps + ' fps';
-    $('statsHudText').textContent = text;
-    if (readout?.isConnected) readout.textContent = text;
-  }, 1000);
-  async function mutate(op, body) {
-    if (switching || syncing || mutating) return;
-    mutating = true;
-    clearTimeout(timer);
-    refreshID++;
-    const affected = selected && selected.id === body.displayID;
-    if (affected) {
-      media.clear();
-      selected = current = null;
-    }
-    for (const button of $('panelContent').querySelectorAll('button')) button.disabled = true;
-    let next;
-    try {
-      next = await transport.call(op, body);
-      if (!root.isConnected) return;
-      if (op === 'remove') {
-        if (affected) chooser();
-        else refresh();
-        return;
-      }
-      host.displays = [...host.displays.filter(d => d.id !== next.id), next];
-    } catch (error) {
-      if (root.isConnected) {
-        if (affected) chooser(error.message);
-        else refresh(error.message);
-      }
-      return;
-    } finally { mutating = false; }
-    await selectDisplay(next);
-  }
-  async function selectDisplay(display) {
-    if (switching || syncing || mutating) return;
-    if (!window.VideoDecoder || !window.EncodedVideoChunk || !HTMLCanvasElement.prototype.captureStream ||
-        !video.requestVideoFrameCallback) return fail('decode_failed');
-    switching = true;
-    refreshID++;
-    clearTimeout(timer);
-    media.clear();
-    try {
-      const selection = await transport.call('select', {displayID: display.id});
-      if (!root.isConnected) return;
-      selected = display;
-      current = {sessionID: selection.sessionID, epoch: selection.epoch};
-      prefs.dataSaver = false;
-      switcher.refresh();
-      $('displayButton').title = display.name;
-      disposeModes?.();
-      media.start(selection);
-      panel.close();
-      root.classList.remove('chooser');
-      toolbar.append(end);
-      mobile.refreshTouchMode();
-      $('stage').focus();
-    } catch (error) {
-      if (root.isConnected) switchFailed(error.message);
-    } finally { switching = false; }
-  }
-  async function refresh(message) {
-    const generation = ++refreshID;
-    clearTimeout(timer);
-    try {
-      const status = await transport.call('status');
-      if (!root.isConnected || generation !== refreshID) return;
-      aux.configure(status.aux);
-      if (!root.isConnected) return;
-      showGrants(status.aux);
-      initializeInput();
-      host = status;
-      switcher.refresh();
-      title.textContent = 'Displays';
-      disposeModes?.();
-      disposeModes = showDisplayChooser(panel, host.displays, message, selectDisplay, selected?.id, host, mutate);
-    } catch (error) {
-      if (!root.isConnected || generation !== refreshID) return;
-      disposeModes?.();
-      const failure = message && !message.includes(error.message)
-        ? message + '. ' + error.message : message || error.message;
-      showDisplayChooser(panel, [], failure);
-    }
-    if (root.isConnected && !switching) timer = setTimeout(() => refresh(message), 3000);
-  }
-  // Install the close handler before a synchronous send failure can revoke us.
-  queueMicrotask(() => {
-    if (root.isConnected) refresh().catch(() => fail('read_failed'));
-  });
-  function synchronize(label) {
-    media.clear('route');
-    transport.pause();
-    syncing = true;
-    route.textContent = label;
-    clearTimeout(syncTimer);
-    syncTimer = setTimeout(() => fail('read_failed'), 12000);
-    if (label !== 'Reconnecting…') send(JSON.stringify({ t: 'sync', nonce: ++nonce }));
-  }
-  return {
-    route: synchronize,
-    receive(msg) {
-      if (msg.t === 'aux') return aux.receive(msg);
-      if (msg.t === 'display_lost') {
-        if (!switching) switchFailed(msg.error);
-        return;
-      }
-      if (msg.t !== 'sync') return transport.receive(msg);
-      if (!syncing || msg.nonce !== nonce) return;
-      syncing = false;
-      clearTimeout(syncTimer);
-      transport.resume(msg);
-      if (!switching && selected) {
-        if (selected.id !== msg.displayID) return switchFailed();
-        current.epoch = msg.epoch;
-        media.start(msg);
-      }
-    },
-    video: media.video,
-    close() {
-      clearTimeout(timer);
-      clearTimeout(syncTimer);
-      clearInterval(statsTimer);
-      disposeModes?.();
-      transport.close();
-      aux.close();
-      media.clear();
-      video.removeEventListener('playing', upgrade);
-      document.body.classList.remove('view-mode', 'touch-mode');
-      root.remove();
-      style.onerror = null;
-      style.remove();
-    },
-  };
-}
+startViewer();
 
 function startViewer() {
   initLanguage();
@@ -877,10 +593,12 @@ function startViewer() {
     getHostName: () => host?.name || 'host',
     restoreStageFocus,
   });
-  input = viewerInput({
+  input = installInput({
     zoom,
     touchViewer,
     stage,
+    touchCursor: $('touchCursor'),
+    softKeyboard: $('softKeyboard'),
     mode: () => (prefs?.touch === 'direct' ? 'direct' : 'mouse'),
     getHost,
     getSwapCtrlCmd,
@@ -926,8 +644,11 @@ function startViewer() {
     showToast: (msg, ms) => transfer.showToast(msg, ms),
     restoreStageFocus,
   });
-  displaySwitcher = viewerSwitcher({
+  displaySwitcher = installDisplaySwitcher({
     toolbar,
+    container: $('displaySwitcher'),
+    items: $('displaySwitcherItems'),
+    moreButton: $('displayMoreButton'),
     getHost,
     getDisplay,
     phoneViewer,

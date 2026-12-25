@@ -60,18 +60,16 @@ static void resolve_default_web_dir(char *out, size_t cap) {
     snprintf(out, cap, "web");
 }
 
-static const char *command = "tailremote";
-
 static void print_help(void) {
     printf(
         "TailRemote %s (Linux / Omarchy native host)\n\n"
         "Usage:\n"
-        "  %s                  Open the native Wayland Hub UI (or 'up' when headless)\n"
-        "  %s panel [options]  Open the native Wayland / Omarchy Hub UI\n"
-        "  %s up [options]     Start the TailRemote host server\n"
-        "  %s status           Show Tailscale, display, encoder, and Omarchy status\n"
-        "  %s --version, -v    Print version\n"
-        "  %s --help, -h       Show this help\n\n"
+        "  tailremote                  Open the native Wayland Hub UI (or 'up' when headless)\n"
+        "  tailremote panel [options]  Open the native Wayland / Omarchy Hub UI\n"
+        "  tailremote up [options]     Start the TailRemote host server\n"
+        "  tailremote status           Show Tailscale, display, encoder, and Omarchy status\n"
+        "  tailremote --version, -v    Print version\n"
+        "  tailremote --help, -h       Show this help\n\n"
         "Options for 'panel':\n"
         "  --port <N>                  Local host HTTP port to query (default: 7442)\n"
         "  --theme <colors.toml>       Override Omarchy theme palette file\n"
@@ -86,7 +84,7 @@ static void print_help(void) {
         "  --token <TOKEN>             Custom token for --direct mode\n"
         "  --no-serve                  Do not run 'tailscale serve --bg'\n"
         "  --allow-local               Allow WebRTC offers from 127.0.0.1 (testing)\n",
-        TAILREMOTE_VERSION, command, command, command, command, command, command);
+        TAILREMOTE_VERSION);
 }
 
 typedef enum {
@@ -654,17 +652,6 @@ static int cmd_panel(int argc, char **argv) {
 }
 
 int main(int argc, char **argv) {
-    if (argc > 0 && argv[0][0]) {
-        const char *slash = strrchr(argv[0], '/');
-        command = slash ? slash + 1 : argv[0];
-    }
-    if (argc > 1 && !strcmp(argv[1], "--tailcat-stdio")) {
-#ifdef TR_TAILCAT_STDIO
-        return tr_host_stdio(argc - 2, argv + 2);
-#else
-        return 1;
-#endif
-    }
     if (argc < 2) {
         const char *wl = getenv("WAYLAND_DISPLAY");
         if (wl && wl[0] != '\0') {
@@ -673,7 +660,7 @@ int main(int argc, char **argv) {
         return cmd_up(0, NULL);
     }
     if (strcmp(argv[1], "--version") == 0 || strcmp(argv[1], "-v") == 0) {
-        printf("%s %s (%s)\n", command, TAILREMOTE_VERSION, detect_platform_tag(NULL));
+        printf("tailremote %s (%s)\n", TAILREMOTE_VERSION, detect_platform_tag(NULL));
         return 0;
     }
     if (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0) {

@@ -3,32 +3,35 @@
 // host are redirected here.
 const home = location.pathname;
 const messages = {
+  none: 'Open the link from TailRemote on the computer you want to reach.',
   link: 'This link is not valid. Copy it again from TailRemote.',
   browser: 'This browser cannot open TailRemote links. Use a current Chrome, Edge, Firefox or Safari.',
   load: 'Could not load the viewer. Check this device’s internet connection.',
   relay: 'Could not reach the Tailcat relay. Check this device’s internet connection.',
-  offline: 'The computer is offline, or TailRemote is not running on it.',
-  revoked: 'This link was replaced. Get the new one from TailRemote.',
+  offline: 'Can’t reach this computer. It may be offline, or the link may have been replaced. Get the current link from TailRemote on that computer.',
   host: 'The computer is online, but TailRemote is not responding.',
   path: 'The two networks do not allow a direct connection. Try another network, or turn off the VPN.',
 };
 function fail(code) {
   document.getElementById('status').textContent = messages[code];
-  document.getElementById('retry').hidden = code === 'link' || code === 'browser';
+  document.getElementById('retry').hidden = ['none', 'link', 'browser'].includes(code);
+}
+function leave(code) {
+  sessionStorage.setItem('tailcat.error', code);
+  location.reload();
 }
 
 async function boot() {
-  // Like the LAN link and its cookie: keep the credential out of the address
-  // bar, and open the same host again on reload or from a bookmark.
+  // Keep the credential out of the address bar, and only as long as this tab.
   if (location.hash) {
     sessionStorage.setItem('tailcat', location.hash.slice(1));
     history.replaceState(null, '', home);
   }
-  const link = sessionStorage.getItem('tailcat') || localStorage.getItem('tailcat');
+  const link = sessionStorage.getItem('tailcat');
   const error = sessionStorage.getItem('tailcat.error');
   sessionStorage.removeItem('tailcat.error');
   if (error) return fail(error);
-  if (!link) return fail('link');
+  if (!link) return fail('none');
   if (!navigator.serviceWorker || !window.navigation || !window.RTCPeerConnection) return fail('browser');
   try {
     const go = new Go();
@@ -44,13 +47,18 @@ async function boot() {
     await controlled;
   } catch { return fail('load'); }
   // request(method, path, headers, bodySize, nextBodyChunk, signal)
-  const request = tailcatOpen(link);
-  if (!request) return fail('link');
+  const tunnel = tailcatOpen(link);
+  if (!tunnel) return fail('link');
+  // A restarted helper or relay is back within seconds, a replaced link never.
+  let pc, lost;
+  const request = (...args) => tunnel(...args).then((res) => { lost = 0; return res; }, (e) => {
+    if (e.message === 'relay' || pc?.connectionState === 'connected') lost = 0;
+    else if (e.message === 'offline' && Date.now() - (lost ||= Date.now()) > 10000) leave('offline');
+    throw e;
+  });
   let index;
   try { index = await request('GET', '/', []); } catch (e) { return fail(e.message in messages ? e.message : 'offline'); }
   if (index.status !== 200) return fail('host');
-  sessionStorage.setItem('tailcat', link);
-  localStorage.setItem('tailcat', link);
 
   // The app's own files, requested by the document itself.
   navigator.serviceWorker.onmessage = ({ data, ports: [port] }) =>
@@ -97,11 +105,10 @@ async function boot() {
   window.RTCPeerConnection = class extends NativePC {
     constructor(config) {
       super({ ...config, iceServers: [{ urls: 'stun:stun.cloudflare.com:3478' }] });
+      pc = this;
       this.addEventListener('connectionstatechange', () => {
         connected ||= this.connectionState === 'connected';
-        if (this.connectionState !== 'failed' || connected) return;
-        sessionStorage.setItem('tailcat.error', 'path');
-        location.reload();
+        if (this.connectionState === 'failed' && !connected) leave('path');
       });
     }
     async setLocalDescription(description) {

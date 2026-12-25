@@ -21,7 +21,7 @@
 #include <stdatomic.h>
 
 #define TR_MAX_SESSIONS              8
-#define TR_MAX_DISPLAYS              TR_MAX_OUTPUTS
+#define TR_MAX_DISPLAYS              16
 #define TR_MAX_AUTH_TRACK            64
 
 typedef struct {
@@ -59,7 +59,6 @@ typedef struct tr_session {
 
     struct tr_host *host;
     tailrtc_t *rtc;
-    struct video *packet_sink;
     tr_capture_t *cap;
     tr_encoder_t *enc;
     tr_audio_t *audio;

@@ -119,41 +119,6 @@ set(TR_WOL_SOURCES
   src/wol/tr_wol_relay.c
 )
 
-set(TR_INPUT_SOURCES
-  src/tr_input_wayland.c
-  src/tr_input_keyboard.c
-  src/input/tr_input_outputs.c
-  src/input/tr_input_portal.c
-  src/input/tr_input_xkb.c
-  src/input/tr_input_hypr.c
-)
-
-set(TR_DESKTOP_SOURCES
-  src/capture/tr_capture_hypr.c
-  src/capture/tr_capture_displays.c
-  src/capture/tr_capture_sway.c
-  src/capture/tr_capture_wayland.c
-  src/capture/tr_capture_wayland_dmabuf.c
-  src/capture/tr_portal_session.c
-  src/capture/tr_portal_virtual.c
-  src/capture/tr_portal_monitor.c
-  src/capture/tr_portal_eis.c
-  src/capture/tr_portal_dbus_input.c
-  src/capture/tr_capture_pipewire.c
-  src/capture/tr_capture_pipewire_cursor.c
-  src/encoder/tr_encoder_nvenc.c
-  src/encoder/tr_encoder_nvenc_probe.c
-  src/encoder/tr_encoder_vaapi.c
-  src/encoder/tr_vaapi_device.c
-  src/encoder/tr_vaapi_upload.c
-  src/encoder/tr_vaapi_bitstream.c
-  src/encoder/tr_vaapi_buffers.c
-  src/encoder/tr_sw_csc.c
-  src/encoder/tr_encoder_sw.c
-  src/encoder/tr_encoder.c
-  ${TR_INPUT_SOURCES}
-)
-
 set(TR_LINUX_SOURCES
   src/tr_json.c
   src/tr_proc.c
@@ -177,7 +142,34 @@ set(TR_LINUX_SOURCES
   src/host/tr_host_sessions.c
   src/host/tr_host_transfer.c
   src/host/tr_update.c
-  ${TR_DESKTOP_SOURCES}
+  src/capture/tr_capture_hypr.c
+  src/capture/tr_capture_displays.c
+  src/capture/tr_capture_sway.c
+  src/capture/tr_capture_wayland.c
+  src/capture/tr_capture_wayland_dmabuf.c
+  src/capture/tr_portal_session.c
+  src/capture/tr_portal_virtual.c
+  src/capture/tr_portal_monitor.c
+  src/capture/tr_portal_eis.c
+  src/capture/tr_portal_dbus_input.c
+  src/capture/tr_capture_pipewire.c
+  src/capture/tr_capture_pipewire_cursor.c
+  src/encoder/tr_encoder_nvenc.c
+  src/encoder/tr_encoder_nvenc_probe.c
+  src/encoder/tr_encoder_vaapi.c
+  src/encoder/tr_vaapi_device.c
+  src/encoder/tr_vaapi_upload.c
+  src/encoder/tr_vaapi_bitstream.c
+  src/encoder/tr_vaapi_buffers.c
+  src/encoder/tr_sw_csc.c
+  src/encoder/tr_encoder_sw.c
+  src/encoder/tr_encoder.c
+  src/tr_input_wayland.c
+  src/tr_input_keyboard.c
+  src/input/tr_input_outputs.c
+  src/input/tr_input_portal.c
+  src/input/tr_input_xkb.c
+  src/input/tr_input_hypr.c
   src/tr_clipboard_wayland.c
   src/tr_wayland_dnd.c
   src/tr_wayland_dnd_protocol.c
@@ -257,103 +249,6 @@ if(TR_HAS_FRACTIONAL_SCALE)
 endif()
 
 include(CTest)
-# The private-link worker has no HTTP, TailRTC or legacy host entry points.
-option(TR_BUILD_CAPTURE "Build the private-link desktop worker" OFF)
-if(TR_BUILD_CAPTURE)
-  pkg_check_modules(JANSSON REQUIRED IMPORTED_TARGET jansson)
-  find_package(OpenSSL REQUIRED COMPONENTS Crypto)
-  if(NOT SYSTEMD_FOUND)
-    message(FATAL_ERROR "The desktop worker needs libsystemd for session lock checks")
-  endif()
-  option(TR_CAPTURE_TEST_SWAY "Also build an isolated, unguarded Sway test executable" OFF)
-  tr_add_wayland_protocol("${CMAKE_CURRENT_SOURCE_DIR}/protocols/hyprland-lock-notify-v1.xml" "hyprland-lock-notify-v1")
-  tr_add_wayland_protocol("${CMAKE_CURRENT_SOURCE_DIR}/protocols/wlr-data-control-unstable-v1.xml" "wlr-data-control-unstable-v1")
-  target_sources(tailremote PRIVATE src/host/tr_host_stdio.c src/host/private_aux.c src/host/private_audio.c
-    src/host/private_clip.c src/host/private_bytes.c src/host/private_selection.c src/host/private_file.c
-    src/worker/session.c src/worker/video.c src/worker/output.c
-    ${TR_WL_GENERATED_SRCS} ${TR_WL_GENERATED_HDRS})
-  target_link_libraries(tailremote PRIVATE PkgConfig::JANSSON OpenSSL::Crypto)
-  target_compile_definitions(tailremote PRIVATE TR_TAILCAT_STDIO)
-  function(add_capture_worker target session_source)
-    add_executable(${target}
-      src/worker/main.c src/worker/video.c src/worker/commands.c ${session_source}
-      src/tr_json.c src/util/tr_hypr.c
-      ${TR_DESKTOP_SOURCES} ${TR_WL_GENERATED_SRCS} ${TR_WL_GENERATED_HDRS})
-    target_include_directories(${target} PRIVATE include src "${CMAKE_CURRENT_BINARY_DIR}")
-    target_compile_definitions(${target} PRIVATE _GNU_SOURCE TR_CAPTURE_WORKER TAILREMOTE_HAS_VAAPI=1)
-    target_compile_options(${target} PRIVATE -Wall -Wextra -Werror
-      $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation> -ffunction-sections -fdata-sections)
-    target_link_options(${target} PRIVATE -Wl,--gc-sections)
-    target_link_libraries(${target} PRIVATE PkgConfig::WAYLAND_CLIENT PkgConfig::JANSSON PkgConfig::SYSTEMD dl pthread m)
-  endfunction()
-  add_capture_worker(tailremote-capture src/worker/session.c)
-  if(TR_CAPTURE_TEST_SWAY)
-    add_capture_worker(tailremote-capture-sway tests/session_sway.c)
-  endif()
-  if(BUILD_TESTING)
-    add_executable(test_private_aux tests/test_private_aux.c src/host/private_aux.c)
-    target_include_directories(test_private_aux PRIVATE src/host)
-    target_compile_options(test_private_aux PRIVATE -UNDEBUG -Wall -Wextra -Werror)
-    target_link_libraries(test_private_aux PRIVATE PkgConfig::JANSSON pthread)
-    add_test(NAME private_aux COMMAND test_private_aux)
-    add_executable(test_private_file tests/test_private_file.c src/host/private_file.c src/host/private_bytes.c src/host/private_aux.c)
-    target_include_directories(test_private_file PRIVATE src/host)
-    target_compile_options(test_private_file PRIVATE -UNDEBUG -Wall -Wextra -Werror)
-    # One maximum file plus a three-byte upload and one download chunk.
-    target_compile_definitions(test_private_file PRIVATE _GNU_SOURCE PRIVATE_TOTAL_BYTES=67117059)
-    target_link_libraries(test_private_file PRIVATE PkgConfig::JANSSON pthread OpenSSL::Crypto)
-    target_compile_definitions(test_private_file PRIVATE TEST_LIST_FAILURE)
-    target_link_options(test_private_file PRIVATE -Wl,--wrap=json_array_append_new)
-    add_test(NAME private_file_single COMMAND test_private_file single)
-    add_test(NAME private_file_partial COMMAND test_private_file partial)
-    add_test(NAME private_file COMMAND test_private_file)
-    add_test(NAME private_file_budget COMMAND test_private_file budget)
-    add_executable(test_private_bytes tests/test_private_bytes.c src/host/private_bytes.c)
-    add_test(NAME private_bytes COMMAND test_private_bytes)
-
-    # Guest-only. These fixtures replace the compositor clipboard.
-    add_executable(test_private_selection EXCLUDE_FROM_ALL tests/test_private_selection.c)
-    add_executable(test_private_clip EXCLUDE_FROM_ALL tests/test_private_clip.c
-      src/host/private_clip.c src/host/private_bytes.c)
-    foreach(target test_private_selection test_private_clip)
-      target_sources(${target} PRIVATE src/host/private_selection.c
-        "${CMAKE_CURRENT_BINARY_DIR}/wlr-data-control-unstable-v1-protocol.c"
-        "${CMAKE_CURRENT_BINARY_DIR}/wlr-data-control-unstable-v1-client-protocol.h")
-      target_compile_definitions(${target} PRIVATE _GNU_SOURCE)
-      target_link_libraries(${target} PRIVATE PkgConfig::WAYLAND_CLIENT pthread)
-    endforeach()
-    foreach(target test_private_bytes test_private_selection test_private_clip)
-      target_include_directories(${target} PRIVATE src/host "${CMAKE_CURRENT_BINARY_DIR}")
-      target_compile_options(${target} PRIVATE -UNDEBUG -Wall -Wextra -Werror)
-      target_link_libraries(${target} PRIVATE PkgConfig::JANSSON OpenSSL::Crypto)
-    endforeach()
-
-    # Guest-only. Injects real input into a focused GTK fixture.
-    add_executable(test_input_release EXCLUDE_FROM_ALL tests/test_input_release.c
-      src/tr_json.c src/util/tr_hypr.c ${TR_INPUT_SOURCES}
-      ${TR_WL_GENERATED_SRCS} ${TR_WL_GENERATED_HDRS})
-    target_include_directories(test_input_release PRIVATE include src "${CMAKE_CURRENT_BINARY_DIR}")
-    target_compile_definitions(test_input_release PRIVATE _GNU_SOURCE)
-    target_compile_options(test_input_release PRIVATE -UNDEBUG -Wall -Wextra -Werror -ffunction-sections
-      $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>)
-    target_link_options(test_input_release PRIVATE -Wl,--gc-sections)
-    target_link_libraries(test_input_release PRIVATE PkgConfig::WAYLAND_CLIENT PkgConfig::JANSSON dl pthread m)
-
-    # Guest-only. This test changes compositor outputs and locks the session.
-    add_executable(test_output EXCLUDE_FROM_ALL tests/test_output.c
-      src/worker/output.c src/worker/session.c src/util/tr_hypr.c)
-    target_include_directories(test_output PRIVATE include src)
-    target_compile_definitions(test_output PRIVATE _GNU_SOURCE)
-    target_compile_options(test_output PRIVATE -UNDEBUG -Wall -Wextra -Werror -ffunction-sections)
-    target_link_options(test_output PRIVATE -Wl,--gc-sections,--wrap=recv,--wrap=send,--wrap=getrandom)
-    target_link_libraries(test_output PRIVATE PkgConfig::WAYLAND_CLIENT PkgConfig::JANSSON PkgConfig::SYSTEMD)
-    find_package(Python3 REQUIRED COMPONENTS Interpreter)
-    add_test(NAME test_capture_worker COMMAND "${Python3_EXECUTABLE}"
-      "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_capture_worker.py" $<TARGET_FILE:tailremote-capture>)
-    set_tests_properties(test_capture_worker PROPERTIES TIMEOUT 15)
-  endif()
-endif()
-
 if(BUILD_TESTING)
   add_executable(test_input_xkb
     tests/test_input_xkb.c

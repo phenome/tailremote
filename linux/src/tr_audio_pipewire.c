@@ -2,7 +2,6 @@
 #include "TailOpus.h"
 #include "tailrtc.h"
 
-#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -33,37 +32,14 @@ struct tr_audio {
     size_t accum_frames;
     int64_t next_pts_us;
     bool running;
-    atomic_bool failed;
 
 #ifdef TAILREMOTE_HAS_PIPEWIRE
     struct pw_thread_loop *loop;
     struct pw_stream *stream;
-    struct pw_context *context;
-    struct pw_core *core;
-    struct spa_hook events;
 #endif
 };
 
 #ifdef TAILREMOTE_HAS_PIPEWIRE
-
-#include "tr_audio_monitor.h"
-
-/* Consumes the loop lock on both partial startup and normal shutdown. */
-static void release_loop(struct tr_audio *audio, bool started) {
-    if (audio->stream) {
-        if (audio->running) pw_stream_disconnect(audio->stream);
-        pw_stream_destroy(audio->stream);
-    }
-    if (audio->core) pw_core_disconnect(audio->core);
-    if (audio->context) pw_context_destroy(audio->context);
-    pw_thread_loop_unlock(audio->loop);
-    if (started) pw_thread_loop_stop(audio->loop);
-    pw_thread_loop_destroy(audio->loop);
-    audio->stream = NULL;
-    audio->core = NULL;
-    audio->context = NULL;
-    audio->loop = NULL;
-}
 
 static pthread_once_t g_pw_init_once = PTHREAD_ONCE_INIT;
 
@@ -83,10 +59,9 @@ static void on_stream_state_changed(void *userdata,
                                     enum pw_stream_state old_state,
                                     enum pw_stream_state state,
                                     const char *error) {
-    struct tr_audio *audio = userdata;
-    if (state == PW_STREAM_STATE_ERROR ||
-        (state == PW_STREAM_STATE_UNCONNECTED && old_state != PW_STREAM_STATE_UNCONNECTED))
-        atomic_store(&audio->failed, true);
+    (void)userdata;
+    (void)old_state;
+    (void)state;
     (void)error;
 }
 
@@ -110,11 +85,6 @@ static void on_stream_process(void *userdata) {
     const uint32_t offset = buf->datas[0].chunk->offset;
     const uint32_t size = buf->datas[0].chunk->size;
     const size_t stride = sizeof(float) * TR_AUDIO_CHANNELS;
-    if (offset > buf->datas[0].maxsize || size > buf->datas[0].maxsize - offset) {
-        atomic_store(&audio->failed, true);
-        pw_stream_queue_buffer(audio->stream, b);
-        return;
-    }
     if (size < stride) {
         pw_stream_queue_buffer(audio->stream, b);
         return;
@@ -142,9 +112,7 @@ static void on_stream_process(void *userdata) {
                                                     TR_AUDIO_FRAME_SIZE,
                                                     pkt,
                                                     (int)sizeof(pkt));
-                if (pkt_len <= 0) {
-                    atomic_store(&audio->failed, true);
-                } else {
+                if (pkt_len > 0) {
                     if (audio->next_pts_us == 0) {
                         audio->next_pts_us = monotonic_us();
                     }
@@ -173,7 +141,6 @@ tr_audio_t *tr_audio_create(tr_audio_pkt_cb on_opus_pkt, void *userdata) {
         return NULL;
     }
 
-    atomic_init(&audio->failed, false);
     audio->on_opus_pkt = on_opus_pkt;
     audio->userdata = userdata;
     audio->opus = tailopus_create(TR_AUDIO_SAMPLE_RATE, TR_AUDIO_CHANNELS, TR_AUDIO_BITRATE_BPS);
@@ -185,22 +152,15 @@ tr_audio_t *tr_audio_create(tr_audio_pkt_cb on_opus_pkt, void *userdata) {
     return audio;
 }
 
-int tr_audio_failed(const tr_audio_t *audio) {
-    return !audio || atomic_load(&audio->failed);
-}
-
-static int start(tr_audio_t *audio, tr_audio_allowed_cb allowed, void *arg) {
-    bool monitor = allowed != NULL;
-    (void)arg;
+int tr_audio_start(tr_audio_t *audio) {
     if (!audio) {
         return -1;
     }
     if (audio->running) {
-        return monitor ? -1 : 0;
+        return 0;
     }
 
 #ifdef TAILREMOTE_HAS_PIPEWIRE
-    atomic_store(&audio->failed, false);
     pthread_once(&g_pw_init_once, init_pipewire_once);
 
     audio->accum_frames = 0;
@@ -208,7 +168,8 @@ static int start(tr_audio_t *audio, tr_audio_allowed_cb allowed, void *arg) {
 
     audio->loop = pw_thread_loop_new("tailremote-audio", NULL);
     if (!audio->loop) {
-        return monitor ? -1 : 0;
+        /* Gracefully no-op when PipeWire is unavailable (e.g. headless cloud VM). */
+        return 0;
     }
 
     pw_thread_loop_lock(audio->loop);
@@ -221,27 +182,19 @@ static int start(tr_audio_t *audio, tr_audio_allowed_cb allowed, void *arg) {
         PW_KEY_NODE_LATENCY, "960/48000",
         NULL);
 
-    bool started = false;
-    enum tr_monitor_result failure = TR_MONITOR_FAILED;
-    if (!props) goto fail;
-    if (monitor) {
-        audio->context = pw_context_new(pw_thread_loop_get_loop(audio->loop), NULL, 0);
-        if (audio->context) audio->core = pw_context_connect(audio->context, NULL, 0);
-        started = audio->core && pw_thread_loop_start(audio->loop) >= 0;
-        enum tr_monitor_result pin = started ? pin_monitor(audio, props) : TR_MONITOR_FAILED;
-        if (pin != TR_MONITOR_STARTED) {
-            failure = pin;
-            pw_properties_free(props);
-            goto fail;
-        }
-        audio->stream = pw_stream_new(audio->core, "tailremote-loopback", props);
-        if (audio->stream)
-            pw_stream_add_listener(audio->stream, &audio->events, &k_stream_events, audio);
-    } else {
-        audio->stream = pw_stream_new_simple(pw_thread_loop_get_loop(audio->loop),
-                                            "tailremote-loopback", props, &k_stream_events, audio);
+    audio->stream = pw_stream_new_simple(
+        pw_thread_loop_get_loop(audio->loop),
+        "tailremote-loopback",
+        props,
+        &k_stream_events,
+        audio);
+
+    if (!audio->stream) {
+        pw_thread_loop_unlock(audio->loop);
+        pw_thread_loop_destroy(audio->loop);
+        audio->loop = NULL;
+        return 0;
     }
-    if (!audio->stream) goto fail;
 
     uint8_t pod_buf[1024];
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(pod_buf, sizeof(pod_buf));
@@ -259,40 +212,41 @@ static int start(tr_audio_t *audio, tr_audio_allowed_cb allowed, void *arg) {
     const enum pw_stream_flags flags =
         (enum pw_stream_flags)(PW_STREAM_FLAG_AUTOCONNECT |
                                PW_STREAM_FLAG_MAP_BUFFERS |
-                               PW_STREAM_FLAG_RT_PROCESS |
-                               (monitor ? PW_STREAM_FLAG_DONT_RECONNECT : 0));
+                               PW_STREAM_FLAG_RT_PROCESS);
 
-    if (monitor && !allowed(arg)) {
-        failure = TR_MONITOR_CANCELLED;
-        goto fail;
-    }
     int rc = pw_stream_connect(audio->stream,
                                PW_DIRECTION_INPUT,
                                PW_ID_ANY,
                                flags,
                                params,
                                1);
-    if (rc < 0 || (!started && pw_thread_loop_start(audio->loop) < 0)) goto fail;
+    if (rc < 0) {
+        pw_stream_destroy(audio->stream);
+        audio->stream = NULL;
+        pw_thread_loop_unlock(audio->loop);
+        pw_thread_loop_destroy(audio->loop);
+        audio->loop = NULL;
+        /* Graceful no-op when no PipeWire daemon is running. */
+        return 0;
+    }
+
+    if (pw_thread_loop_start(audio->loop) < 0) {
+        pw_stream_disconnect(audio->stream);
+        pw_stream_destroy(audio->stream);
+        audio->stream = NULL;
+        pw_thread_loop_unlock(audio->loop);
+        pw_thread_loop_destroy(audio->loop);
+        audio->loop = NULL;
+        return 0;
+    }
+
     pw_thread_loop_unlock(audio->loop);
     audio->running = true;
     return 0;
-
-fail:
-    release_loop(audio, started);
-    return monitor ? failure : 0;
 #else
-    if (monitor) return TR_MONITOR_UNAVAILABLE;
     audio->running = true;
     return 0;
 #endif
-}
-
-int tr_audio_start(tr_audio_t *audio) {
-    return start(audio, NULL, NULL);
-}
-
-enum tr_monitor_result tr_audio_start_monitor(tr_audio_t *audio, tr_audio_allowed_cb allowed, void *arg) {
-    return allowed ? start(audio, allowed, arg) : TR_MONITOR_FAILED;
 }
 
 void tr_audio_stop(tr_audio_t *audio) {
@@ -303,7 +257,15 @@ void tr_audio_stop(tr_audio_t *audio) {
 #ifdef TAILREMOTE_HAS_PIPEWIRE
     if (audio->loop) {
         pw_thread_loop_lock(audio->loop);
-        release_loop(audio, true);
+        if (audio->stream) {
+            pw_stream_disconnect(audio->stream);
+            pw_stream_destroy(audio->stream);
+            audio->stream = NULL;
+        }
+        pw_thread_loop_unlock(audio->loop);
+        pw_thread_loop_stop(audio->loop);
+        pw_thread_loop_destroy(audio->loop);
+        audio->loop = NULL;
     }
 #endif
 

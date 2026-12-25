@@ -197,19 +197,9 @@ int tr_hypr_connect_socket(const char *path, bool nonblock) {
 
 int tr_hypr_ctl_run(const char *const argv[], int timeout_ms, size_t max_bytes,
                     char **out_buf, size_t *out_len) {
-#ifdef TR_CAPTURE_WORKER
-    /* The pinned worker uses Wayland directly and cannot spawn helpers. */
-    (void)argv;
-    (void)timeout_ms;
-    (void)max_bytes;
-    (void)out_buf;
-    (void)out_len;
-    return -1;
-#else
     int exit_code = -1;
     int rc = tr_proc_capture(argv, timeout_ms, max_bytes, false, out_buf, out_len, &exit_code);
     return (rc == 0 && exit_code == 0) ? 0 : -1;
-#endif
 }
 
 tr_jv_t *tr_hypr_ctl_json(const char *subcmd, int timeout_ms, size_t max_bytes) {

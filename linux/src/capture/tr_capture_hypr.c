@@ -347,7 +347,6 @@ static void *capture_thread_main(void *arg) {
                 tr_capture_release_dmabufs(cap);
                 next_capture_us = mono_us();
             } else {
-                if (cap->pinned) break;
                 next_capture_us = mono_us() + 50000LL;
             }
         }
@@ -427,7 +426,6 @@ tr_capture_t *tr_capture_create(const char *display_id, int target_fps,
     cap->on_frame   = on_frame;
     cap->userdata   = userdata;
     atomic_init(&cap->active, false);
-    atomic_init(&cap->display_failed, false);
     atomic_init(&cap->is_headless, is_headless_display_id(cap->display_id));
     cap->cursor_hidden_acquired = false;
     atomic_init(&cap->stop_req, false);
@@ -443,11 +441,11 @@ int tr_capture_start(tr_capture_t *cap) {
     if (!cap || cap->started) {
         return -1;
     }
-    if (!cap->pinned) tr_capture_wake_dpms();
+    tr_capture_wake_dpms();
     atomic_store(&cap->stop_req, false);
     atomic_store(&cap->active, true);
 
-    if (!cap->pinned && tr_capture_detect_backend() == TR_CAPTURE_BACKEND_PORTAL) {
+    if (tr_capture_detect_backend() == TR_CAPTURE_BACKEND_PORTAL) {
         bool want_virtual = tr_portal_virtual_is_id(cap->display_id);
         uint32_t req_w = 0u, req_h = 0u;
         tr_portal_session_t *ps = want_virtual

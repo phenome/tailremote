@@ -12,68 +12,6 @@ function formatDisplayMeta(d) {
   return `${d.width} × ${d.height} · ${scaleText}`;
 }
 
-function displayRow(d, isCurrent) {
-  const row = el('div', null, 'displayRow' + (isCurrent ? ' active' : ''));
-  const main = el('button', null, 'displayRowMain');
-  main.type = 'button';
-  main.disabled = isCurrent;
-  if (isCurrent) main.setAttribute('aria-current', 'true');
-  const info = el('span', null, 'rowInfo');
-  info.append(
-    el('span', d.name, 'rowTitle'),
-    el('span', formatDisplayMeta(d), 'rowMeta'),
-  );
-  main.append(info);
-  return { row, main };
-}
-
-function removeVirtualButton() {
-  const remove = el('button', null, 'rowIconBtn danger');
-  remove.type = 'button';
-  remove.title = t('panel.removeVirtual');
-  remove.setAttribute('aria-label', t('panel.removeVirtual'));
-  remove.append(rowIconSvg('M4.5 4.5l7 7M11.5 4.5l-7 7'));
-  return remove;
-}
-
-function addVirtualButton() {
-  const add = el('button', t('panel.addVirtualRow'), 'addVirtualRow');
-  add.type = 'button';
-  add.title = t('panel.addVirtualTitle');
-  return add;
-}
-
-export function showDisplayChooser(panel, displays, error, select, selectedID, host, mutate) {
-  const list = el('div', null, 'displaySection');
-  if (error || !displays.length) list.append(el('p', error || 'No displays connected', 'sub'));
-  for (const display of displays) {
-    const { row, main } = displayRow(display, display.id === selectedID);
-    main.onclick = () => select(display);
-    row.append(main);
-    if (host?.virtualDisplays && display.isVirtual) {
-      const actions = el('div', null, 'displayRowActions');
-      const remove = removeVirtualButton();
-      remove.onclick = () => mutate('remove', {displayID: display.id});
-      actions.append(remove);
-      row.append(actions);
-    }
-    list.append(row);
-  }
-  if (host?.virtualDisplays && !displays.some(d => d.isVirtual)) {
-    const add = addVirtualButton();
-    add.onclick = () => mutate('create', viewerMatchTarget(host.platform, {virtual: true}));
-    list.append(add);
-  }
-  panel.dataset.kind = 'display';
-  panel.setAttribute('aria-label', t('toolbar.display'));
-  $('panelContent').replaceChildren(list);
-  if (!panel.open) panel.show();
-  if (host?.displayModes && displays.some(d => d.id === selectedID && d.isVirtual)) {
-    return displayModeControls(list, selectedID, () => {}, host,
-      body => mutate('mode', {...body, displayID: selectedID}));
-  }
-}
-
 function rowIconSvg(d) {
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg');
@@ -271,7 +209,17 @@ export function installPanels({
       const activeDisplay = getDisplay();
       for (const d of hostData.displays || []) {
         const isCurrent = d.id === activeDisplay?.id;
-        const { row, main } = displayRow(d, isCurrent);
+        const row = el('div', null, 'displayRow' + (isCurrent ? ' active' : ''));
+        const main = el('button', null, 'displayRowMain');
+        main.type = 'button';
+        main.disabled = isCurrent;
+        if (isCurrent) main.setAttribute('aria-current', 'true');
+        const info = el('span', null, 'rowInfo');
+        info.append(
+          el('span', d.name, 'rowTitle'),
+          el('span', formatDisplayMeta(d), 'rowMeta'),
+        );
+        main.append(info);
         main.onclick = () => {
           if (d.id === getDisplay()?.id) return;
           closePanel();
@@ -280,7 +228,11 @@ export function installPanels({
 
         const actions = el('div', null, 'displayRowActions');
         if (d.isVirtual) {
-          const remove = removeVirtualButton();
+          const remove = el('button', null, 'rowIconBtn danger');
+          remove.type = 'button';
+          remove.title = t('panel.removeVirtual');
+          remove.setAttribute('aria-label', t('panel.removeVirtual'));
+          remove.append(rowIconSvg('M4.5 4.5l7 7M11.5 4.5l-7 7'));
           remove.onclick = async () => {
             clearDisplayError();
             remove.disabled = true;
@@ -321,7 +273,9 @@ export function installPanels({
       }
 
       if (hostData.virtualDisplays !== false && !(hostData.displays || []).some((d) => d.isVirtual)) {
-        const add = addVirtualButton();
+        const add = el('button', t('panel.addVirtualRow'), 'addVirtualRow');
+        add.type = 'button';
+        add.title = t('panel.addVirtualTitle');
         add.disabled = creatingVirtualDisplay;
         add.onclick = async () => {
           if (creatingVirtualDisplay) return;
