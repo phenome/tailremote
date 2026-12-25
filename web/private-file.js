@@ -1,3 +1,4 @@
+import { protectedClipboard } from './clipboard-data.js';
 import { bytePump, checkTransfer } from './private-bytes.js';
 
 const LIMIT = 64 * 1024 * 1024;
@@ -286,10 +287,11 @@ export function privateFile(api) {
       event.stopPropagation();
       const data = event.clipboardData;
       if (!live() || paste.hidden) return;
-      if (Array.from(data?.types || []).some(type => type.toLowerCase() === 'x-kde-passwordmanagerhint')) {
+      if (!data) status.textContent = 'Could not read clipboard';
+      else if (protectedClipboard(data.types)) {
         status.textContent = 'Protected clipboard content cannot be shared';
-      } else if (data?.files.length) upload(data.files);
-      else status.textContent = 'Could not read file';
+      } else if (data.files.length) upload(data.files);
+      else status.textContent = 'No files to paste';
       paste.blur();
     };
   }

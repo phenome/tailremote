@@ -9,7 +9,7 @@ export { canSwapCtrlCmd };
 const buttonBits = [1, 4, 2, 8, 16];
 const clamp = (n) => Math.max(0, Math.min(1, n));
 
-export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboard, acceptKey, send, cancelPending, mode, getHost, getSwapCtrlCmd, onBeforePaste, onRemoteClipboardAction, pasteTimeoutMs = 10000 }) {
+export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboard, acceptKey, send, cancelPending, mode, getHost, getSwapCtrlCmd, snapshotPaste = extractClipboardData, onBeforePaste, onRemoteClipboardAction, pasteTimeoutMs = 10000 }) {
   const rawTransmit = send;
   let wireButtons = 0;
   let flushPendingTapRef = null;
@@ -618,7 +618,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     if (!onBeforePaste || !pendingPaste) return;
     if (document.activeElement !== stage && !stage.contains(document.activeElement)) return;
     event.preventDefault();
-    pendingPaste.resolve(extractClipboardData(event.clipboardData));
+    pendingPaste.resolve(snapshotPaste(event.clipboardData));
   });
 
   const {

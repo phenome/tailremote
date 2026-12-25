@@ -322,3 +322,31 @@ test('a delayed keyboard snapshot cannot replace a newer remote clipboard action
   assert.deepEqual(await page.evaluate(() => sent),[])
   assert.equal(await page.locator('#transferToastText').textContent(),'Host clipboard')
 })
+
+for (const manual of [true, false]) test((manual ? 'manual' : 'keyboard') + ' paste distinguishes missing, empty and protected data', async t => {
+  const page = await viewer(t, {control:true})
+  await page.evaluate(async () => {
+    const {installInput} = await import('./web/input.js')
+    const stage = document.querySelector('#stage')
+    installInput({stage,zoom:{},touchViewer:false,softKeyboard:document.querySelector('#softKeyboard'),
+      touchCursor:document.querySelector('#touchCursor'), mode:()=> 'mouse', getHost:()=>({platform:'linux'}),
+      send:()=>true, ...clip.inputHooks})
+    await navigator.clipboard.writeText('sentinel')
+    Object.defineProperty(navigator,'clipboard',{value:{}})
+    Object.defineProperty(ClipboardEvent.prototype,'clipboardData',{get:()=>window.data})
+  })
+  for (const [kind,message] of [['missing','Could not read clipboard'],['empty','Clipboard empty'],
+      ['protected','Protected clipboard content cannot be shared']]) {
+    await page.evaluate(kind => {
+      window.data = kind === 'missing' ? null : new DataTransfer()
+      if (kind === 'protected') data.setData('X-KDE-passwordManagerHint','secret')
+    },kind)
+    if (manual) {
+      await page.getByRole('button',{name:'Paste',exact:true}).click()
+      await page.getByPlaceholder('Paste here manually').focus()
+    } else await page.locator('#stage').focus()
+    await page.keyboard.press('Control+v')
+    assert.equal(await page.locator('#transferToastText').textContent(), message)
+  }
+  assert.deepEqual(await page.evaluate(() => sent),[])
+})

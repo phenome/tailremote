@@ -113,7 +113,7 @@ export function openPrivateViewer(send, fail, disconnect, grant, upgrade, trySen
   let input, host, mobile;
   const toolbar = $('toolbar');
   const aux = privateAux({
-    root, toolbar, stage, video, control: grant.control, input: event => media.input(event),
+    root, toolbar, stage, control: grant.control,
   }, trySend, fail);
   const media = privateVideo(video, send, fail, grant.control, () => input?.releaseAll(false), aux);
   function initializeInput() {

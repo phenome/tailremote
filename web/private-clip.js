@@ -1,5 +1,5 @@
 import { bytePump, checkTransfer } from './private-bytes.js';
-import { extractClipboardData, hasHtmlMedia } from './clipboard-data.js';
+import { extractClipboardData, hasHtmlMedia, protectedClipboard } from './clipboard-data.js';
 
 const LIMIT = 16 * 1024 * 1024;
 const encoder = new TextEncoder();
@@ -15,9 +15,16 @@ const writeFailed = 'Could not write clipboard';
 
 function restricted(types) {
   const names = Array.from(types || [], type => type.toLowerCase());
-  if (names.includes('x-kde-passwordmanagerhint')) return {kind:'protected'};
+  if (protectedClipboard(names)) return {kind:'protected'};
   if (names.some(type => type.startsWith('image/') || type === 'text/uri-list' ||
       type === 'x-special/gnome-copied-files')) return {kind:'files'};
+}
+
+function snapshotPaste(data) {
+  try {
+    if (data) return restricted(data.types) || extractClipboardData(data);
+  } catch {}
+  return {kind:'unreadable'};
 }
 
 async function readLocal() {
@@ -40,6 +47,7 @@ async function readLocal() {
 }
 
 function encodeLocal(payload) {
+  if (payload.kind === 'unreadable') throw Error(readFailed);
   if (payload.kind === 'protected') throw Error('Protected clipboard content cannot be shared');
   if (payload.kind === 'files') throw Error('Images and files require file transfer');
   if (payload.kind === 'unsupported') throw Error('Clipboard format unavailable');
@@ -127,7 +135,7 @@ export function privateClip(api) {
     if (!copying) field.onpaste = event => {
       if (!event.isTrusted || !live(token)) return;
       event.preventDefault();
-      paste(restricted(event.clipboardData?.types) || extractClipboardData(event.clipboardData));
+      paste(snapshotPaste(event.clipboardData));
     };
     toast.insertBefore(field, dismiss);
     field.focus();
@@ -244,19 +252,13 @@ export function privateClip(api) {
     } catch (error) { show(error.message); return false; }
   }
   const inputHooks = allowed && api.control ? {
+    snapshotPaste,
     async onBeforePaste(ready, options) {
       const before = epoch, token = serial;
-      // input.js snapshots ordinary paste representations for the keyboard
-      // queue. Check sensitive MIME hints before that conversion drops them.
-      let blocked;
-      const inspect = event => { blocked = restricted(event.clipboardData?.types); };
-      api.stage.addEventListener('paste', inspect, true);
-      let payload;
-      try { payload = await ready; }
-      finally { api.stage.removeEventListener('paste', inspect, true); }
+      const payload = await ready;
       if (!before || epoch !== before || !live(token) || options.signal.aborted || payload?.cancelled) return false;
-      if (remote && focused()) return true;
-      return paste(blocked || payload, options);
+      if (remote && focused() && !['protected','unreadable'].includes(payload?.kind)) return true;
+      return paste(payload, options);
     },
     onRemoteClipboardAction() {
       if (!live(serial)) return;

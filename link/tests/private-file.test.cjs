@@ -285,3 +285,20 @@ test('receipt checks retain host offer expiry and leave a lost upload outcome un
   assert.match(await queue(page).innerText(),/Save status unknown/)
   assert.deepEqual(await page.evaluate(() => sent.map(m=>m.op)),['offers','get','finish','check','put','end','check'])
 })
+
+test('file paste distinguishes unavailable clipboard, text and protected data',async t => {
+  const page = await viewer(t,{clipboard:true})
+  await show(page)
+  for (const [kind,message] of [['text','No files to paste'],['missing','Could not read clipboard'],
+      ['protected','Protected clipboard content cannot be shared']]) {
+    await button(page,'Paste files').click()
+    await page.evaluate(kind => {
+      const clipboardData = kind === 'missing' ? null : new DataTransfer()
+      clipboardData?.setData('text/plain','sentinel')
+      if (kind === 'protected') clipboardData.setData('X-KDE-passwordManagerHint','secret')
+      document.activeElement.dispatchEvent(new ClipboardEvent('paste',{clipboardData,cancelable:true}))
+    },kind)
+    assert.ok((await queue(page).innerText()).includes(message), await queue(page).innerText())
+  }
+  assert.equal(await page.evaluate(() => sent.some(m=>m.op==='put')),false)
+})
