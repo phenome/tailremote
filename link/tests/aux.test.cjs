@@ -4,7 +4,7 @@ test('legacy status disables extensions, malformed grants fail closed', async ()
   const {privateAux} = await import('../../web/private-aux.js')
   for (const caps of [undefined, {v:2}, {v:1,audio:true}]) {
     const errors = []
-    const aux = privateAux({}, () => assert.fail(), reason => errors.push(reason))
+    const aux = privateAux({}, () => assert.fail(), reason => errors.push(reason), {audio: () => ({})})
     aux.configure(caps)
     assert.equal(aux.enabled(), false)
     assert.equal(errors.length, caps?.v === 1 ? 1 : 0)
@@ -88,6 +88,8 @@ test('private viewer initializes input once after inventory recovers, including 
       await page.clock.fastForward(3100)
       await page.evaluate(() => reply())
       assert.equal(await page.evaluate(() => keys), 1)
+      assert.deepEqual(await page.locator("#sound").evaluate(el => [el.hidden, el.disabled, el.title]),
+        [false, true, legacy ? "Sound unavailable" : "Sound not permitted"])
       await page.clock.fastForward(3100)
       await page.evaluate(() => {
         viewer.route('Direct')

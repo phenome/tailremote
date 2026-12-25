@@ -849,6 +849,7 @@ int tr_host_stdio(int argc, char **argv) {
         if (grants < 2 || (grants & PRIVATE_CONTROL) != control) return 1;
     }
     // Register built-in tracks before accepting any auxiliary grant.
+    b.aux.audio = &private_audio;
     if (!private_init(&b.aux, &b.revoked, grants)) return 1;
     const char *socket = getenv("WAYLAND_DISPLAY");
     struct wl_display *dpy = geteuid() && socket && *socket && !getenv("WAYLAND_SOCKET")

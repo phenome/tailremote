@@ -1,6 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 source "$(dirname "$0")/version.sh"
+# Desktop sound is optional for developer builds but required in the package.
+pkg-config --exists --print-errors libpipewire-0.3
 cmake -S src/linux -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DTR_BUILD_CAPTURE=ON -DTR_CAPTURE_TEST_SWAY=OFF
 cmake --build build --target tailremote tailremote-capture -j6

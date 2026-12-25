@@ -261,14 +261,16 @@ include(CTest)
 option(TR_BUILD_CAPTURE "Build the private-link desktop worker" OFF)
 if(TR_BUILD_CAPTURE)
   pkg_check_modules(JANSSON REQUIRED IMPORTED_TARGET jansson)
+  find_package(OpenSSL REQUIRED COMPONENTS Crypto)
   if(NOT SYSTEMD_FOUND)
     message(FATAL_ERROR "The desktop worker needs libsystemd for session lock checks")
   endif()
   option(TR_CAPTURE_TEST_SWAY "Also build an isolated, unguarded Sway test executable" OFF)
   tr_add_wayland_protocol("${CMAKE_CURRENT_SOURCE_DIR}/protocols/hyprland-lock-notify-v1.xml" "hyprland-lock-notify-v1")
-  target_sources(tailremote PRIVATE src/host/tr_host_stdio.c src/host/private_aux.c src/worker/session.c src/worker/video.c src/worker/output.c
+  target_sources(tailremote PRIVATE src/host/tr_host_stdio.c src/host/private_aux.c src/host/private_audio.c
+    src/worker/session.c src/worker/video.c src/worker/output.c
     ${TR_WL_GENERATED_SRCS} ${TR_WL_GENERATED_HDRS})
-  target_link_libraries(tailremote PRIVATE PkgConfig::JANSSON)
+  target_link_libraries(tailremote PRIVATE PkgConfig::JANSSON OpenSSL::Crypto)
   target_compile_definitions(tailremote PRIVATE TR_TAILCAT_STDIO)
   function(add_capture_worker target session_source)
     add_executable(${target}
