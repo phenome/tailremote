@@ -66,7 +66,7 @@ func (t *tunnel) dial(ctx context.Context, _, _ string) (net.Conn, error) {
 	c, err := cl.DialTCPPort(ctx, 80)
 	if err != nil {
 		t.reset(cl)
-		return nil, errors.New("offline")
+		return nil, errors.New("host") // it did answer the ping
 	}
 	t.up.Store(true)
 	return c, nil

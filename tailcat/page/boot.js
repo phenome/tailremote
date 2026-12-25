@@ -6,15 +6,17 @@ const messages = {
   none: 'Open the link from TailRemote on the computer you want to reach.',
   link: 'This link is not valid. Copy it again from TailRemote.',
   browser: 'This browser cannot open TailRemote links. Use a current Chrome, Edge, Firefox or Safari.',
+  storage: 'This browser blocks site data for this page. Allow it, then open the link again.',
+  start: 'The viewer did not start.',
   load: 'Could not load the viewer. Check this device’s internet connection.',
   relay: 'Could not reach the Tailcat relay. Check this device’s internet connection.',
   offline: 'Can’t reach this computer. It may be offline, or the link may have been replaced. Get the current link from TailRemote on that computer.',
   host: 'The computer is online, but TailRemote is not responding.',
-  path: 'The two networks do not allow a direct connection. Try another network, or turn off the VPN.',
+  path: 'Could not open a direct connection for the video. The two networks may not allow one. Try another network, or turn off the VPN.',
 };
 function fail(code) {
   document.getElementById('status').textContent = messages[code];
-  document.getElementById('retry').hidden = ['none', 'link', 'browser'].includes(code);
+  document.getElementById('retry').hidden = ['none', 'link', 'browser', 'storage'].includes(code);
 }
 function leave(code) {
   sessionStorage.setItem('tailcat.error', code);
@@ -22,20 +24,25 @@ function leave(code) {
 }
 
 async function boot() {
-  // Keep the credential out of the address bar, and only as long as this tab.
-  if (location.hash) {
-    sessionStorage.setItem('tailcat', location.hash.slice(1));
-    history.replaceState(null, '', home);
-  }
-  const link = sessionStorage.getItem('tailcat');
-  const error = sessionStorage.getItem('tailcat.error');
-  sessionStorage.removeItem('tailcat.error');
+  // Keep the credential out of the address bar and in this tab. The browser's
+  // own history still has the opened link, which a page cannot change.
+  let link, error;
+  try {
+    if (location.hash) {
+      sessionStorage.setItem('tailcat', location.hash.slice(1));
+      history.replaceState(null, '', home);
+    }
+    link = sessionStorage.getItem('tailcat');
+    error = sessionStorage.getItem('tailcat.error');
+    sessionStorage.removeItem('tailcat.error');
+  } catch { return fail('storage'); }
   if (error) return fail(error);
   if (!link) return fail('none');
   if (!navigator.serviceWorker || !window.navigation || !window.RTCPeerConnection) return fail('browser');
   try {
     const go = new Go();
-    const controlled = new Promise((resolve) => {
+    const controlled = new Promise((resolve, reject) => {
+      setTimeout(reject, 10000, { name: 'start' }); // such as after a forced reload
       if (navigator.serviceWorker.controller) resolve();
       navigator.serviceWorker.oncontrollerchange = resolve;
     });
@@ -45,7 +52,7 @@ async function boot() {
     ]);
     go.run(instance);
     await controlled;
-  } catch { return fail('load'); }
+  } catch (e) { return fail({ TypeError: 'load', start: 'start' }[e.name] || 'browser'); } // a failed download is a TypeError
   // request(method, path, headers, bodySize, nextBodyChunk, signal)
   const tunnel = tailcatOpen(link);
   if (!tunnel) return fail('link');
@@ -53,11 +60,11 @@ async function boot() {
   let pc, lost;
   const request = (...args) => tunnel(...args).then((res) => { lost = 0; return res; }, (e) => {
     if (e.message === 'relay' || pc?.connectionState === 'connected') lost = 0;
-    else if (e.message === 'offline' && Date.now() - (lost ||= Date.now()) > 10000) leave('offline');
+    else if (['offline', 'host'].includes(e.message) && Date.now() - (lost ||= Date.now()) > 10000) leave(e.message);
     throw e;
   });
   let index;
-  try { index = await request('GET', '/', []); } catch (e) { return fail(e.message in messages ? e.message : 'offline'); }
+  try { index = await request('GET', '/', []); } catch (e) { return fail(e.message in messages ? e.message : 'host'); }
   if (index.status !== 200) return fail('host');
 
   // The app's own files, requested by the document itself.
