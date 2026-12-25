@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <systemd/sd-bus.h>
+#include <systemd/sd-daemon.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -183,7 +184,11 @@ static int menu_event(sd_bus_message *m, void *userdata, sd_bus_error *err) {
     if (r < 0) return r;
     if (strcmp(event, "clicked") == 0) {
         if (id == OPEN) open_hub(t);
-        if (id == QUIT) *t->quit = 1;
+        if (id == QUIT) {
+            /* So a start meanwhile waits, as after a stop. A Quit which systemd cuts off counts as a crash and restarts. */
+            (void)sd_notify(0, "STOPPING=1\nEXTEND_TIMEOUT_USEC=20000000");
+            *t->quit = 1;
+        }
     }
     return sd_bus_reply_method_return(m, "");
 }

@@ -196,8 +196,16 @@ int main(void) {
     g_window = true;
     CALL(2, "/StatusNotifierItem", "org.kde.StatusNotifierItem", "Activate", "ii", 0, 0);
     assert(g_opened == 2 && !g_quit);
+    struct sockaddr_un sd = { .sun_family = AF_UNIX };
+    char told[64] = {0};
+    int notify = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    snprintf(sd.sun_path, sizeof(sd.sun_path), "%s/notify", dir);
+    assert(bind(notify, (struct sockaddr *)&sd, sizeof(sd)) == 0);
+    setenv("NOTIFY_SOCKET", sd.sun_path, 1);
     MENU(2, "Event", "isvu", 5, "clicked", "s", "", 0);
     assert(g_quit && strcmp(g_text, "") == 0);
+    assert(recv(notify, told, sizeof(told) - 1, 0) > 0 && strcmp(told, "STOPPING=1\nEXTEND_TIMEOUT_USEC=20000000") == 0);
+    unlink(sd.sun_path);
 
     g_quit = 0;
     sd_bus_close_unref(g_bus); /* the bus goes away */
