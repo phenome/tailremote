@@ -145,7 +145,11 @@ static bool run_helper(tr_host_t *host, int *program) {
     posix_spawn_file_actions_adddup2(&files, out[1], STDOUT_FILENO);
     posix_spawn_file_actions_adddup2(&files, *program, 3);
     posix_spawn_file_actions_addclosefrom_np(&files, 4);
-    int err = posix_spawn(&pid, "/proc/self/fd/3", &files, NULL, argv, environ);
+    int err;
+    /* Another thread's child can hold the file open for writing until it calls exec. */
+    for (int i = 0; (err = posix_spawn(&pid, "/proc/self/fd/3", &files, NULL, argv, environ)) == ETXTBSY && i < 100; ++i) {
+        usleep(10000);
+    }
     posix_spawn_file_actions_destroy(&files);
     close(in[0]);
     close(out[1]);
