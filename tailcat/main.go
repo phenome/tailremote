@@ -41,7 +41,7 @@ func main() {
 	}
 	go func() { io.Copy(io.Discard, in); os.Exit(0) }()
 	for {
-		err := serve(k, seed, newProxy(port, secret))
+		err := serve(k, seed, port, secret)
 		fmt.Printf("!%.400s\n", strings.ReplaceAll(err.Error(), "\n", " "))
 		time.Sleep(5 * time.Second)
 	}
@@ -84,7 +84,7 @@ func parse(line string) (port uint16, secret, seed string, k *tailcat.PrivateKey
 	return
 }
 
-func serve(k *tailcat.PrivateKey, seed string, host http.Handler) error {
+func serve(k *tailcat.PrivateKey, seed string, port uint16, secret string) error {
 	info := k.Public
 	if err := info.Expand(context.Background(), tailcat.ExpandForServer); err != nil {
 		if strings.Contains(err.Error(), "no such region exists") {
@@ -101,6 +101,10 @@ func serve(k *tailcat.PrivateKey, seed string, host http.Handler) error {
 	if res.StatusCode != http.StatusOK {
 		return fmt.Errorf("Tailcat relay unreachable: it answered %s", res.Status)
 	}
+	relays, err := tailcat.FetchDERPMap(context.Background(), tailcat.ExpandForServer) // Expand has just cached it
+	if err != nil {
+		return fmt.Errorf("No Tailcat relay found: %w", err)
+	}
 	k.Public.RegionID = region.RegionID
 	s := &tailcat.Server{Key: k.Private, PresharedKey: k.Public.PresharedKey, Region: region, Logf: logger.Discard}
 	defer s.Close()
@@ -109,12 +113,12 @@ func serve(k *tailcat.PrivateKey, seed string, host http.Handler) error {
 		return fmt.Errorf("Tailcat could not listen: %w", err)
 	}
 	fmt.Printf("%s#%s %s:%d\n", page, k.Public.Addr(), seed, region.RegionID)
-	return (&http.Server{Handler: host, ReadHeaderTimeout: 20 * time.Second}).Serve(ln)
+	return (&http.Server{Handler: newProxy(port, secret, stunServers(relays)), ReadHeaderTimeout: 20 * time.Second}).Serve(ln)
 }
 
 // newProxy forwards to one fixed loopback listener. The tunnel's key is the
 // viewer's credential.
-func newProxy(port uint16, secret string) http.Handler {
+func newProxy(port uint16, secret string, stunServers []string) http.Handler {
 	target := &url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", port)}
 	p := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
@@ -129,7 +133,7 @@ func newProxy(port uint16, secret string) http.Handler {
 	}
 	m := http.NewServeMux()
 	m.Handle("/", p)
-	m.HandleFunc("POST /api/offer", func(w http.ResponseWriter, r *http.Request) { offer(w, r, *p) })
+	m.HandleFunc("POST /api/offer", func(w http.ResponseWriter, r *http.Request) { offer(w, r, *p, stunServers) })
 	return m
 }
 

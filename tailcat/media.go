@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"io"
 	"net"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"tailscale.com/net/stun"
+	"tailscale.com/tailcfg"
 )
 
 // TailRTC only advertises its LAN addresses. Give each session a public UDP
@@ -22,24 +24,36 @@ import (
 // socket per remote address, so its ICE, DTLS and pacing work as usual.
 type forwarder struct {
 	pub    []*net.UDPConn
-	local  netip.Addr // of this computer, not loopback: Firefox ignores checks seen from there
-	tx     stun.TxID
-	mapped chan netip.AddrPort
+	local  netip.Addr          // of this computer, not loopback: Firefox ignores checks seen from there
+	mapped chan netip.AddrPort // one for each STUN request, invalid without an answer
 
 	mu    sync.Mutex
-	host  netip.AddrPort // TailRTC, once it has answered
+	asked map[stun.TxID]bool // whether the request still waits for an answer
+	host  netip.AddrPort     // TailRTC, once it has answered
 	flows map[netip.AddrPort]*net.UDPConn
 	idle  *time.Timer
 }
 
-// The relays' own STUN servers only answer Tailscale, not browsers.
-const stunServer = "stun.cloudflare.com:3478"
+// stunServers returns Cloudflare's two, of which the browser asks one, and the relays'.
+// A router with two Internet connections picks one for each destination. One
+// server shows only one of them, but the video may leave through the other.
+func stunServers(relays *tailcfg.DERPMap) []string {
+	servers := []string{"stun.cloudflare.com:3478", "turn.cloudflare.com:3478"}
+	for _, r := range relays.Regions {
+		for _, n := range r.Nodes {
+			if n.STUNPort >= 0 {
+				servers = append(servers, net.JoinHostPort(n.HostName, strconv.Itoa(cmp.Or(n.STUNPort, 3478))))
+			}
+		}
+	}
+	return servers
+}
 
 const maxFlows = 32 // twice TailRTC's candidate limit
 const idle = 40 * time.Second
 
-func newForwarder() (*forwarder, error) {
-	f := &forwarder{tx: stun.NewTxID(), mapped: make(chan netip.AddrPort, 16), flows: map[netip.AddrPort]*net.UDPConn{}}
+func newForwarder(servers []string) (*forwarder, error) {
+	f := &forwarder{mapped: make(chan netip.AddrPort, 2*len(servers)), asked: map[stun.TxID]bool{}, flows: map[netip.AddrPort]*net.UDPConn{}}
 	f.idle = time.AfterFunc(idle, f.close)
 	f.local = netip.AddrFrom4([4]byte{127, 0, 0, 1})
 	if c, err := net.Dial("udp4", "192.0.2.1:9"); err == nil { // sends nothing
@@ -50,26 +64,55 @@ func newForwarder() (*forwarder, error) {
 	for _, network := range []string{"udp4", "udp6"} {
 		c, err := net.ListenUDP(network, nil)
 		if err != nil {
-			failure = err
-			continue // no IPv6 on this computer
+			failure = err // no IPv6 on this computer
+			for range servers {
+				f.mapped <- netip.AddrPort{}
+			}
+			continue
 		}
 		c.SetReadBuffer(4 << 20)
 		c.SetWriteBuffer(4 << 20)
 		f.pub = append(f.pub, c)
 		go f.receive(c)
-		go func() {
-			for try := 0; try < 3; try++ {
-				if to, err := net.ResolveUDPAddr(network, stunServer); err == nil {
-					c.WriteToUDP(stun.Request(f.tx), to)
-				}
-				time.Sleep(300 * time.Millisecond)
-			}
-		}()
+		for _, server := range servers {
+			go f.ask(c, network, server)
+		}
 	}
 	if len(f.pub) == 0 {
 		return nil, failure
 	}
 	return f, nil
+}
+
+func (f *forwarder) ask(c *net.UDPConn, network, server string) {
+	tx := stun.NewTxID()
+	f.mu.Lock()
+	f.asked[tx] = true
+	f.mu.Unlock()
+	defer f.answered(tx, netip.AddrPort{})
+	to, err := net.ResolveUDPAddr(network, server)
+	if err != nil {
+		return
+	}
+	for range 5 { // as long as rewriteAnswer waits
+		if _, err := c.WriteToUDP(stun.Request(tx), to); err != nil {
+			return // such as without IPv6
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+}
+
+// answered passes on the first answer to a request. It reports whether the
+// request was ours and not one of TailRTC's checks.
+func (f *forwarder) answered(tx stun.TxID, a netip.AddrPort) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	waits, ours := f.asked[tx]
+	if waits {
+		f.asked[tx] = false
+		f.mapped <- a
+	}
+	return ours
 }
 
 func (f *forwarder) close() {
@@ -94,11 +137,8 @@ func (f *forwarder) receive(c *net.UDPConn) {
 		}
 		from = netip.AddrPortFrom(from.Addr().Unmap(), from.Port())
 		if stun.Is(b[:n]) {
-			if tx, addr, err := stun.ParseResponse(b[:n]); err == nil && tx == f.tx {
-				select {
-				case f.mapped <- netip.AddrPortFrom(addr.Addr().Unmap(), addr.Port()):
-				default:
-				}
+			tx, addr, err := stun.ParseResponse(b[:n])
+			if err == nil && f.answered(tx, netip.AddrPortFrom(addr.Addr().Unmap(), addr.Port())) {
 				continue
 			}
 		}
@@ -189,37 +229,38 @@ func (f *forwarder) rewriteAnswer(sdp string) string {
 	port, _ := strconv.ParseUint(m[3], 10, 16)
 	f.mu.Lock()
 	f.host = netip.AddrPortFrom(f.local, uint16(port))
-	want := len(f.pub)
 	f.mu.Unlock()
 	var lines strings.Builder
-	have := map[netip.AddrPort]bool{}
+	have := map[netip.Addr]bool{}
 	wait := time.After(1500 * time.Millisecond)
-	for len(have) < want {
+collect:
+	for range cap(f.mapped) {
 		select {
 		case a := <-f.mapped:
-			if !have[a] {
-				have[a] = true
-				lines.WriteString("a=candidate:tc" + strconv.Itoa(len(have)) + " 1 udp 1677721855 " + a.Addr().String() + " " +
-					strconv.Itoa(int(a.Port())) + " typ srflx raddr 0.0.0.0 rport 0 generation 0\r\n")
-				// The other address family gets a short grace period.
-				wait = time.After(200 * time.Millisecond)
+			if !a.IsValid() || have[a.Addr()] {
+				continue
 			}
-			continue
+			if len(have) == 0 {
+				wait = time.After(400 * time.Millisecond) // for the other addresses
+			}
+			have[a.Addr()] = true
+			lines.WriteString("a=candidate:tc" + strconv.Itoa(len(have)) + " 1 udp 1677721855 " + a.Addr().String() + " " +
+				strconv.Itoa(int(a.Port())) + " typ srflx raddr 0.0.0.0 rport 0 generation 0\r\n")
 		case <-wait:
+			break collect
 		}
-		break
 	}
 	i := strings.Index(sdp, m[0])
 	return sdp[:i] + lines.String() + sdp[i:]
 }
 
-func offer(w http.ResponseWriter, r *http.Request, host httputil.ReverseProxy) {
+func offer(w http.ResponseWriter, r *http.Request, host httputil.ReverseProxy, stunServers []string) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 	if err != nil {
 		sendError(w, http.StatusBadRequest, "The request did not arrive completely.")
 		return
 	}
-	f, err := newForwarder()
+	f, err := newForwarder(stunServers)
 	if err != nil {
 		sendError(w, http.StatusInternalServerError, "This computer could not open a UDP port for video: "+err.Error())
 		return

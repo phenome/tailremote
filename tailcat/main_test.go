@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"io"
 	"net"
 	"net/http"
@@ -10,6 +11,9 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+	"time"
+
+	"tailscale.com/net/stun"
 )
 
 func TestKey(t *testing.T) {
@@ -46,7 +50,7 @@ func TestProxyHeaders(t *testing.T) {
 	r.Header["X-Tailremote-Tailcat"] = []string{"guess", "again"}
 	r.Header.Set("X-Forwarded-For", "100.64.0.1")
 	w := httptest.NewRecorder()
-	proxy := newProxy(uint16(addr.Port), "SECRET")
+	proxy := newProxy(uint16(addr.Port), "SECRET", nil)
 	proxy.ServeHTTP(w, r)
 	if got.Host != addr.String() || got.Header.Get("Origin") != "http://"+addr.String() ||
 		strings.Join(got.Header["X-Tailremote-Tailcat"], ",") != "SECRET" || got.Header.Get("X-Forwarded-For") != "" {
@@ -96,5 +100,65 @@ func TestRewriteSDP(t *testing.T) {
 	f.close()
 	if f.flow(netip.MustParseAddrPort("203.0.113.9:6001")) != nil {
 		t.Error("a closed forwarder opened a socket")
+	}
+}
+
+// A router with two Internet connections: each server sees another address.
+func TestAllPublicAddresses(t *testing.T) {
+	var servers []string
+	for _, public := range []string{"198.51.100.7:7000", "203.0.113.8:8000", "198.51.100.7:7001"} {
+		c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		servers = append(servers, c.LocalAddr().String())
+		go func() {
+			b := make([]byte, 1500)
+			for {
+				n, from, err := c.ReadFromUDP(b)
+				if err != nil {
+					return
+				}
+				if tx, err := stun.ParseBindingRequest(b[:n]); err == nil {
+					c.WriteToUDP(stun.Response(tx, netip.MustParseAddrPort(public)), from)
+				}
+			}
+		}()
+	}
+	f, err := newForwarder(servers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.close()
+	start := time.Now()
+	answer := f.rewriteAnswer("a=candidate:1 1 udp 2 192.168.1.2 5000 typ host\r\n")
+	if strings.Count(answer, " 198.51.100.7 ") != 1 || !strings.Contains(answer, " 203.0.113.8 8000 typ srflx ") {
+		t.Error(answer)
+	}
+	if took := time.Since(start); took > 300*time.Millisecond {
+		t.Error("waited", took, "after the last answer")
+	}
+
+	// The browser's answers to TailRTC's own checks still reach it.
+	host, err := net.ListenUDP("udp4", net.UDPAddrFromAddrPort(netip.AddrPortFrom(f.local, 0)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.Close()
+	f.mu.Lock()
+	f.host = netip.MustParseAddrPort(host.LocalAddr().String())
+	f.mu.Unlock()
+	check := stun.Response(stun.NewTxID(), netip.MustParseAddrPort("203.0.113.8:8000"))
+	browser, err := net.DialUDP("udp4", nil, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: f.pub[0].LocalAddr().(*net.UDPAddr).Port})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer browser.Close()
+	browser.Write(check)
+	b := make([]byte, 1500)
+	host.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if n, _, err := host.ReadFrom(b); err != nil || !bytes.Equal(b[:n], check) {
+		t.Error("an answer to TailRTC's check got lost", err)
 	}
 }
