@@ -47,6 +47,18 @@ static void upload(unsigned id, const char *name, int size) {
     assert(send_cmd(id, "put", json_pack("{s:s,s:i}", "name", name, "size", size)));
 }
 
+static void select_file(int fd, char *name, bool change) {
+    struct stat st;
+    char stamp[128];
+    assert(!fstat(fd, &st));
+    snprintf(stamp, sizeof(stamp), "%ju:%ju:%jd:%jd.%ld", (uintmax_t)st.st_dev,
+             (uintmax_t)st.st_ino, (intmax_t)st.st_size, (intmax_t)st.st_ctim.tv_sec,
+             st.st_ctim.tv_nsec);
+    if (change) assert(!truncate(name, 1));
+    char *args[] = {"--offer-fd", stamp, name};
+    assert(private_offers(fd, 3, args));
+}
+
 int main(void) {
     char home[] = "/tmp/tr-files-XXXXXX";
     assert(mkdtemp(home) && !setenv("HOME", home, 1) && !chdir(home));
@@ -55,10 +67,11 @@ int main(void) {
     close(source);
     source = open("chosen", O_RDONLY);
     struct stat st;
-    char stamp[64];
-    assert(!fstat(source, &st));
-    snprintf(stamp, sizeof(stamp), "%ld.%ld", st.st_ctim.tv_sec, st.st_ctim.tv_nsec);
-    assert(private_offer(source, stamp, "chosen"));
+    select_file(source, "chosen", false);
+    int changed = open("changed", O_CREAT | O_RDONLY, 0600);
+    assert(changed >= 0);
+    select_file(changed, "changed", true);
+    assert(!unlink("changed"));
     assert(private_init(&aux, &revoked, 0));
     private_present(&aux, epoch);
     assert(!send_cmd(1, "offers", json_object()));
@@ -101,6 +114,9 @@ int main(void) {
     assert(send_cmd(7, "offers", json_object()));
     json_t *list = expect(7, "done");
     json_t *item = json_array_get(json_object_get(json_object_get(list, "value"), "offers"), 0);
+    json_t *bad = json_array_get(json_object_get(json_object_get(list, "value"), "offers"), 1);
+    assert(!json_object_get(bad, "token"));
+    assert(!strcmp(json_string_value(json_object_get(bad, "error")), "Offer withdrawn"));
     const char *token = json_string_value(json_object_get(item, "token"));
     assert(token && !strcmp(json_string_value(json_object_get(item, "name")), "chosen"));
     private_reset(&aux, false);

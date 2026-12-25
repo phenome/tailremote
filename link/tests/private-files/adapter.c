@@ -17,10 +17,9 @@ ssize_t __wrap_pread(int fd, void *bytes, size_t n, off_t offset) {
 }
 
 int main(int argc, char **argv) {
-    for (int i = 1; i < argc; i += 3) {
-        assert(!strcmp(argv[i], "--offer-fd"));
-        assert(private_offer(3 + i/3, argv[i+1], argv[i+2]));
-    }
+    // Simulate a replacement and a failed stat after descriptor inheritance.
+    assert(dup2(3, 4) == 4 && !close(3));
+    assert(private_offers(3, argc - 1, argv + 1));
     atomic_bool revoked = false;
     struct private_aux aux = {.file = &private_file};
     assert(private_init(&aux, &revoked, PRIVATE_FILE));

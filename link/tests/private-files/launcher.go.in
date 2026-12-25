@@ -10,6 +10,11 @@ func main() {
 	flag.Func("offer", "", selected.add)
 	flag.Parse()
 	defer selected.close()
+	// Break two selections after admission to the offer list, before pairing.
+	if err := os.Remove(os.Getenv("HOME") + "/before-gone"); err != nil {
+		panic(err)
+	}
+	selected[1].file.Close()
 	cmd := exec.Command("/tmp/file-adapter")
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := selected.attach(cmd, fileGrant); err != nil {

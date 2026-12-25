@@ -848,11 +848,8 @@ int tr_host_stdio(int argc, char **argv) {
             strlen(argv[1]) > 2 || strspn(argv[1], "0123456789") != strlen(argv[1])) return 1;
         grants = (unsigned)atoi(argv[1]);
         if (grants < 2 || (grants & PRIVATE_CONTROL) != control) return 1;
-        if ((argc - 2) % 3 || argc > 26) return 1;
-        for (int i = 2; i < argc; i += 3) {
-            if (!(grants & PRIVATE_FILE) || strcmp(argv[i], "--offer-fd") ||
-                !private_offer(3 + (i - 2) / 3, argv[i + 1], argv[i + 2])) return 1;
-        }
+        if (argc > 2 && (!(grants & PRIVATE_FILE) ||
+                         !private_offers(3, argc - 2, argv + 2))) return 1;
     }
     // Register built-in tracks before accepting any auxiliary grant.
     b.aux.audio = &private_audio;

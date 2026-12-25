@@ -3,6 +3,8 @@ package main
 import (
 	"os"
 	"os/exec"
+	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -30,7 +32,34 @@ func TestExplicitOffers(t *testing.T) {
 	if list.attach(&cmd, fileGrant) != nil || len(cmd.ExtraFiles) != 1 || cmd.Args[len(cmd.Args)-1] != "猫" {
 		t.Fatal("missing explicit offer")
 	}
-	if os.WriteFile(path, []byte("changed"), 0600) != nil || list.attach(&exec.Cmd{}, fullAccess) == nil {
-		t.Fatal("accepted changed selection")
+}
+
+func TestMixedOffersAtPairing(t *testing.T) {
+	dir := t.TempDir()
+	var list hostOffers
+	defer list.close()
+	for _, name := range []string{"changed", "closed", "gone", "replaced", "healthy"} {
+		path := dir + "/" + name
+		if os.WriteFile(path, []byte("selected"), 0600) != nil || list.add(path) != nil {
+			t.Fatal("fixture")
+		}
+	}
+	if os.WriteFile(dir+"/changed", []byte("edited"), 0600) != nil ||
+		os.Remove(dir+"/gone") != nil ||
+		syscall.Dup3(int(list[4].file.Fd()), int(list[3].file.Fd()), syscall.O_CLOEXEC) != nil ||
+		list[1].file.Close() != nil {
+		t.Fatal("invalidate selections")
+	}
+	var cmd exec.Cmd
+	if err := list.attach(&cmd, fullAccess); err != nil {
+		t.Fatal(err)
+	}
+	if len(cmd.ExtraFiles) != 1 || cmd.ExtraFiles[0].Name() != "healthy" {
+		t.Fatal("expected only the original healthy descriptor")
+	}
+	want := "--offer-error withdrawn changed --offer-error read_failed closed --offer-error withdrawn gone --offer-error withdrawn replaced --offer-fd "
+	if len(cmd.Args) != 15 || !strings.HasPrefix(strings.Join(cmd.Args, " "), want) ||
+		cmd.Args[14] != "healthy" || strings.Contains(strings.Join(cmd.Args, " "), dir) {
+		t.Fatal("missing safe per-offer status")
 	}
 }

@@ -126,9 +126,9 @@ must support anonymous temporary files (`O_TMPFILE`) and linking them via
 `/proc/self/fd`. Check permissions, storage support and space on save errors.
 
 For the reverse direction, offer up to eight readable regular files at
-launch. Avoid symlinks anywhere in the path. Changing a selection during
-pairing can prevent startup. Changing or removing it later can withdraw
-the offer. The viewer cannot browse directories. Choose **Files → Download**
+launch. Avoid symlinks anywhere in the path. Changing or removing a selection
+during pairing or later withdraws that offer. A read failure affects only
+that file. The viewer cannot browse directories. Choose **Files → Download**
 for an offer, then **Save**. Check your browser's download manager and
 destination. **Download started** only confirms handoff to the browser.
 

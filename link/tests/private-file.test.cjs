@@ -140,11 +140,14 @@ test('native receipts and Chromium saved bytes with isolated descriptor offers',
   const {createInterface} = require('node:readline')
   const home = fs.mkdtempSync('/tmp/private-file-')
   const destination = home+'/Downloads/TailRemote/'
-  fs.mkdirSync(destination,{recursive:true})
+  fs.mkdirSync(destination,{recursive:true,mode:0o700})
   fs.writeFileSync(destination+'unrelated','keep')
   const data = Buffer.from(Array.from({length:24583},(_,i)=>i%251))
   const args = []
-  for (const [name,bytes] of [['大.bin',data],['空.bin',Buffer.alloc(0)],['fault',data],['gone',data]]) {
+  for (const [name,bytes] of [
+    ['before-gone',data],['before-read',data],['native-read',data],['native-replaced',data],
+    ['fault',data],['gone',data],['大.bin',data],['空.bin',Buffer.alloc(0)]
+  ]) {
     fs.writeFileSync(home+'/'+name,bytes)
     args.push('--offer',home+'/'+name)
   }
@@ -170,11 +173,19 @@ test('native receipts and Chromium saved bytes with isolated descriptor offers',
   await button(page,'Files').click()
   const offer = name => page.locator('.tqRow').filter({hasText:name}).getByText('Download',{exact:true})
   await offer('大.bin').waitFor()
+  for (const [name, message] of [
+    ['before-gone','Offer withdrawn'],['before-read','Could not read file'],
+    ['native-replaced','Offer withdrawn'],['native-read','Could not read file']
+  ]) {
+    const row = page.locator('.tqRow').filter({hasText:name})
+    assert.equal(await row.locator('.tqMeta').innerText(),message)
+    assert.equal(await offer(name).count(),0)
+  }
   fs.unlinkSync(home+'/gone')
   await offer('gone').click()
-  await page.getByText('Offer withdrawn',{exact:true}).waitFor()
+  await page.locator('.tqRow').filter({hasText:/^Downloadgone/}).getByText('Offer withdrawn',{exact:true}).waitFor()
   await offer('fault').click()
-  await page.getByText('Could not read file',{exact:true}).waitFor()
+  await page.locator('.tqRow').filter({hasText:'fault'}).getByText('Could not read file',{exact:true}).waitFor()
   for (const [name,buffer] of [['大.bin',data],['空.bin',Buffer.alloc(0)]]) {
     await offer(name).click()
     const download = page.waitForEvent('download')

@@ -16,9 +16,14 @@ var selected hostOffers
 
 type hostOffer struct {
 	file  *os.File
-	ctime syscall.Timespec
+	stamp string
 }
 type hostOffers []hostOffer
+
+// Bind the descriptor at both handoffs, even for files with identical ctimes.
+func offerStamp(st *syscall.Stat_t) string {
+	return fmt.Sprintf("%d:%d:%d:%d.%d", st.Dev, st.Ino, st.Size, st.Ctim.Sec, st.Ctim.Nsec)
+}
 
 func (list *hostOffers) close() {
 	for _, item := range *list {
@@ -71,7 +76,7 @@ func (list *hostOffers) add(path string) error {
 	if err != nil {
 		return unreadable
 	}
-	*list = append(*list, hostOffer{os.NewFile(uintptr(read), name), st.Ctim})
+	*list = append(*list, hostOffer{os.NewFile(uintptr(read), name), offerStamp(&st)})
 	return nil
 }
 
@@ -81,11 +86,15 @@ func (list hostOffers) attach(cmd *exec.Cmd, g grants) error {
 	}
 	for _, item := range list {
 		var st syscall.Stat_t
-		if syscall.Fstat(int(item.file.Fd()), &st) != nil || st.Ctim != item.ctime || st.Nlink == 0 {
-			return errors.New("Offer withdrawn")
+		switch {
+		case syscall.Fstat(int(item.file.Fd()), &st) != nil:
+			cmd.Args = append(cmd.Args, "--offer-error", "read_failed", item.file.Name())
+		case st.Nlink == 0 || offerStamp(&st) != item.stamp:
+			cmd.Args = append(cmd.Args, "--offer-error", "withdrawn", item.file.Name())
+		default:
+			cmd.ExtraFiles = append(cmd.ExtraFiles, item.file)
+			cmd.Args = append(cmd.Args, "--offer-fd", item.stamp, item.file.Name())
 		}
-		cmd.ExtraFiles = append(cmd.ExtraFiles, item.file)
-		cmd.Args = append(cmd.Args, "--offer-fd", fmt.Sprintf("%d.%d", st.Ctim.Sec, st.Ctim.Nsec), item.file.Name())
 	}
 	return nil
 }

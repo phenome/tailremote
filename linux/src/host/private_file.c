@@ -132,6 +132,7 @@ static bool safe_name(const char *name) {
 #endif
 static struct offer {
     int fd;
+    enum result failure;
     struct stat original;
     char name[MAX_NAME + 1], token[33];
     uint32_t epoch;
@@ -140,28 +141,52 @@ static struct offer {
 } offers[8];
 static size_t count;
 
-bool private_offer(int fd, const char *ctime, const char *name) {
-    struct stat st;
-    if (count >= 8 || !safe_name(name) || fstat(fd, &st) || !S_ISREG(st.st_mode) ||
-        !st.st_nlink || st.st_size < 0 || st.st_size > MAX_FILE ||
-        (fcntl(fd, F_GETFL) & O_ACCMODE) != O_RDONLY || fcntl(fd, F_SETFD, FD_CLOEXEC)) return false;
-    char stamp[64];
-    snprintf(stamp, sizeof(stamp), "%ld.%ld", st.st_ctim.tv_sec, st.st_ctim.tv_nsec);
-    if (strcmp(stamp, ctime)) return false;
-    json_t *valid = json_string(name);
-    if (!valid) return false;
-    json_decref(valid);
-    struct offer *item = &offers[count++];
-    item->fd = fd;
-    item->original = st;
-    strcpy(item->name, name);
+static enum result validate_offer(int fd, const char *expected, struct stat *st) {
+    if (fstat(fd, st)) return READ;
+    char stamp[128];
+    snprintf(stamp, sizeof(stamp), "%ju:%ju:%jd:%jd.%ld", (uintmax_t)st->st_dev,
+             (uintmax_t)st->st_ino, (intmax_t)st->st_size, (intmax_t)st->st_ctim.tv_sec,
+             st->st_ctim.tv_nsec);
+    if (!S_ISREG(st->st_mode) || !st->st_nlink || strcmp(stamp, expected)) return WITHDRAWN;
+    if (st->st_size < 0 || st->st_size > MAX_FILE) return LARGE;
+    int flags = fcntl(fd, F_GETFL);
+    if (flags < 0 || (flags & (O_ACCMODE | O_PATH)) != O_RDONLY ||
+        fcntl(fd, F_SETFD, FD_CLOEXEC)) return READ;
+    return OK;
+}
+
+bool private_offers(int first_fd, int argc, char **argv) {
+    if (argc < 0 || argc % 3 || argc / 3 > 8) return false;
+    for (int i = 0; i < argc; i += 3) {
+        const char *kind = argv[i], *value = argv[i+1], *name = argv[i+2];
+        if (count >= 8 || !safe_name(name)) return false;
+        json_t *valid = json_string(name);
+        if (!valid) return false;
+        json_decref(valid);
+        struct offer *item = &offers[count];
+        item->fd = -1;
+        if (!strcmp(kind, "--offer-fd")) {
+            int fd = first_fd++;
+            item->failure = validate_offer(fd, value, &item->original);
+            if (item->failure == OK) item->fd = fd;
+            else close(fd);
+        } else if (!strcmp(kind, "--offer-error")) {
+            if (!strcmp(value, "withdrawn")) item->failure = WITHDRAWN;
+            else if (!strcmp(value, "read_failed")) item->failure = READ;
+            else return false;
+        } else return false;
+        strcpy(item->name, name);
+        count++;
+    }
     return true;
 }
 
 static enum result inspect(struct offer *item) {
     struct stat st;
+    if (item->failure) return item->failure;
     if (fstat(item->fd, &st)) return READ;
-    if (!st.st_nlink || st.st_ctim.tv_sec != item->original.st_ctim.tv_sec ||
+    if (!st.st_nlink || st.st_dev != item->original.st_dev || st.st_ino != item->original.st_ino ||
+        st.st_ctim.tv_sec != item->original.st_ctim.tv_sec ||
         st.st_ctim.tv_nsec != item->original.st_ctim.tv_nsec ||
         st.st_size != item->original.st_size) return WITHDRAWN;
     return OK;
@@ -430,7 +455,10 @@ static void reset(bool closing) {
         inbox.started = false;
     }
     if (closing) {
-        while (count) close(offers[--count].fd);
+        while (count) {
+            int fd = offers[--count].fd;
+            if (fd >= 0) close(fd);
+        }
     }
 }
 
