@@ -194,6 +194,12 @@ final class HostController {
         }
     }
 
+    /// The listener ended after it had started.
+    func directFailed(_ error: Error) {
+        directListening = false
+        directError = error.localizedDescription
+    }
+
     func directStatusPayload(includeToken: Bool) -> [String: Any] {
         let ifaces = DirectNetwork.interfaces()
         let addresses = ifaces.map { iface -> [String: Any] in

@@ -91,7 +91,8 @@ actor HostHTTPServer {
 
     private let listener: TailHTTPServer
     let pacer: HTTPTransferPacer
-    private var directListener: TailHTTPServer?
+    private(set) var directListener: TailHTTPServer?
+    private let directFailed: @Sendable (Error) async -> Void
     private var directTask: Task<Void, Never>?
     var tailcatListener: TailHTTPServer?
     private let directAdvertiser = DirectNetworkAdvertiser()
@@ -161,7 +162,8 @@ actor HostHTTPServer {
             TailscaleProxyPeer.isTrustedLoopbackProxy(clientIP: $0, clientPort: $1, serverPort: $2)
         },
         localKey: String = LocalKeyStore.generateKey(),
-        localKeyURL: URL? = nil
+        localKeyURL: URL? = nil,
+        directFailed: @escaping @Sendable (Error) async -> Void = { _ in }
     ) {
         self.pacer = pacer
         self.listener = TailHTTPServer(host: "127.0.0.1", port: port, pacer: pacer)
@@ -173,6 +175,7 @@ actor HostHTTPServer {
         self.tailscaleProxyVerifier = tailscaleProxyVerifier
         self.localKey = localKey
         self.localKeyURL = localKeyURL
+        self.directFailed = directFailed
     }
 
     func setRemoteURL(_ url: URL?) {
@@ -264,6 +267,7 @@ actor HostHTTPServer {
             catch is CancellationError { }
             catch {
                 NSLog("TailRemote Direct HTTP: %@", error.localizedDescription)
+                if self.directListener === newServer { await self.directFailed(error) }
             }
         }
         do {

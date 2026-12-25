@@ -119,17 +119,22 @@ extension HostHTTPServer {
 
     /// A loopback port with the rights of a LAN link viewer, for the Tailcat helper. It never reaches the
     /// LAN token, which is too short for a port that is always open to other local users.
-    func startTailcat(accepts: @escaping @Sendable (String) async -> Bool) async throws -> UInt16 {
+    func startTailcat(
+        accepts: @escaping @Sendable (String) async -> Bool,
+        failed: @escaping @Sendable (Error) async -> Void
+    ) async throws -> UInt16 {
         let server = TailHTTPServer(host: "127.0.0.1", port: 0, pacer: pacer)
         tailcatListener = server
         Task {
-            try? await server.run { request in
-                guard let secret = request.headers[Self.tailcatHeader], await accepts(secret) else {
-                    return .error("Private connection required.", status: 403)
+            do {
+                try await server.run { request in
+                    guard let secret = request.headers[Self.tailcatHeader], await accepts(secret) else {
+                        return .error("Private connection required.", status: 403)
+                    }
+                    let host = request.headers["host"] ?? ""
+                    return await self.response(to: request, local: false, direct: true, origin: "http://" + host, clientIP: request.clientIP, hostHeader: host)
                 }
-                let host = request.headers["host"] ?? ""
-                return await self.response(to: request, local: false, direct: true, origin: "http://" + host, clientIP: request.clientIP, hostHeader: host)
-            }
+            } catch { await failed(error) }
         }
         try await server.waitUntilListening()
         guard let port = await server.listeningPort else { throw CancellationError() }

@@ -134,7 +134,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     return (entry.url, entry.name)
                 }
             },
-            localKeyURL: uiTestMode ? nil : LocalKeyStore.defaultURL
+            localKeyURL: uiTestMode ? nil : LocalKeyStore.defaultURL,
+            directFailed: { [host] in await host.directFailed($0) }
         )
         host.onDirectConfigChanged = { [server] config, done in
             guard let server else { done(nil); return }
@@ -182,10 +183,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             do {
                 try await self.server.waitUntilListening()
                 do {
-                    let port = try await self.server.startTailcat { [host] in await host.tailcat.accepts($0) }
+                    let port = try await self.server.startTailcat(
+                        accepts: { [host] in await host.tailcat.accepts($0) },
+                        failed: { [host] in await host.tailcat.fail("Tailcat's local port failed: " + $0.localizedDescription) }
+                    )
                     self.host.tailcat.start(port: port)
                 } catch {
-                    self.host.tailcat.fail("Could not open a local port for Tailcat: " + error.localizedDescription)
+                    // `failed` above shows the reason.
                 }
                 if self.host.directConfig.enabled {
                     self.host.updateDirect(enabled: true) { [weak self] result in

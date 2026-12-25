@@ -59,8 +59,10 @@ final class Tailcat {
         error = nil
     }
 
+    /// Ends Tailcat until the next start(), as its port does not work.
     func fail(_ message: String) {
-        url = nil
+        port = nil
+        stop()
         error = message
     }
 
@@ -95,13 +97,13 @@ final class Tailcat {
     // MARK: - Helper
 
     private func restart() {
-        stop()
         guard port != nil else { return }
+        stop()
         do {
             if key.isEmpty { key = try stable ? Self.load(from: keyURL) : Self.newKey() }
             launch()
         } catch {
-            fail(error.localizedDescription)
+            report(error.localizedDescription)
         }
     }
 
@@ -152,7 +154,7 @@ final class Tailcat {
     }
 
     private func show(_ line: String) {
-        if line.hasPrefix("!") { return fail(String(line.dropFirst())) }
+        if line.hasPrefix("!") { return report(String(line.dropFirst())) }
         let parts = line.split(separator: " ")
         guard parts.count == 2 else { return }
         let next = String(parts[1])
@@ -162,12 +164,17 @@ final class Tailcat {
             url = String(parts[0])
             error = nil
         } catch {
-            fail(error.localizedDescription)
+            report(error.localizedDescription)
         }
     }
 
+    private func report(_ message: String) {
+        url = nil
+        error = message
+    }
+
     private func retry(_ message: String) {
-        fail(message)
+        report(message)
         let run = run
         DispatchQueue.main.asyncAfter(deadline: .now() + retryDelay) { [weak self] in
             MainActor.assumeIsolated {

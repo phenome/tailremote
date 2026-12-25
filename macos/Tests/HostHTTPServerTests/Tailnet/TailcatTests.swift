@@ -29,9 +29,12 @@ final class TailcatTests: XCTestCase {
         self.host = host
         server = HostHTTPServer(
             webRoot: dir, port: 0, handler: { await host.handle($0) },
-            createUpload: { _, _, _, _, _, _ in throw PlatformError("unused", status: 500) }, downloadLookup: { _ in nil }
+            createUpload: { _, _, _, _, _, _ in throw PlatformError("unused", status: 500) }, downloadLookup: { _ in nil },
+            localKeyURL: LocalKeyStore.defaultURL, directFailed: { await host.directFailed($0) }
         )
-        port = try await server.startTailcat { await host.tailcat.accepts($0) }
+        port = try await server.startTailcat(
+            accepts: { await host.tailcat.accepts($0) }, failed: { await host.tailcat.fail("port: " + $0.localizedDescription) }
+        )
     }
 
     override func tearDown() async throws {
@@ -164,6 +167,22 @@ final class TailcatTests: XCTestCase {
         } catch {
             XCTAssertEqual(error as? NWError, .posix(.EADDRINUSE))
         }
+    }
+
+    func testListenerThatFailsLaterLeavesNoDeadLink() async throws {
+        let config = DirectNetworkConfig(enabled: true, port: try await freePort(), token: "A3K9M7")
+        try await server.configureDirect(config)
+        _ = try await start()
+        let pid = pid_t(try input()[3])!
+        await server.tailcatListener?.changed(.failed(.posix(.ENETDOWN)))
+        try await wait("reason") { host.tailcat.error?.hasPrefix("port: ") == true }
+        XCTAssertNil(host.tailcat.url)
+        try await wait("helper gone") { kill(pid, 0) != 0 }
+        _ = await rotate()
+        XCTAssertNotNil(host.tailcat.error, "not \"starting\"")
+        XCTAssertNil(host.directError)
+        await server.directListener?.changed(.failed(.posix(.ENETDOWN)))
+        try await wait("LAN reason") { host.directError != nil }
     }
 
     // MARK: - Link

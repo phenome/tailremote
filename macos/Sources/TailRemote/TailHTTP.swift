@@ -206,7 +206,7 @@ actor TailHTTPServer {
         for waiter in waiters { waiter.resume(with: result) }
         waiters.removeAll()
     }
-    private func changed(_ state: NWListener.State) {
+    func changed(_ state: NWListener.State) {
         switch state {
         case .ready:
             listeningPort = listener?.port?.rawValue
