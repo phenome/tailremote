@@ -443,6 +443,7 @@ static bool fetch_local_status_port(uint16_t port, tr_panel_state_t *st) {
     const char *ver = tr_jv_str(tr_jv_get(upd, "current"), NULL);
     if (ver && ver[0]) snprintf(st->version, sizeof(st->version), "%s", ver);
     const char *ustate = tr_jv_str(tr_jv_get(upd, "state"), NULL);
+    snprintf(st->update_check, sizeof(st->update_check), "%s", tr_jv_str(tr_jv_get(upd, "check"), ""));
     const char *ulatest = tr_jv_str(tr_jv_get(upd, "latest"), NULL);
     if (ustate && strcmp(ustate, "available") == 0 && ulatest && ulatest[0]) {
         st->update_available = true;
@@ -641,6 +642,7 @@ void tr_panel_merge_live_state(tr_panel_state_t *dst, const tr_panel_state_t *sr
         memcpy(dst->incoming_ips, src->incoming_ips, sizeof(dst->incoming_ips));
 
         dst->update_available = src->update_available;
+        snprintf(dst->update_check, sizeof(dst->update_check), "%s", src->update_check);
         if (!src->update_available) dst->update_sheet_open = false;
         snprintf(dst->update_latest, sizeof(dst->update_latest), "%s", src->update_latest);
         snprintf(dst->update_notes, sizeof(dst->update_notes), "%s", src->update_notes);

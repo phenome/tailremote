@@ -493,6 +493,7 @@ bool tr_update_fetch(const char *current_version, const atomic_bool *stop_flag,
     int exit_code = -1;
     if (tr_proc_capture_cancellable(argv, 10000, 256 * 1024, true, stop_flag,
                                     &body, &body_len, &exit_code) != 0) {
+        if (!stop_flag || !atomic_load(stop_flag)) fprintf(stderr, "Update check failed: curl did not run or took too long\n");
         free(body);
         return false;
     }

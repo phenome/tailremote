@@ -224,6 +224,19 @@ static void test_overlaps(void) {
     assert(!start(TR_LINK_NEW) && said("TailRemote was stopped") && !sys.starts);
 }
 
+/* The window must not say "Up to date" when nobody knows. */
+static void test_update_text(void) {
+    static tr_panel_state_t st;
+    const char *texts[][2] = { { "ok", "Up to date" }, { "failed", "Could not check for updates" },
+                               { "none", "Not checked for updates yet" }, { "", "Restart the host to check for updates" } };
+    assert(strcmp(tr_panel_update_text(&st), "Start the host to check for updates") == 0);
+    st.host_running = true;
+    for (int i = 0; i < 4; ++i) {
+        strcpy(st.update_check, texts[i][0]);
+        assert(strcmp(tr_panel_update_text(&st), texts[i][1]) == 0);
+    }
+}
+
 int main(void) {
     char dir[] = "/tmp/tr-service-XXXXXX", path[64];
     assert(mkdtemp(dir));
@@ -234,6 +247,7 @@ int main(void) {
     test_link_choice();
     test_failures();
     test_overlaps();
+    test_update_text();
     reset();
     snprintf(path, sizeof(path), "%s/service.lock", dir);
     assert(unlink(path) == 0 && rmdir(dir) == 0);

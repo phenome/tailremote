@@ -630,8 +630,8 @@ void tr_panel_handle_click(tr_wl_panel_t *p, tr_hit_t hit) {
         break;
     case TR_HIT_FOOTER_VERSION: {
         char msg[96];
-        snprintf(msg, sizeof(msg), "TailRemote v%s — Up to date",
-                 p->state.version[0] ? p->state.version : TAILREMOTE_VERSION);
+        snprintf(msg, sizeof(msg), "TailRemote v%s — %s",
+                 p->state.version[0] ? p->state.version : TAILREMOTE_VERSION, tr_panel_update_text(&p->state));
         tr_panel_show_toast(p, msg, 1800);
         break;
     }

@@ -36,6 +36,7 @@ void tr_host_write_display_json(tr_jb_t *jb, const tr_display_t *d) {
 static void write_update_json(tr_jb_t *jb, const tr_update_info_t *upd) {
     tr_jb_obj_begin(jb);
     tr_jb_kv_str(jb, "current", TAILREMOTE_VERSION);
+    tr_jb_kv_str(jb, "check", upd && upd->check ? upd->check : "none");
     if (upd && upd->available && upd->latest[0]) {
         tr_jb_kv_str(jb, "available", upd->latest);
         tr_jb_kv_str(jb, "latest", upd->latest);
@@ -314,7 +315,9 @@ void tr_host_handle_update_install(tr_host_t *host, tailhttp_conn_t *conn) {
     pthread_mutex_unlock(&host->mu);
 
     if (!upd.available || !upd.latest[0]) {
-        tailhttp_send_error(conn, 409, "No update available.", NULL, false);
+        tailhttp_send_error(conn, 409, !upd.check ? "Updates have not been checked yet."
+                                       : strcmp(upd.check, "ok") != 0 ? "Could not check for updates."
+                                                                      : "No update available.", NULL, false);
         return;
     }
 

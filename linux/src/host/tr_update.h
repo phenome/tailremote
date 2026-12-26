@@ -11,6 +11,7 @@ extern "C" {
 #define TR_UPDATE_DEFAULT_URL "https://github.com/phenome/tailremote/releases/latest/download/latest.json"
 
 typedef struct {
+    const char *check; /* "ok" or "failed", NULL before the first one */
     bool available;
     char current[64];
     char latest[64];

@@ -395,6 +395,9 @@ static void cleanup_idle_virtual_display(tr_host_t *host) {
 static uint64_t run_update_check(tr_host_t *host, uint64_t now) {
     tr_update_info_t info;
     if (!tr_update_fetch(TAILREMOTE_VERSION, &host->update_stop, &info)) {
+        pthread_mutex_lock(&host->mu);
+        host->update.check = "failed"; /* a known update stays */
+        pthread_mutex_unlock(&host->mu);
         return now + 30ULL * 60ULL * 1000ULL;
     }
 
@@ -402,6 +405,7 @@ static uint64_t run_update_check(tr_host_t *host, uint64_t now) {
     pthread_mutex_lock(&host->mu);
     if (!host->stopping) {
         host->update = info;
+        host->update.check = "ok";
         if (info.available && info.latest[0] &&
             strcmp(host->notified_update_version, info.latest) != 0) {
             snprintf(host->notified_update_version, sizeof(host->notified_update_version),

@@ -6,6 +6,8 @@
 #include "tr_tailscale.h"
 #include "wol/tr_wol.h"
 
+#include <string.h>
+
 #ifndef TAILREMOTE_VERSION
 #define TAILREMOTE_VERSION "2.0.0"
 #endif
@@ -100,11 +102,21 @@ typedef struct {
     char update_release_url[320];
     char update_pkg_url[320];
     char update_sha256[65];
+    char update_check[8]; /* "none", "failed" or "ok"; empty from an older host */
 
     int64_t copied_until_ms;
     char toast_text[128];
     int64_t toast_until_ms;
 } tr_panel_state_t;
+
+/* Only the host checks for updates. */
+static inline const char *tr_panel_update_text(const tr_panel_state_t *st) {
+    if (!st->host_running) return "Start the host to check for updates";
+    if (strcmp(st->update_check, "ok") == 0) return "Up to date";
+    if (strcmp(st->update_check, "failed") == 0) return "Could not check for updates";
+    if (strcmp(st->update_check, "none") == 0) return "Not checked for updates yet";
+    return "Restart the host to check for updates";
+}
 
 int64_t tr_panel_monotonic_ms(void);
 void tr_panel_update_direct_url_and_qr(tr_panel_state_t *st);

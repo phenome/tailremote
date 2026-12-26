@@ -563,10 +563,12 @@ static void test_http_update_contract(const char *host_bin) {
     CHECK(upd != NULL);
     CHECK(strcmp(tr_jv_str(tr_jv_get(upd, "state"), ""), "idle") == 0);
     CHECK(tr_jv_get(upd, "available") == NULL);
+    CHECK(strcmp(tr_jv_str(tr_jv_get(upd, "check"), ""), "none") == 0);
     tr_json_free(root);
 
     CHECK(http_req(host_port, "POST", "/api/update/install", origin, "TEST12", NULL,
                    resp, sizeof(resp), &body) == 409);
+    CHECK(strstr(body, "not been checked") != NULL);
 
     /* Release manifest and wait for update availability */
     atomic_store(&g_http_cleanup.mctx.allow_manifest, true);
@@ -581,6 +583,7 @@ static void test_http_update_contract(const char *host_bin) {
                 CHECK(strcmp(tr_jv_str(tr_jv_get(upd, "available"), ""), "9.9.9") == 0);
                 CHECK(strcmp(tr_jv_str(tr_jv_get(upd, "latest"), ""), "9.9.9") == 0);
                 CHECK(strcmp(tr_jv_str(tr_jv_get(upd, "notes"), ""), "Web update test") == 0);
+                CHECK(strcmp(tr_jv_str(tr_jv_get(upd, "check"), ""), "ok") == 0);
                 got_avail = true;
                 tr_json_free(root);
                 break;
