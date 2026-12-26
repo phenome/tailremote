@@ -2,7 +2,9 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"encoding/binary"
 	"errors"
 	"io"
 	"log"
@@ -118,9 +120,9 @@ func (p *pull) Read(b []byte) (int, error) {
 }
 func (p *pull) Close() error { return nil }
 
-// request(method, path, headers, length, body, signal)
+// request(method, path, headers, length, body, signal, onmessage)
 func (t *tunnel) request(_ js.Value, a []js.Value) any {
-	for len(a) < 6 {
+	for len(a) < 7 {
 		a = append(a, js.Undefined())
 	}
 	signal := a[5]
@@ -153,6 +155,9 @@ func (t *tunnel) request(_ js.Value, a []js.Value) any {
 		if err != nil {
 			return nil, errors.Unwrap(err) // without the URL
 		}
+		if c, ok := res.Body.(io.ReadWriteCloser); ok && res.StatusCode == http.StatusSwitchingProtocols {
+			return map[string]any{"send": stream(c, a[6])}, nil
+		}
 		defer res.Body.Close()
 		b, err := io.ReadAll(res.Body)
 		if err != nil {
@@ -165,6 +170,85 @@ func (t *tunnel) request(_ js.Value, a []js.Value) any {
 			headers.Call("push", js.ValueOf([]any{k, strings.Join(v, ", ")}))
 		}
 		return map[string]any{"status": res.StatusCode, "headers": headers, "body": body}, nil
+	})
+}
+
+// stream passes messages between c and the page. Each has a 4 byte length and
+// starts with its kind, see relay.go. onmessage gets null at the end. The
+// result sends a message, or ends the stream without one.
+func stream(c io.ReadWriteCloser, onmessage js.Value) js.Func {
+	const ping = 7
+	const limit = 4 << 20           // of what waits for the network
+	const silence = 7 * time.Second // the host answers pings
+	var mu sync.Mutex
+	var out []byte
+	wake := make(chan struct{}, 1)
+	send := func(b []byte) {
+		mu.Lock()
+		defer mu.Unlock()
+		if len(out)+len(b) > limit {
+			c.Close() // the app connects again
+			return
+		}
+		out = append(binary.BigEndian.AppendUint32(out, uint32(len(b))), b...)
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+	}
+	done := make(chan struct{})
+	go func() {
+		pings := time.NewTicker(2 * time.Second)
+		defer pings.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-pings.C:
+				send([]byte{ping})
+			case <-wake:
+				mu.Lock()
+				b := out
+				out = nil
+				mu.Unlock()
+				c.Write(b)
+			}
+		}
+	}()
+	go func() {
+		silent := time.AfterFunc(silence, func() { c.Close() })
+		r := bufio.NewReaderSize(c, 64<<10)
+		for {
+			var h [4]byte
+			if _, err := io.ReadFull(r, h[:]); err != nil {
+				break
+			}
+			b := make([]byte, binary.BigEndian.Uint32(h[:]))
+			if _, err := io.ReadFull(r, b); err != nil {
+				break
+			}
+			silent.Reset(silence)
+			if b[0] == ping {
+				continue
+			}
+			v := js.Global().Get("Uint8Array").New(len(b))
+			js.CopyBytesToJS(v, b)
+			onmessage.Invoke(v)
+		}
+		silent.Stop()
+		c.Close()
+		close(done)
+		onmessage.Invoke(js.Null())
+	}()
+	return js.FuncOf(func(_ js.Value, a []js.Value) any {
+		if len(a) == 0 {
+			go c.Close()
+			return nil
+		}
+		b := make([]byte, a[0].Length())
+		js.CopyBytesToGo(b, a[0])
+		send(b)
+		return nil
 	})
 }
 
