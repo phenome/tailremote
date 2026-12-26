@@ -31,7 +31,6 @@ const version = String(args.version || '').replace(/^v/, '');
 const tag = args.tag || `v${version}`;
 const repo = args.repo || process.env.GITHUB_REPOSITORY || 'tailremote/tailremote';
 const artifactsDir = args['artifacts-dir'] || 'release-artifacts';
-const r2Base = (args['r2-base'] || 'https://dl.tailremote.com/releases').replace(/\/+$/, '');
 const outputPath = args.output || 'latest.json';
 const notes = (typeof args.notes === 'string' && args.notes.trim()) ||
   (typeof args['notes-file'] === 'string' && existsSync(args['notes-file'])
@@ -51,10 +50,14 @@ const matchers = [
   ['windows-x64-setup', (f) => f === `TailRemote-${version}-windows-x64-setup.exe`],
   ['windows-x64', (f) => f === `TailRemote-${version}-windows-x64.zip`],
   ['linux-arch-x86_64', (f) => /^tailremote-.*\.pkg\.tar\.zst$/.test(f)],
+  ['linux-deb-amd64', (f) => f === `tailremote_${version}_amd64.deb`],
+  ['linux-deb-arm64', (f) => f === `tailremote_${version}_arm64.deb`],
 ];
 
+// Add the two Windows files once the Windows host has Tailcat.
 const required = [`TailRemote-${version}-arm64.zip`, `TailRemote-${version}-arm64.dmg`,
-  `TailRemote-${version}-windows-x64.zip`, `TailRemote-${version}-windows-x64-setup.exe`];
+  `TailRemote-${version}-arm64.tar.xz`, `tailremote-${version.replaceAll('-', '_')}-1-x86_64.pkg.tar.zst`,
+  `tailremote_${version}_amd64.deb`, `tailremote_${version}_arm64.deb`];
 const missing = required.filter(name => !files.includes(name));
 if (missing.length) throw new Error('Missing release artifacts: ' + missing.join(', '));
 const platforms = {};
@@ -64,13 +67,15 @@ for (const [platformKey, match] of matchers) {
   const fullPath = join(artifactsDir, filename);
   platforms[platformKey] = {
     version,
-    urls: [
-      `https://github.com/${repo}/releases/download/${tag}/${filename}`,
-      `${r2Base}/${tag}/${filename}`,
-    ],
+    urls: [`https://github.com/${repo}/releases/download/${tag}/${filename}`],
     sha256: sha256File(fullPath),
   };
 }
+
+// Smaller than the .zip, but macOS 13 cannot unpack it.
+const xz = `TailRemote-${version}-arm64.tar.xz`;
+platforms['macos-arm64'].xzArm64Url = `https://github.com/${repo}/releases/download/${tag}/${xz}`;
+platforms['macos-arm64'].xzArm64Sha256 = sha256File(join(artifactsDir, xz));
 
 let notesI18n = undefined;
 if (args['notes-i18n-file'] && existsSync(args['notes-i18n-file'])) {

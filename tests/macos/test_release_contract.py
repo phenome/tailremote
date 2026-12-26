@@ -217,6 +217,15 @@ class MacOSReleaseContractTest(unittest.TestCase):
         self.assertTrue(any(f.endswith(".zip") for f in dist_files))
         self.assertTrue(any(f.endswith(".tar.xz") for f in dist_files))
 
+    def test_adhoc_packages_without_credentials(self):
+        proc, calls, dist_files = self._run_release(
+            {"MACOS_SIGNING": "adhoc", "NOTARY_PROFILE": None, "APPLE_TEAM_ID": None}, {"STUB_SECURITY_FAIL": "1"}
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("build.sh SIGN_IDENTITY=- HARDENED_RUNTIME=\n", calls)
+        self.assertNotIn("xcrun", calls)
+        self.assertEqual(len([f for f in dist_files if f.endswith((".dmg", ".zip", ".tar.xz"))]), 3)
+
     def test_fails_before_build_on_missing_or_invalid_credentials(self):
         cases = [
             ({"NOTARY_PROFILE": None}, {}),

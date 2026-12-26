@@ -6,11 +6,12 @@ SOURCE_DIR="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
 BINARY=""
 VERSION=""
 ARCH=""
+NOTICES=""
 OUT_DIR="."
 
 usage() {
     cat <<'EOF'
-Usage: build-deb.sh --binary <path> --version <ver> [--arch <amd64|arm64>] [--out-dir <dir>] [--source-dir <dir>]
+Usage: build-deb.sh --binary <path> --version <ver> [--arch <amd64|arm64>] [--notices <file>] [--out-dir <dir>] [--source-dir <dir>]
 EOF
 }
 
@@ -26,6 +27,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --arch)
             ARCH="${2:-}"
+            shift 2
+            ;;
+        --notices)
+            NOTICES="${2:-}"
             shift 2
             ;;
         --out-dir)
@@ -127,7 +132,8 @@ install -dm755 "${STAGE_DIR}/usr/share/doc/tailremote"
 cat > "${STAGE_DIR}/usr/share/doc/tailremote/copyright" <<'EOF'
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: tailremote
-Source: https://github.com/LewisOrton/tailremote
+Source: https://github.com/phenome/tailremote
+Comment: Fork of https://github.com/LewisOrton/tailremote
 
 Files: *
 Copyright: 2025-2026 Lewis Orton
@@ -139,6 +145,9 @@ License: AGPL-3.0-only
  See https://www.gnu.org/licenses/agpl-3.0.en.html for the full license text.
 EOF
 chmod 0644 "${STAGE_DIR}/usr/share/doc/tailremote/copyright"
+if [[ -n "$NOTICES" ]]; then
+    install -Dm644 "$NOTICES" "${STAGE_DIR}/usr/share/doc/tailremote/THIRD_PARTY_LICENSES.md"
+fi
 
 INSTALLED_SIZE="$(du -sk "${STAGE_DIR}" | awk '{print $1}')"
 
@@ -175,8 +184,8 @@ Version: ${VERSION}
 Section: net
 Priority: optional
 Architecture: ${ARCH}
-Maintainer: Lewis Orton <hello@lewiso.com>
-Homepage: https://tailremote.com
+Maintainer: phenome <phenome@users.noreply.github.com>
+Homepage: https://github.com/phenome/tailremote
 Installed-Size: ${INSTALLED_SIZE}
 Depends: ${DEPENDS}
 Recommends: ${RECOMMENDS}

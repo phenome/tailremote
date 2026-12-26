@@ -87,6 +87,7 @@ if [[ -z "${TAILCAT_HELPER:-}" ]]; then
     rm -rf .build/tailcat # has read-only files
     MACOSX_DEPLOYMENT_TARGET=13.0 GOARCH=${arch/x86_64/amd64} ../tailcat/build.sh "$PWD/.build/tailcat"
     TAILCAT_HELPER="$PWD/.build/tailcat/tailremote-tailcat"
+    cp .build/tailcat/viewer/THIRD_PARTY_LICENSES.md "$app/Contents/Resources/"
 fi
 mkdir -p "${helper%/*}"
 cp "$TAILCAT_HELPER" "$helper"

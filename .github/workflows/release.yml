@@ -16,7 +16,14 @@ on:
         options:
           - test-signing
           - release-signing
-        default: test-signing
+        default: release-signing
+      macos_signing:
+        description: 'macOS code signing (adhoc needs no Apple account, but macOS warns about the download)'
+        type: choice
+        options:
+          - adhoc
+          - developer-id
+        default: adhoc
       windows_signing:
         description: 'Windows code signing mode (external hardware signing or SignPath.io)'
         type: choice
@@ -38,6 +45,7 @@ permissions:
 
 env:
   ESBUILD_VERSION: '0.28.2'
+  GOFLAGS: '-buildvcs=false' # The same source gives the same Tailcat helper
 
 jobs:
   meta:
@@ -103,6 +111,11 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: tailcat/go.mod
+          cache: false
+
       - name: Select newest stable Xcode
         id: xcode
         run: |
@@ -121,6 +134,7 @@ jobs:
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ needs.meta.outputs.version }}" macos/Packaging/Info.plist
 
       - name: Import Apple Developer ID certificate
+        if: inputs.macos_signing == 'developer-id'
         env:
           MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
           MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
@@ -143,6 +157,7 @@ jobs:
           rm -f "$CERT_PATH"
 
       - name: Store Apple notarytool profile
+        if: inputs.macos_signing == 'developer-id'
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -190,6 +205,7 @@ jobs:
       - name: Build and package macOS app
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          MACOS_SIGNING: ${{ inputs.macos_signing }}
         run: ./macos/release.sh
 
       - name: macOS Release smoke gate
@@ -246,7 +262,10 @@ jobs:
             macos/dist/TailRemote-${{ needs.meta.outputs.version }}-arm64.tar.xz
             macos/dist/TailRemote-${{ needs.meta.outputs.version }}-arm64.dmg
 
+  # The Windows host has no Tailcat yet. Once it does, remove this condition, add
+  # build-windows to the needs of publish, and its files to scripts/generate-latest-json.mjs.
   build-windows:
+    if: github.repository != 'phenome/tailremote'
     needs: meta
     runs-on: windows-latest
     permissions:
@@ -371,7 +390,7 @@ jobs:
         run: |
           pacman -Syu --noconfirm --needed \
             cmake ninja pkgconf wayland wayland-protocols libpipewire libei wl-clipboard \
-            curl openssl bzip2 tar zstd python nodejs npm x264
+            curl openssl bzip2 tar zstd python nodejs npm x264 go
           npm install --prefix /opt/tailremote-esbuild --no-save --ignore-scripts "esbuild@${ESBUILD_VERSION}"
           ESBUILD_BIN="/opt/tailremote-esbuild/node_modules/@esbuild/linux-x64/bin/esbuild"
           [[ -x "$ESBUILD_BIN" ]] || { echo "::error::Pinned esbuild binary not found at $ESBUILD_BIN"; exit 1; }
@@ -392,8 +411,9 @@ jobs:
           sed -i "s/^pkgver=.*/pkgver=${PKGVER}/" "$WORK_DIR/PKGBUILD"
           chown -R builder:builder "$WORK_DIR"
           chmod -R a+rX "$PWD"
+          GOTOOLCHAIN="go$(awk '$1 == "go" {print $2}' tailcat/go.mod)"
           echo 'COMPRESSZST=(zstd -c -T0 -19 -)' >> /etc/makepkg.conf
-          su - builder -c "cd '$WORK_DIR' && TAILREMOTE_SRC_DIR='$PWD' ESBUILD_PATH='$ESBUILD_PATH' ESBUILD_VERSION='$ESBUILD_VERSION' makepkg -f --noconfirm"
+          su - builder -c "cd '$WORK_DIR' && TAILREMOTE_SRC_DIR='$PWD' ESBUILD_PATH='$ESBUILD_PATH' ESBUILD_VERSION='$ESBUILD_VERSION' GOFLAGS='$GOFLAGS' GOTOOLCHAIN='$GOTOOLCHAIN' makepkg -f --noconfirm"
           cp "$WORK_DIR"/tailremote-*.pkg.tar.zst dist/
           ls -lh dist/
 
@@ -420,6 +440,11 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: tailcat/go.mod
+          cache: false
+
       - name: Install Debian/Ubuntu build dependencies and pinned esbuild
         run: |
           sudo apt-get update
@@ -441,9 +466,11 @@ jobs:
 
       - name: Build and test Linux host
         run: |
+          ./tailcat/build.sh "$PWD/build-tailcat"
           cmake -S linux -B build-linux -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
-            -DTAILREMOTE_VERSION="${{ needs.meta.outputs.version }}"
+            -DTAILREMOTE_VERSION="${{ needs.meta.outputs.version }}" \
+            -DTAILCAT_HELPER="$PWD/build-tailcat/tailremote-tailcat"
           cmake --build build-linux --parallel
           ctest --test-dir build-linux --output-on-failure
 
@@ -453,6 +480,7 @@ jobs:
             --binary build-linux/tailremote \
             --version "${{ needs.meta.outputs.version }}" \
             --arch "${{ matrix.arch }}" \
+            --notices build-tailcat/viewer/THIRD_PARTY_LICENSES.md \
             --out-dir dist
           ls -lh dist/
 
@@ -475,7 +503,7 @@ jobs:
 
   publish:
     if: needs.meta.outputs.signing_policy == 'release-signing'
-    needs: [meta, build-macos, build-windows, build-linux-arch, build-linux-deb]
+    needs: [meta, build-macos, build-linux-arch, build-linux-deb]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -533,15 +561,20 @@ jobs:
           [[ -f "release-artifacts/tailremote_${V}_arm64.deb" ]] && cp "release-artifacts/tailremote_${V}_arm64.deb" "latest-aliases/tailremote-arm64.deb"
           (cd release-artifacts && shopt -s nullglob && sha256sum TailRemote-* tailremote-*.pkg.tar.zst tailremote_*.deb > SHA256SUMS.txt)
           (cd latest-aliases && shopt -s nullglob && for f in TailRemote-* tailremote-*; do sha256sum "$f" > "${f}.sha256"; done)
+          node scripts/generate-latest-json.mjs --version "$V" --output release-artifacts/latest.json
           ls -la release-artifacts latest-aliases
 
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_NOTES: ${{ inputs.notes || format('TailRemote {0}', needs.meta.outputs.tag) }}
+          RELEASE_NOTES: ${{ inputs.notes }}
         run: |
-          printf '%s' "$RELEASE_NOTES" > release-notes.txt
           V="${{ needs.meta.outputs.version }}"
+          if [[ -n "$RELEASE_NOTES" ]]; then
+            printf '%s' "$RELEASE_NOTES" > release-notes.txt
+          else
+            python3 scripts/extract-changelog.py "$V" --out release-notes.txt
+          fi
           TAG="${{ needs.meta.outputs.tag }}"
           WIN_SIGNING="${{ needs.meta.outputs.windows_signing }}"
           DRAFT="${{ needs.meta.outputs.draft }}"
