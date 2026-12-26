@@ -11,12 +11,15 @@ const messages = {
   load: 'Could not load the viewer. Check this device’s internet connection.',
   relay: 'Could not reach the Tailcat relay. Check this device’s internet connection.',
   offline: 'Can’t reach this computer. It may be offline, or the link may have been replaced. Get the current link from TailRemote on that computer.',
+  replaced: 'The link was replaced on the computer. Get the current link from TailRemote there.',
   host: 'The computer is online, but TailRemote is not responding.',
-  path: 'Could not open a direct connection for the video. The two networks may not allow one. Try another network, or turn off the VPN.',
+  path: 'Could not open a direct connection for the video, and this browser cannot use the relay instead. Use a current Chrome, Edge or Safari, or try another network.',
+  old: 'Could not open a direct connection for the video, and TailRemote on the computer is too old to use the relay instead. Update it there, or try another network.',
+  both: 'Could not open a direct connection for the video, and the connection over the relay failed too. Try again, or try another network.',
 };
 function fail(code) {
   document.getElementById('status').textContent = messages[code];
-  document.getElementById('retry').hidden = ['none', 'link', 'browser', 'storage'].includes(code);
+  document.getElementById('retry').hidden = ['none', 'link', 'browser', 'storage', 'replaced'].includes(code);
 }
 function leave(code) {
   sessionStorage.setItem('tailcat.error', code);
@@ -39,6 +42,7 @@ async function boot() {
   if (error) return fail(error);
   if (!link) return fail('none');
   if (!navigator.serviceWorker || !window.navigation || !window.RTCPeerConnection) return fail('browser');
+  let relay;
   try {
     const go = new Go();
     const controlled = new Promise((resolve, reject) => {
@@ -46,23 +50,36 @@ async function boot() {
       if (navigator.serviceWorker.controller) resolve();
       navigator.serviceWorker.oncontrollerchange = resolve;
     });
-    const [{ instance }] = await Promise.all([
+    const [{ instance }, module] = await Promise.all([
       WebAssembly.instantiateStreaming(fetch('tailcat.wasm'), go.importObject),
+      import('./relay.js'),
       navigator.serviceWorker.register('sw.js'),
     ]);
     go.run(instance);
+    relay = module;
     await controlled;
   } catch (e) { return fail({ TypeError: 'load', start: 'start' }[e.name] || 'browser'); } // a failed download is a TypeError
-  // request(method, path, headers, bodySize, nextBodyChunk, signal)
+  // request(method, path, headers, bodySize, nextBodyChunk, signal, onmessage)
   const tunnel = tailcatOpen(link);
   if (!tunnel) return fail('link');
   // A restarted helper or relay is back within seconds, a replaced link never.
-  let pc, lost;
-  const request = (...args) => tunnel(...args).then((res) => { lost = 0; return res; }, (e) => {
-    if (e.message === 'relay' || pc?.connectionState === 'connected') lost = 0;
-    else if (['offline', 'host'].includes(e.message) && Date.now() - (lost ||= Date.now()) > 10000) leave(e.message);
-    throw e;
-  });
+  let pc, lost, replaced;
+  let relayed, hasRelay, roundTrip = Infinity; // direct first at each visit
+  const missed = (code) => {
+    if (code === 'relay' || pc?.connectionState === 'connected') lost = 0;
+    else if (['offline', 'host'].includes(code) && Date.now() - (lost ||= Date.now()) > 10000) leave(replaced && code === 'offline' ? 'replaced' : code);
+  };
+  const request = (...args) => {
+    // Someone at the computer may first have to allow the connection. Other requests work meanwhile, unless the host hangs.
+    const check = ['/api/offer', '/tailcat/relay'].includes(args[1]) && setInterval(() => request('GET', '/api/status', []).catch(() => {}), 10000);
+    const start = performance.now();
+    return tunnel(...args).finally(() => clearInterval(check)).then((res) => {
+      roundTrip = Math.min(roundTrip, performance.now() - start);
+      if (res.status === 502 && new TextDecoder().decode(res.body).includes('TailRemote is not responding')) missed('host'); // the helper's own text
+      else lost = 0;
+      return res;
+    }, (e) => { missed(e.message); throw e; });
+  };
   let index;
   try { index = await request('GET', '/', []); } catch (e) { return fail(e.message in messages ? e.message : 'host'); }
   if (index.status !== 200) return fail('host');
@@ -76,12 +93,25 @@ async function boot() {
   const nativeFetch = window.fetch;
   window.fetch = async (path, init = {}) => {
     if (typeof path !== 'string' || !path.startsWith('/')) return nativeFetch(path, init);
-    const { method = 'GET', headers, body, signal } = init;
+    let { method = 'GET', headers, body, signal } = init;
     signal?.throwIfAborted();
+    const [, action] = /^\/api\/(?:sessions\/[^/]+\/)?(offer|audio|stream|display|stats)$/.exec(path) || [];
+    if (relayed && action) {
+      if (action === 'audio') return new Response(await relay.addAudio(body));
+      if (action !== 'stats') body = relay.limit(body);
+      if (action === 'offer') {
+        const app = pc, res = await relay.offer(app, body, request, NativePC);
+        if (res) return new Response(res.body, res);
+        await app.giveUp();
+        throw new TypeError('relay');
+      }
+    }
     const bytes = body == null ? null : new Uint8Array(await new Response(body).arrayBuffer());
     const chunks = [bytes];
     const res = await request(method, path, [...new Headers(headers)], bytes?.length, bytes && (async () => chunks.shift()), signal);
     signal?.throwIfAborted();
+    if (action === 'offer') hasRelay = res.headers.some(([name]) => name === 'Tailcat-Relay'); // hosts before 2.4.0.1 have none
+    if (relayed && action === 'stats' && res.status === 200) return Response.json({ ...await new Response(res.body).json(), networkPath: 'relay:Tailcat' }); // the app's own mark
     return new Response(res.status === 204 ? null : res.body, res);
   };
   window.XMLHttpRequest = class {
@@ -107,16 +137,54 @@ async function boot() {
 
   // The app expects both ends on one network. Let the browser find its public
   // address and put it in the offer, as the app sends no candidates later.
+  // If no path opens, tell the app that it failed. Its next try uses the relay.
   const NativePC = window.RTCPeerConnection;
-  let connected = false;
   window.RTCPeerConnection = class extends NativePC {
     constructor(config) {
-      super({ ...config, iceServers: [{ urls: 'stun:stun.cloudflare.com:3478' }] });
+      super(relayed ? config : { ...config, iceServers: [{ urls: 'stun:stun.cloudflare.com:3478' }] });
       pc = this;
+      this.relayed = relayed;
       this.addEventListener('connectionstatechange', () => {
-        connected ||= this.connectionState === 'connected';
-        if (this.connectionState === 'failed' && !connected) leave('path');
+        if (this.connectionState === 'connected') {
+          this.worked = true;
+          replaced = false;
+        } else if (this.connectionState === 'failed' && !this.worked && !this.hopeless) this.giveUp();
       });
+    }
+    get connectionState() { return this.hopeless ? 'failed' : super.connectionState; }
+    giveUp() {
+      // If the API works, it is the path. If not, request() finds out why.
+      return request('GET', '/api/status', []).then((res) => {
+        if (res.status === 502 || this.worked || this.signalingState === 'closed') return;
+        if (this.relayed) return leave('both');
+        if (!hasRelay) return leave('old');
+        if (!relay.supported()) return leave('path');
+        relayed = true;
+        relay.onlyH264();
+        this.fail();
+      }, () => {});
+    }
+    fail() {
+      this.hopeless = true;
+      this.dispatchEvent(new Event('connectionstatechange'));
+    }
+    async setRemoteDescription(description) {
+      await super.setRemoteDescription(description);
+      if (this.relayed) setTimeout(() => this.giveUp(), 15000);
+      else if (hasRelay && relay.supported()) setTimeout(() => { if (['new', 'checking'].includes(this.iceConnectionState)) this.giveUp(); }, 2000 + 4 * roundTrip);
+    }
+    close() {
+      super.close();
+      this.dispatchEvent(new Event('close'));
+    }
+    createDataChannel(...args) {
+      const channel = super.createDataChannel(...args);
+      channel.addEventListener('message', ({ data }) => {
+        if (data !== 'link-replaced') return;
+        replaced = true;
+        setTimeout(() => { if (this.connectionState === 'connected') replaced = false; }, 15000); // the rotation failed
+      });
+      return channel;
     }
     async setLocalDescription(description) {
       const gathered = new Promise((resolve) => {
