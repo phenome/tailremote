@@ -75,21 +75,18 @@ Output artifacts are written to `macos/dist/`.
 
 ## Publishing a Release of This Fork
 
-1. Set `pkgver` in `linux/packaging/arch/PKGBUILD` above the last release, for example `2.4.1`, and run `makepkg` there.
-2. Publish all files in `src/tailcat/viewer/`, with `.nojekyll`, as `https://phenome.github.io/tailremote/`.
-3. Create the GitHub release `v2.4.1` with the package and this `latest.json`, which installed hosts check for updates:
+The version is upstream's with one more number, which counts the fork's releases: `2.4.0.1`, `2.4.0.2`, and `2.5.0.1` after merging upstream's v2.5.0. A suffix such as `-tailcat.2` does not work: the macOS updater ignores it.
 
-```json
-{
-  "version": "2.4.1",
-  "platforms": {
-    "linux-arch-x86_64": {
-      "url": "https://github.com/phenome/tailremote/releases/download/v2.4.1/tailremote-2.4.1-1-x86_64.pkg.tar.zst",
-      "sha256": "<sha256sum of the package>"
-    }
-  }
-}
-```
+1. Name the section in `CHANGELOG.md` after the version. It becomes the release notes. Set the same version in `macos/Packaging/Info.plist`, for apps built from source.
+2. If `tailcat/` or `web/icon*` changed, run `./tailcat/build.sh <dir>` and publish all files in `<dir>/viewer/`, with `.nojekyll`, as `https://phenome.github.io/tailremote/`.
+3. Run the **Release** workflow with the version, and leave the other inputs as they are. It builds the packages with the Go version in `tailcat/go.mod`, and creates a draft release with them, `SHA256SUMS.txt` and `latest.json`.
+4. Check the draft and publish it as the latest release, not as a pre-release. This creates the tag. Installed hosts look for updates at `releases/latest/download/latest.json`, so they see it from then on.
+
+To build again, delete the draft first.
+
+The macOS app is signed ad hoc. For a signed one, join the Apple Developer Program, add the secrets `MACOS_CERT_P12` (a Developer ID Application certificate), `MACOS_CERT_PASSWORD`, `APPLE_ID`, `APPLE_TEAM_ID` and `APPLE_APP_PASSWORD`, and run the workflow with `macos_signing` set to `developer-id`. An app you signed with your own certificate only updates itself to one from the same Apple team.
+
+Windows is switched off until its host has Tailcat. The comment above `build-windows` in the workflow says what to change then.
 
 ---
 

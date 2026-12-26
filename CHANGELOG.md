@@ -3,22 +3,33 @@
 All notable changes to TailRemote are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
-## v2.4.2 (unreleased)
+## v2.4.0.1 (unreleased)
+
+> First release of the [phenome/tailremote](https://github.com/phenome/tailremote) fork: upstream's TailRemote v2.4.0 with a Tailcat link. The last number counts the fork's own releases. The fork updates itself from its own releases only.
 
 ### Highlights
-- **Tailcat links on macOS**: Open a Mac from any network with one link, without Tailscale on the viewing device. The window has a Tailcat tab, `tailremote status` shows the link, and `tailremote start --stable-link` keeps it across restarts. The app has its own ID, settings and update address, so it does not replace upstream's.
-- **Tailcat without a direct path**: If the two networks allow no direct connection, the session now goes through Tailcat's relay by itself, at up to 4 Mbit/s. Firefox cannot do this yet. The Stream panel shows it.
-
-## v2.4.1 (unreleased)
-
-> Release of the [phenome/tailremote](https://github.com/phenome/tailremote) fork, Linux only.
-
-### Highlights
-- **Tailcat links**: Open a Linux desktop from any network with one link, without Tailscale on the viewing device. The Hub has a Tailcat tab, `tailremote status` shows the link, and `tailremote up --stable-link` keeps it across restarts.
-- **Tray icon on Linux**: Shows that the host is running and whether someone is connected, opens the Hub, and quits the host.
+- **Tailcat links on Linux and macOS**: Open your desktop from any network with one link, without Tailscale on the viewing device. The window has a Tailcat tab, `tailremote status` shows the link, and `tailremote start --stable-link` keeps it across restarts. Whoever has the link controls the computer. A new one is made on every start, unless you ask to keep it.
+- **Tailcat without a direct path**: If the two networks allow no direct connection, the session goes through Tailcat's relay by itself, at up to 4 Mbit/s, which can use 1.8 GB an hour. The Stream panel shows it.
+- **`tailremote start` and `tailremote stop` on Linux**: They run the host in the background. Opening the window starts it too.
+- **Tray icon on Linux**: Shows that the host is running and whether someone is connected, opens the window, and quits the host.
+- **Own app on macOS**: It has its own ID, settings and update address, so it does not replace upstream's app. Do not run both at once.
 
 ### Fixes
-- **Mouse cursor on Hyprland**: Viewing a virtual display no longer hides the cursor on the physical monitors. It is hidden only while the pointer is on the virtual display, and comes back after a crash or while Hyprland is not responding.
+- **More connections work without a relay**: The host offers every public address of a network with two Internet providers, keeps the browser's address that answered, and says why a connection failed.
+- **Mouse cursor on Hyprland**: Viewing a virtual display no longer hides the cursor on the physical monitors.
+- **Updates from the browser on Linux**: The update no longer stops at `sudo` when the host runs in the background.
+
+### Install
+- **macOS 13 or later, Apple Silicon**: Open `TailRemote-arm64.dmg` and drag TailRemote to Applications. Apple has not checked this app, so macOS blocks the first start. Open **System Settings > Privacy & Security**, scroll down and choose **Open Anyway**. Then allow **Screen Recording** and **Accessibility**. After each update, macOS asks for both again: if TailRemote is already in the list, remove it there first.
+- **Arch Linux, Omarchy (x86_64)**: `sudo pacman -U tailremote-x86_64.pkg.tar.zst`, then `tailremote`.
+- **Ubuntu 24.04 or later, Debian 13 or later (amd64, arm64)**: `sudo apt install ./tailremote-amd64.deb` or `./tailremote-arm64.deb`, then `tailremote`.
+- `SHA256SUMS.txt` has the checksums of all files.
+
+### Not supported
+- **Windows**: This fork has no Windows version yet. Upstream's has no Tailcat link.
+- **Intel Macs, Arch on ARM, X11, Debian 12 and Ubuntu 22.04.**
+- **Firefox without a direct path**: It cannot use the relay yet, and the page says so. Safari is not tested.
+- **Upstream's native apps** for iPad, Android and Steam with a Tailcat link: not tested. Use a browser.
 
 ## v2.4.0 (2026-12-21)
 

@@ -63,7 +63,7 @@ cmake -S linux -B linux/build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build linux/build
 ```
 
-This build has no Tailcat, and neither do the Debian packages. To include it, see [docs/DEVELOPMENT.md](../docs/DEVELOPMENT.md#omarchy--arch-linux).
+This build has no Tailcat. To include it, see [docs/DEVELOPMENT.md](../docs/DEVELOPMENT.md#omarchy--arch-linux).
 
 Run the C contract test suite with:
 
