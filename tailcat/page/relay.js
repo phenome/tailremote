@@ -11,7 +11,7 @@ export const supported = () => !!window.RTCRtpScriptTransform && 'requestFrame' 
 
 // Not every browser can encode H.265, and Chrome takes over a second to start.
 // So the app finds H.264 only.
-export function start() {
+export function onlyH264() {
   const { codecs, ...rest } = RTCRtpReceiver.getCapabilities('video'), all = RTCRtpReceiver.getCapabilities.bind(RTCRtpReceiver);
   RTCRtpReceiver.getCapabilities = (kind) => (kind === 'video' ? { ...rest, codecs: codecs.filter(isH264) } : all(kind));
 }
@@ -57,7 +57,7 @@ async function describe(pc) {
 }
 
 // Connects the app's connection to the host through the tunnel, and returns the
-// reply to its offer, or null if the relay cannot do it.
+// reply to its offer, or null if the helper cannot reach the host.
 export async function offer(app, body, request, NativePC) {
   const pc = new NativePC(), wanted = JSON.parse(body), channels = {}, early = [], ports = {}, tracks = [];
   wanted.codec = 'H264'; // also if the user chose another
@@ -119,7 +119,7 @@ export async function offer(app, body, request, NativePC) {
   });
   if (!reply.send) {
     end();
-    return reply.status === 404 ? null : reply; // from an older helper
+    return reply;
   }
   send = reply.send;
   if (app.signalingState === 'closed') send();

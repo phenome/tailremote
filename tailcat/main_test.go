@@ -73,7 +73,7 @@ func TestRewriteSDP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &forwarder{pub: []*net.UDPConn{pub}, local: netip.MustParseAddr("127.0.0.1"), mapped: make(chan netip.AddrPort, 1), works: make(chan string, 1), flows: map[netip.AddrPort]*net.UDPConn{}, mids: map[netip.AddrPort]string{}}
+	f := &forwarder{pub: []*net.UDPConn{pub}, local: netip.MustParseAddr("127.0.0.1"), mapped: make(chan netip.AddrPort, 2), works: make(chan string, 1), flows: map[netip.AddrPort]*net.UDPConn{}, mids: map[netip.AddrPort]string{}}
 	defer f.close()
 	const private = "a=candidate:1 1 udp 2 192.168.1.2 5000 typ host\r\n"
 	offer := f.rewriteOffer("v=0\r\n" + private + "a=candidate:2 1 udp 1 203.0.113.9 6000 typ srflx raddr 0.0.0.0 rport 0\r\n")
@@ -90,10 +90,11 @@ func TestRewriteSDP(t *testing.T) {
 		t.Errorf("offer\n%s\nwant\n%s", offer, want)
 	}
 
+	f.mapped <- netip.MustParseAddrPort("10.9.9.9:7000") // of no use to the browser
 	f.mapped <- netip.MustParseAddrPort("198.51.100.7:7000")
 	answer := f.rewriteAnswer("v=0\r\n" + private)
 	if f.host != netip.MustParseAddrPort("127.0.0.1:5000") || !strings.HasSuffix(answer, private) ||
-		!strings.Contains(answer, " 198.51.100.7 7000 typ srflx ") {
+		!strings.Contains(answer, " 198.51.100.7 7000 typ srflx ") || strings.Contains(answer, "10.9.9.9") {
 		t.Error(f.host, answer)
 	}
 

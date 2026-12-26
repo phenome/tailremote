@@ -14,6 +14,7 @@ const messages = {
   replaced: 'The link was replaced on the computer. Get the current link from TailRemote there.',
   host: 'The computer is online, but TailRemote is not responding.',
   path: 'Could not open a direct connection for the video, and this browser cannot use the relay instead. Use a current Chrome, Edge or Safari, or try another network.',
+  old: 'Could not open a direct connection for the video, and TailRemote on the computer is too old to use the relay instead. Update it there, or try another network.',
   both: 'Could not open a direct connection for the video, and the connection over the relay failed too. Try again, or try another network.',
 };
 function fail(code) {
@@ -63,7 +64,7 @@ async function boot() {
   if (!tunnel) return fail('link');
   // A restarted helper or relay is back within seconds, a replaced link never.
   let pc, lost, replaced;
-  let relayed, roundTrip = Infinity; // direct first at each visit
+  let relayed, hasRelay, roundTrip = Infinity; // direct first at each visit
   const missed = (code) => {
     if (code === 'relay' || pc?.connectionState === 'connected') lost = 0;
     else if (['offline', 'host'].includes(code) && Date.now() - (lost ||= Date.now()) > 10000) leave(replaced && code === 'offline' ? 'replaced' : code);
@@ -74,7 +75,7 @@ async function boot() {
     const start = performance.now();
     return tunnel(...args).finally(() => clearInterval(check)).then((res) => {
       roundTrip = Math.min(roundTrip, performance.now() - start);
-      if (res.status === 502) missed('host'); // from the helper
+      if (res.status === 502 && new TextDecoder().decode(res.body).includes('TailRemote is not responding')) missed('host'); // the helper's own text
       else lost = 0;
       return res;
     }, (e) => { missed(e.message); throw e; });
@@ -109,6 +110,7 @@ async function boot() {
     const chunks = [bytes];
     const res = await request(method, path, [...new Headers(headers)], bytes?.length, bytes && (async () => chunks.shift()), signal);
     signal?.throwIfAborted();
+    if (action === 'offer') hasRelay = res.headers.some(([name]) => name === 'Tailcat-Relay'); // hosts before 2.4.0.1 have none
     if (relayed && action === 'stats' && res.status === 200) return Response.json({ ...await new Response(res.body).json(), networkPath: 'relay:Tailcat' }); // the app's own mark
     return new Response(res.status === 204 ? null : res.body, res);
   };
@@ -155,9 +157,10 @@ async function boot() {
       return request('GET', '/api/status', []).then((res) => {
         if (res.status === 502 || this.worked || this.signalingState === 'closed') return;
         if (this.relayed) return leave('both');
+        if (!hasRelay) return leave('old');
         if (!relay.supported()) return leave('path');
         relayed = true;
-        relay.start();
+        relay.onlyH264();
         this.fail();
       }, () => {});
     }
@@ -168,7 +171,7 @@ async function boot() {
     async setRemoteDescription(description) {
       await super.setRemoteDescription(description);
       if (this.relayed) setTimeout(() => this.giveUp(), 15000);
-      else if (relay.supported()) setTimeout(() => { if (['new', 'checking'].includes(this.iceConnectionState)) this.giveUp(); }, 2000 + 4 * roundTrip);
+      else if (hasRelay && relay.supported()) setTimeout(() => { if (['new', 'checking'].includes(this.iceConnectionState)) this.giveUp(); }, 2000 + 4 * roundTrip);
     }
     close() {
       super.close();

@@ -285,7 +285,7 @@ collect:
 	for range cap(f.mapped) {
 		select {
 		case a := <-f.mapped:
-			if !a.IsValid() || have[a.Addr()] {
+			if !a.Addr().IsGlobalUnicast() || a.Addr().IsPrivate() || have[a.Addr()] {
 				continue
 			}
 			if len(have) == 0 {
@@ -326,6 +326,7 @@ func offer(w http.ResponseWriter, r *http.Request, host httputil.ReverseProxy, s
 			return nil
 		}
 		body, err := io.ReadAll(res.Body)
+		res.Header.Set("Tailcat-Relay", "1") // older helpers have none
 		res.Header.Del("Content-Length")
 		res.Body = io.NopCloser(bytes.NewReader(editSDP(body, f.rewriteAnswer)))
 		return err
