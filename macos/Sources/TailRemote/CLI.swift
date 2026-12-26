@@ -17,11 +17,7 @@ enum TailRemoteCLI {
     }
 
     static func activateExistingIfRunning() {
-        let myPID = ProcessInfo.processInfo.processIdentifier
-        let existing = NSRunningApplication
-            .runningApplications(withBundleIdentifier: InstalledAppBundle.expectedBundleIdentifier)
-            .contains { $0.processIdentifier != myPID }
-        guard existing else { return }
+        guard !otherInstances().isEmpty else { return }
         let status = (try? runOpen(["-a", resolveAppBundleURL().path])) ?? 0
         exit(status)
     }

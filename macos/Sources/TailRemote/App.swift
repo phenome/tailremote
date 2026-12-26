@@ -182,15 +182,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self else { return }
             do {
                 try await self.server.waitUntilListening()
-                do {
-                    let port = try await self.server.startTailcat(
-                        accepts: { [host] in await host.tailcat.accepts($0) },
-                        failed: { [host] in await host.tailcat.fail("Tailcat's local port failed: " + $0.localizedDescription) }
-                    )
-                    self.host.tailcat.start(port: port)
-                } catch {
-                    // `failed` above shows the reason.
-                }
+                if let port = try? await self.server.startTailcat(
+                    accepts: { [host] in await host.tailcat.accepts($0) },
+                    failed: { [host] in await host.tailcat.fail("Tailcat's local port failed: " + $0.localizedDescription) } // shows the reason
+                ) { self.host.tailcat.start(port: port) }
                 if self.host.directConfig.enabled {
                     self.host.updateDirect(enabled: true) { [weak self] result in
                         if case .failure(let error) = result {
