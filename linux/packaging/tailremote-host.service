@@ -16,7 +16,6 @@ ExecStart=/usr/bin/tailremote up $TAILREMOTE_LINK
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=5
-NoNewPrivileges=yes
 
 [Install]
 WantedBy=graphical-session.target hyprland-session.target

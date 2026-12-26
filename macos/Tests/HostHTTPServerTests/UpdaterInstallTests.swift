@@ -8,6 +8,8 @@ extension UpdaterMenuTests {
         XCTAssertFalse(SemVer.isNewer("1.9.9", than: "2.0.0"))
         XCTAssertTrue(SemVer.isNewer("2.0.1", than: "2.0.0"))
         XCTAssertTrue(SemVer.isNewer("v2.1.0", than: "2.0.0"))
+        XCTAssertTrue(SemVer.isNewer("2.4.0.2", than: "2.4.0.1")) // the fork's releases
+        XCTAssertTrue(SemVer.isNewer("2.5.0.1", than: "2.4.0.10"))
         XCTAssertFalse(SemVer.isNewer("2.0.0", than: ""))
         XCTAssertFalse(SemVer.isNewer("2.0.0", than: "unknown"))
         XCTAssertFalse(SemVer.isNewer("2.0.0", than: "1..0"))

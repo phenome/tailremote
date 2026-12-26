@@ -339,7 +339,7 @@ bool tr_update_format_command_for_platform(const char *latest_version, const cha
     } else if (is_deb) {
         const char *deb_arch = strcmp(plat, "linux-deb-arm64") == 0 ? "arm64" : "amd64";
         snprintf(url_buf, sizeof(url_buf),
-                 "https://github.com/LewisOrton/tailremote/releases/download/v%s/tailremote_%s_%s.deb",
+                 "https://github.com/phenome/tailremote/releases/download/v%s/tailremote_%s_%s.deb",
                  norm_ver, norm_ver, deb_arch);
     } else {
         snprintf(url_buf, sizeof(url_buf),
@@ -491,17 +491,19 @@ bool tr_update_fetch(const char *current_version, const atomic_bool *stop_flag,
     char *body = NULL;
     size_t body_len = 0;
     int exit_code = -1;
-    if (tr_proc_capture_cancellable(argv, 10000, 256 * 1024, false, stop_flag,
+    if (tr_proc_capture_cancellable(argv, 10000, 256 * 1024, true, stop_flag,
                                     &body, &body_len, &exit_code) != 0) {
         free(body);
         return false;
     }
     if (exit_code != 0 || !body || body_len == 0) {
+        fprintf(stderr, "Update check failed: %s\n", body && body_len > 0 ? body : "empty answer");
         free(body);
         return false;
     }
 
     bool ok = tr_update_parse_manifest(body, body_len, current_version, out);
+    if (!ok) fprintf(stderr, "Update check failed: %s is not valid\n", url);
     free(body);
     return ok;
 }

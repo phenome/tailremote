@@ -46,6 +46,8 @@ static void test_semver_comparisons(void) {
     CHECK(tr_update_semver_is_newer("3.0.0", "2.99.99"));
     CHECK(tr_update_semver_is_newer("2.10.0", "2.2.9"));
     CHECK(tr_update_semver_is_newer("2.1.1", "2.1"));
+    CHECK(tr_update_semver_is_newer("2.4.0.2", "2.4.0.1")); /* the fork's releases */
+    CHECK(tr_update_semver_is_newer("2.5.0.1", "2.4.0.10"));
     CHECK(tr_update_semver_is_newer(" 2.2.0 \n", "2.1.0"));
     CHECK(tr_update_semver_is_newer("2.2.0", "2.2.0-rc1"));
 
@@ -258,7 +260,7 @@ static void test_command_formatting(void) {
     CHECK(strstr(cmd, "d=$(mktemp -d)") != NULL);
     CHECK(strstr(cmd, "/tmp/tailremote") == NULL);
     CHECK(strstr(cmd, "f=\"$d/tailremote-2.4.0-arm64.deb\"") != NULL);
-    CHECK(strstr(cmd, "'https://github.com/LewisOrton/tailremote/releases/download/v2.4.0/tailremote_2.4.0_arm64.deb'") != NULL);
+    CHECK(strstr(cmd, "'https://github.com/phenome/tailremote/releases/download/v2.4.0/tailremote_2.4.0_arm64.deb'") != NULL);
     CHECK(strstr(cmd, "sudo apt-get install -y \"$f\"") != NULL);
 
     /* Default platform key is valid and formats a command */
