@@ -7,6 +7,7 @@ Each release section is the single source of truth for GitHub Release notes (ext
 
 ### Highlights
 - **Tailcat links on macOS**: Open a Mac from any network with one link, without Tailscale on the viewing device. The window has a Tailcat tab, `tailremote status` shows the link, and `tailremote start --stable-link` keeps it across restarts. The app has its own ID, settings and update address, so it does not replace upstream's.
+- **Tailcat without a direct path**: If the two networks allow no direct connection, the session now goes through Tailcat's relay by itself, at up to 4 Mbit/s. Firefox cannot do this yet. The Stream panel shows it.
 
 ## v2.4.1 (unreleased)
 
