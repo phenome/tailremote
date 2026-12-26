@@ -77,7 +77,7 @@ Output artifacts are written to `macos/dist/`.
 
 The version is upstream's with one more number, which counts the fork's releases: `2.4.0.1`, `2.4.0.2`, and `2.5.0.1` after merging upstream's v2.5.0. A suffix such as `-tailcat.2` does not work: the macOS updater ignores it.
 
-1. Name the section in `CHANGELOG.md` after the version. It becomes the release notes. Set the same version in `macos/Packaging/Info.plist`, for apps built from source.
+1. Name the section in `CHANGELOG.md` after the version, with the release's date. It becomes the release notes. Set the same version in `macos/Packaging/Info.plist`, `linux/CMakeLists.txt` and `linux/packaging/arch/PKGBUILD`, for builds from source.
 2. If `tailcat/` or `web/icon*` changed, run `./tailcat/build.sh <dir>` and publish all files in `<dir>/viewer/`, with `.nojekyll`, as `https://phenome.github.io/tailremote/`.
 3. Run the **Release** workflow with the version, and leave the other inputs as they are. It builds the packages with the Go version in `tailcat/go.mod`, and creates a draft release with them, `SHA256SUMS.txt` and `latest.json`.
 4. Check the draft and publish it as the latest release, not as a pre-release. This creates the tag. Installed hosts look for updates at `releases/latest/download/latest.json`, so they see it from then on.

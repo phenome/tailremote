@@ -3,13 +3,13 @@
 All notable changes to TailRemote are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
-## v2.4.0.1 (unreleased)
+## v2.4.0.1 (2026-12-26)
 
-> First release of the [phenome/tailremote](https://github.com/phenome/tailremote) fork: upstream's TailRemote v2.4.0 with a Tailcat link. The last number counts the fork's own releases. The fork updates itself from its own releases only.
+> First release of the [phenome/tailremote](https://github.com/phenome/tailremote) fork: upstream's TailRemote v2.4.0 with a Tailcat link. The last number counts the fork's own releases. The fork looks for updates in its own releases.
 
 ### Highlights
 - **Tailcat links on Linux and macOS**: Open your desktop from any network with one link, without Tailscale on the viewing device. The window has a Tailcat tab, `tailremote status` shows the link, and `tailremote start --stable-link` keeps it across restarts. Whoever has the link controls the computer. A new one is made on every start, unless you ask to keep it.
-- **Tailcat without a direct path**: If the two networks allow no direct connection, the session goes through Tailcat's relay by itself, at up to 4 Mbit/s, which can use 1.8 GB an hour. The Stream panel shows it.
+- **Tailcat without a direct path**: If the two networks allow no direct connection, the session goes through Tailcat's relay by itself, at up to 4 Mbit/s, which can use 1.8 GB an hour. The Stream panel shows it. Reload the page to try the direct path again.
 - **`tailremote start` and `tailremote stop` on Linux**: They run the host in the background. Opening the window starts it too.
 - **Tray icon on Linux**: Shows that the host is running and whether someone is connected, opens the window, and quits the host.
 - **Own app on macOS**: It has its own ID, settings and update address, so it does not replace upstream's app. Do not run both at once.
@@ -17,7 +17,8 @@ Each release section is the single source of truth for GitHub Release notes (ext
 ### Fixes
 - **More connections work without a relay**: The host offers every public address of a network with two Internet providers, keeps the browser's address that answered, and says why a connection failed.
 - **Mouse cursor on Hyprland**: Viewing a virtual display no longer hides the cursor on the physical monitors.
-- **Updates from the browser on Linux**: The update no longer stops at `sudo` when the host runs in the background.
+- **Updates from the browser on Linux**: The update no longer stops at `sudo` when the host runs in the background. Over Tailcat, an update ends the link unless it is a stable one.
+- **Update check on Linux**: The window no longer says "Up to date" when the check failed or has not run yet.
 
 ### Install
 - **macOS 13 or later, Apple Silicon**: Open `TailRemote-arm64.dmg` and drag TailRemote to Applications. Apple has not checked this app, so macOS blocks the first start. Open **System Settings > Privacy & Security**, scroll down and choose **Open Anyway**. Then allow **Screen Recording** and **Accessibility**. After each update, macOS asks for both again: if TailRemote is already in the list, remove it there first.

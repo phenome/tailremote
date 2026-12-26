@@ -9,7 +9,7 @@ Native C11 Wayland host with PipeWire audio, Wayland/portal capture and input, h
   sudo pacman -U tailremote-*.pkg.tar.zst
   tailremote
   ```
-- **Ubuntu 24.04+ / Debian (amd64 / arm64):**
+- **Ubuntu 24.04+ / Debian 13+ (amd64 / arm64):**
   ```sh
   sudo apt install ./tailremote*amd64.deb   # or tailremote*arm64.deb
   tailremote
