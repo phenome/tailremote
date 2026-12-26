@@ -100,8 +100,8 @@ func (p *viewer) send(kind byte, b string) {
 	p.Write(append(append(binary.BigEndian.AppendUint32(nil, uint32(len(b)+1)), kind), b...))
 }
 
-// next returns the next message of this kind, and which others came first.
-func (p *viewer) next(t *testing.T, kind byte) (b []byte, others [9]int) {
+// next returns the next message of this kind.
+func (p *viewer) next(t *testing.T, kind byte) []byte {
 	t.Helper()
 	for {
 		var n uint32
@@ -111,9 +111,8 @@ func (p *viewer) next(t *testing.T, kind byte) (b []byte, others [9]int) {
 		m := make([]byte, n)
 		io.ReadFull(p.r, m)
 		if m[0] == kind {
-			return m[1:], others
+			return m[1:]
 		}
-		others[m[0]]++
 	}
 }
 
@@ -140,7 +139,6 @@ func TestRelay(t *testing.T) {
 	video, _ := webrtc.NewTrackLocalStaticSample(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeH264}, "v", "v")
 	audio, _ := webrtc.NewTrackLocalStaticSample(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus}, "a", "a")
 	sender, _ := host.AddTrack(video)
-	host.AddTrack(audio)
 	reports := make(chan rtcp.Packet, 100)
 	go func() {
 		for {
@@ -163,7 +161,8 @@ func TestRelay(t *testing.T) {
 		})
 	})
 	proxy := proxyTo(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "POST" || r.URL.Path != "/api/offer" || r.Header.Get("X-TailRemote-Tailcat") != "secret" || r.Header.Get("Upgrade") != "" {
+		more := r.URL.Path == "/api/sessions/s/audio"
+		if r.Method != "POST" || r.URL.Path != "/api/offer" && !more || r.Header.Get("X-TailRemote-Tailcat") != "secret" || r.Header.Get("Upgrade") != "" {
 			t.Error("request", r.Method, r.URL, r.Header)
 		}
 		var o struct {
@@ -172,7 +171,9 @@ func TestRelay(t *testing.T) {
 			DisplayID string
 		}
 		json.NewDecoder(r.Body).Decode(&o)
-		if !o.Audio || o.DisplayID != "d" || !strings.Contains(o.SDP, "a=candidate") {
+		if more { // the viewer has turned the sound on
+			host.AddTrack(audio)
+		} else if o.Audio || o.DisplayID != "d" || strings.Contains(o.SDP, "m=audio") || !strings.Contains(o.SDP, "a=candidate") {
 			t.Errorf("offer %+v", o)
 		}
 		host.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: o.SDP})
@@ -188,22 +189,21 @@ func TestRelay(t *testing.T) {
 		t.Fatal(res.Status)
 	}
 	p.send(kindText, "early") // waits for the host
-	if b, _ := p.next(t, kindAnswer); !bytes.Contains(b, []byte(`"sessionID":"s"`)) {
+	if b := p.next(t, kindAnswer); !bytes.Contains(b, []byte(`"sessionID":"s"`)) {
 		t.Errorf("answer %s", b)
 	}
-	if b, _ := p.next(t, kindText); string(b) != "inputearly" {
+	if b := p.next(t, kindText); string(b) != "inputearly" {
 		t.Errorf("text %q", b)
 	}
 	p.send(kindBytes, "b")
-	if b, _ := p.next(t, kindBytes); string(b) != "inputb" {
+	if b := p.next(t, kindBytes); string(b) != "inputb" {
 		t.Errorf("bytes %q", b)
 	}
 
 	frame := units(0x65)
-	audio.WriteSample(media.Sample{Data: []byte("quiet"), Duration: 20 * time.Millisecond})
 	video.WriteSample(media.Sample{Data: frame, Duration: time.Millisecond})
-	if b, others := p.next(t, kindVideo); !bytes.Equal(b, frame) || others[kindAudio] != 0 {
-		t.Error("frame", len(b), others)
+	if b := p.next(t, kindVideo); !bytes.Equal(b, frame) {
+		t.Error("frame", len(b))
 	}
 	select {
 	case r := <-reports:
@@ -221,12 +221,22 @@ func TestRelay(t *testing.T) {
 	}
 
 	p.send(kindWantAudio, "")
-	p.send(kindPing, "")
-	p.next(t, kindPing)
-	audio.WriteSample(media.Sample{Data: []byte("sound"), Duration: 20 * time.Millisecond})
-	if b, _ := p.next(t, kindAudio); string(b) != "sound" {
+	p.send(kindWantAudio, "") // changes nothing
+	done := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-done:
+				return
+			case <-time.After(20 * time.Millisecond):
+				audio.WriteSample(media.Sample{Data: []byte("sound"), Duration: 20 * time.Millisecond})
+			}
+		}
+	}()
+	if b := p.next(t, kindAudio); string(b) != "sound" {
 		t.Errorf("sound %q", b)
 	}
+	close(done)
 
 	// Many large messages: the relay waits for the host and loses none.
 	go func() {
@@ -235,7 +245,7 @@ func TestRelay(t *testing.T) {
 		}
 	}()
 	for range 200 {
-		if b, _ := p.next(t, kindBytes); len(b) != 60005 {
+		if b := p.next(t, kindBytes); len(b) != 60005 {
 			t.Fatal("message", len(b))
 		}
 	}
@@ -245,7 +255,7 @@ func TestRelay(t *testing.T) {
 		t.Error("the stream did not end with the host's session", err)
 	}
 	for range 100 { // and its place is free
-		if len(relays) == 0 {
+		if len(sessions) == 0 {
 			return
 		}
 		time.Sleep(50 * time.Millisecond)
@@ -267,13 +277,13 @@ func TestRelayRefuses(t *testing.T) {
 		}
 	}
 	for range maxRelays {
-		relays <- struct{}{}
+		sessions <- struct{}{}
 	}
 	if _, res := open(t, proxy, string(valid)); res.StatusCode != http.StatusServiceUnavailable {
 		t.Error("too many", res.Status)
 	}
 	for range maxRelays {
-		<-relays
+		<-sessions
 	}
 	n := 0
 	readMessages(bytes.NewReader([]byte{0, 0, 0, 2, 5, 5, 0x7f, 0, 0, 0, 1}), func(byte, []byte) error { n++; return nil })

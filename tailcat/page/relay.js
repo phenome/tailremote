@@ -136,7 +136,7 @@ export async function offer(app, body, request, NativePC) {
       tracks.push(track);
       await t.sender.replaceTrack(track);
       t.direction = 'sendonly';
-      if (kind === 'audio') send(message(WANT_AUDIO));
+      if (kind === 'audio' && !wanted.audio) send(message(WANT_AUDIO));
       t.sender.transform = new RTCRtpScriptTransform(worker, { port: ports[kind].port2, live: kind === 'audio' }, [ports[kind].port2]);
     }
     return describe(pc);

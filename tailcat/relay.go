@@ -48,7 +48,7 @@ const (
 	maxLag     = 2 * time.Second
 )
 
-var relays = make(chan struct{}, maxRelays)
+var sessions = make(chan struct{}, maxRelays)
 
 const twccURI = "http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01"
 
@@ -136,8 +136,8 @@ var errAnswered = errors.New("answered")
 
 func relay(w http.ResponseWriter, r *http.Request, host httputil.ReverseProxy) {
 	select {
-	case relays <- struct{}{}:
-		defer func() { <-relays }()
+	case sessions <- struct{}{}:
+		defer func() { <-sessions }()
 	default:
 		sendError(w, http.StatusServiceUnavailable, "Too many relayed viewers.")
 		return
@@ -155,12 +155,14 @@ func relay(w http.ResponseWriter, r *http.Request, host httputil.ReverseProxy) {
 		return
 	}
 	defer pc.Close()
-	no, never := false, uint16(0)
 	input, err := pc.CreateDataChannel("input", nil)
-	mouse, err1 := pc.CreateDataChannel("mouse", &webrtc.DataChannelInit{Ordered: &no, MaxRetransmits: &never})
+	mouse, err1 := pc.CreateDataChannel("mouse", &webrtc.DataChannelInit{Ordered: new(false), MaxRetransmits: new(uint16(0))})
 	receive := webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly}
 	_, err2 := pc.AddTransceiverFromKind(webrtc.RTPCodecTypeVideo, receive)
-	_, err3 := pc.AddTransceiverFromKind(webrtc.RTPCodecTypeAudio, receive)
+	var err3 error
+	if request["audio"] == true {
+		_, err3 = pc.AddTransceiverFromKind(webrtc.RTPCodecTypeAudio, receive)
+	}
 	offer, err4 := pc.CreateOffer(nil)
 	if err = errors.Join(err, err1, err2, err3, err4); err == nil {
 		gathered := webrtc.GatheringCompletePromise(pc)
@@ -173,29 +175,9 @@ func relay(w http.ResponseWriter, r *http.Request, host httputil.ReverseProxy) {
 		return
 	}
 
-	// The viewer may turn the sound on at any time.
-	request["sdp"], request["audio"] = pc.LocalDescription().SDP, true
-	body, _ = json.Marshal(request)
-	r.Method, r.URL.Path, r.Header = http.MethodPost, "/api/offer", http.Header{"Content-Type": {"application/json"}}
-	r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
-	var reply []byte
-	host.ModifyResponse = func(res *http.Response) (err error) {
-		if res.StatusCode != http.StatusOK {
-			return nil // the app shows why
-		}
-		if reply, err = io.ReadAll(res.Body); err == nil {
-			err = errAnswered
-		}
-		return err
-	}
-	failed := host.ErrorHandler
-	host.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
-		if err != errAnswered {
-			failed(w, r, err)
-		}
-	}
-	host.ServeHTTP(w, r)
-	var answer struct{ SDP string }
+	request["sdp"] = pc.LocalDescription().SDP
+	reply := ask(w, r, host, "/api/offer", request)
+	var answer struct{ SDP, SessionID string }
 	if json.Unmarshal(reply, &answer) != nil {
 		return
 	}
@@ -209,7 +191,6 @@ func relay(w http.ResponseWriter, r *http.Request, host httputil.ReverseProxy) {
 	}
 	defer conn.Close()
 	s := &stream{Conn: conn, in: rw.Reader, feedback: twcc.NewRecorder(1)}
-	var sound atomic.Bool
 	opened, gone := make(chan struct{}), make(chan struct{})
 	input.OnOpen(func() { close(opened) })
 	input.OnMessage(func(m webrtc.DataChannelMessage) {
@@ -237,7 +218,7 @@ func relay(w http.ResponseWriter, r *http.Request, host httputil.ReverseProxy) {
 			if err != nil {
 				return
 			}
-			if sound.Load() && len(p.Payload) > 0 {
+			if len(p.Payload) > 0 {
 				s.send(kindAudio, p.Payload)
 			}
 		}
@@ -252,7 +233,20 @@ func relay(w http.ResponseWriter, r *http.Request, host httputil.ReverseProxy) {
 		case kindPing:
 			return s.send(kindPing, nil)
 		case kindWantAudio:
-			sound.Store(true)
+			if len(pc.GetTransceivers()) > 1 {
+				return nil
+			}
+			pc.AddTransceiverFromKind(webrtc.RTPCodecTypeAudio, receive)
+			go func() { // someone at the computer may first have to allow it
+				offer, err := pc.CreateOffer(nil)
+				if err == nil {
+					err = pc.SetLocalDescription(offer)
+				}
+				b := ask(w, r, host, "/api/sessions/"+answer.SessionID+"/audio", map[string]any{"sdp": offer.SDP})
+				if err != nil || json.Unmarshal(b, &answer) != nil || pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer.SDP}) != nil {
+					conn.Close() // the app connects again, then with sound
+				}
+			}()
 		case kindText, kindBytes, kindMouse:
 			select {
 			case <-opened:
@@ -276,6 +270,30 @@ func relay(w http.ResponseWriter, r *http.Request, host httputil.ReverseProxy) {
 		}
 		return nil
 	})
+}
+
+// ask returns the host's reply. If the host refuses, it passes that on and returns nothing.
+func ask(w http.ResponseWriter, r *http.Request, host httputil.ReverseProxy, path string, request map[string]any) (reply []byte) {
+	body, _ := json.Marshal(request)
+	r.URL.Path, r.Header = path, http.Header{"Content-Type": {"application/json"}}
+	r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
+	host.ModifyResponse = func(res *http.Response) (err error) {
+		if res.StatusCode != http.StatusOK {
+			return nil // the app shows why
+		}
+		if reply, err = io.ReadAll(res.Body); err == nil {
+			err = errAnswered
+		}
+		return err
+	}
+	failed := host.ErrorHandler
+	host.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
+		if err != errAnswered {
+			failed(w, r, err)
+		}
+	}
+	host.ServeHTTP(w, r)
+	return reply
 }
 
 func readMessages(r io.Reader, f func(kind byte, b []byte) error) {
@@ -379,14 +397,10 @@ func (a *assembler) add(p *rtp.Packet) []byte {
 }
 
 func isKey(frame []byte) bool {
-	for {
-		_, unit, ok := bytes.Cut(frame, []byte{0, 0, 1})
-		if !ok || len(unit) == 0 {
-			return false
-		}
-		if unit[0]&31 == 5 {
+	for _, unit := range bytes.Split(frame, []byte{0, 0, 1})[1:] {
+		if len(unit) > 0 && unit[0]&31 == 5 {
 			return true
 		}
-		frame = unit
 	}
+	return false
 }
