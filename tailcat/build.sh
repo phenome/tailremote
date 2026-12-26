@@ -20,7 +20,7 @@ modules='{{with .Module}}{{if not .Main}}{{.Path}} {{.Dir}}{{end}}{{end}}'
   { go list -deps -tags "$tags" -f "$modules" .; GOOS=js GOARCH=wasm go list -deps -tags "$page_tags" -f "$modules" ./wasm
     echo "Go $(go list -m -f '{{.Dir}}' golang.org/x/net)"; } | sort -u | while read -r name dir; do
     printf '\n### %s\n\n```text\n' "$name"
-    cat "$dir"/LICENSE*
+    find "$dir" -maxdepth 2 -type f \( -name 'LICENSE*' -o -name 'BSD*' \) -exec cat {} + | grep '' # or stop without one
     printf '\n```\n'
   done
 } >"$1/viewer/THIRD_PARTY_LICENSES.md"

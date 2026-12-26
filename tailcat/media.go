@@ -54,13 +54,17 @@ func stunServers(relays *tailcfg.DERPMap) []string {
 const maxFlows = 32 // twice TailRTC's candidate limit
 const idle = 40 * time.Second
 
-func newForwarder(servers []string) (*forwarder, error) {
-	f := &forwarder{mapped: make(chan netip.AddrPort, 2*len(servers)), works: make(chan string, 1), asked: map[stun.TxID]bool{}, flows: map[netip.AddrPort]*net.UDPConn{}, mids: map[netip.AddrPort]string{}}
-	f.local = netip.AddrFrom4([4]byte{127, 0, 0, 1})
-	if c, err := net.Dial("udp4", "192.0.2.1:9"); err == nil { // sends nothing
-		f.local = c.LocalAddr().(*net.UDPAddr).AddrPort().Addr()
-		c.Close()
+func localAddr() netip.Addr {
+	c, err := net.Dial("udp4", "192.0.2.1:9") // sends nothing
+	if err != nil {
+		return netip.AddrFrom4([4]byte{127, 0, 0, 1})
 	}
+	defer c.Close()
+	return c.LocalAddr().(*net.UDPAddr).AddrPort().Addr()
+}
+
+func newForwarder(servers []string) (*forwarder, error) {
+	f := &forwarder{local: localAddr(), mapped: make(chan netip.AddrPort, 2*len(servers)), works: make(chan string, 1), asked: map[stun.TxID]bool{}, flows: map[netip.AddrPort]*net.UDPConn{}, mids: map[netip.AddrPort]string{}}
 	var failure error
 	for _, network := range []string{"udp4", "udp6"} {
 		c, err := net.ListenUDP(network, nil)

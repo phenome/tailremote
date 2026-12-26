@@ -138,6 +138,7 @@ func newProxy(port uint16, secret string, stunServers []string) http.Handler {
 	get.Transport = within(15 * time.Second)
 	m.Handle("GET /", &get)
 	m.HandleFunc("POST /api/offer", func(w http.ResponseWriter, r *http.Request) { offer(w, r, *p, stunServers) })
+	m.HandleFunc("POST /tailcat/relay", func(w http.ResponseWriter, r *http.Request) { relay(w, r, *p) })
 	return m
 }
 
