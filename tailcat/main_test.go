@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"io"
 	"net"
 	"net/http"
@@ -13,7 +15,12 @@ import (
 	"testing/iotest"
 	"time"
 
+	"github.com/tailscale/tailcat"
+	"tailscale.com/derp/derpserver"
 	"tailscale.com/net/stun"
+	"tailscale.com/tailcfg"
+	"tailscale.com/types/key"
+	"tailscale.com/types/logger"
 )
 
 func TestKey(t *testing.T) {
@@ -49,11 +56,14 @@ func TestProxyHeaders(t *testing.T) {
 	r.Header.Set("Origin", "https://evil.example")
 	r.Header["X-Tailremote-Tailcat"] = []string{"guess", "again"}
 	r.Header.Set("X-Forwarded-For", "100.64.0.1")
+	r.Header.Set("X-TailRemote-Viewer", "fd7a::2")
+	r.RemoteAddr = "[fd7a::1]:5000"
 	w := httptest.NewRecorder()
 	proxy := newProxy(uint16(addr.Port), "SECRET", nil)
 	proxy.ServeHTTP(w, r)
 	if got.Host != addr.String() || got.Header.Get("Origin") != "http://"+addr.String() ||
-		strings.Join(got.Header["X-Tailremote-Tailcat"], ",") != "SECRET" || got.Header.Get("X-Forwarded-For") != "" {
+		strings.Join(got.Header["X-Tailremote-Tailcat"], ",") != "SECRET" || got.Header.Get("X-Forwarded-For") != "" ||
+		strings.Join(got.Header["X-Tailremote-Viewer"], ",") != "fd7a::1" {
 		t.Error(got.Host, got.Header)
 	}
 
@@ -263,5 +273,55 @@ func TestLargeDatagrams(t *testing.T) {
 		if n, err := browser.Read(b); n != size {
 			t.Errorf("to the browser: %d of %d bytes, %v", n, size, err)
 		}
+	}
+}
+
+// The page keeps its key when it has to open the tunnel again, so that the host
+// still knows it.
+func TestSameKeyAgain(t *testing.T) {
+	d := derpserver.New(key.NewNode(), logger.Discard)
+	defer d.Close()
+	relay := httptest.NewTLSServer(derpserver.Handler(d))
+	defer relay.Close()
+	region := &tailcfg.DERPRegion{RegionID: 1, Nodes: []*tailcfg.DERPNode{{Name: "1", RegionID: 1, HostName: "127.0.0.1", IPv4: "127.0.0.1",
+		DERPPort: relay.Listener.Addr().(*net.TCPAddr).Port, STUNPort: -1, InsecureForTests: true}}}
+	s := &tailcat.Server{Region: region, Logf: logger.Discard}
+	defer s.Close()
+	ln, err := s.Listen(context.Background(), "tcp", ":80")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host, _, _ := net.SplitHostPort(r.RemoteAddr)
+		io.WriteString(w, host)
+	}))
+	viewer := func(k key.NodePrivate) (string, *tailcat.Client) {
+		c := &tailcat.Client{Server: s.TailcatAddr(), Key: k, Logf: logger.Discard}
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if _, err := c.Ping(ctx); err != nil {
+			t.Fatal(err)
+		}
+		conn, err := c.DialTCPPort(ctx, 80)
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.WriteString(conn, "GET / HTTP/1.0\r\n\r\n")
+		res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(res.Body)
+		return string(b), c
+	}
+	k := key.NewNode()
+	first, old := viewer(k)
+	go old.Close() // the page does not wait for it either
+	again, c := viewer(k)
+	defer c.Close()
+	other, c2 := viewer(key.NewNode())
+	defer c2.Close()
+	if first == "" || again != first || other == first {
+		t.Errorf("%q, then %q; another page: %q", first, again, other)
 	}
 }

@@ -18,11 +18,13 @@ import (
 	"time"
 
 	"github.com/tailscale/tailcat"
+	"tailscale.com/types/key"
 	"tailscale.com/types/logger"
 )
 
 type tunnel struct {
 	addr tailcat.Addr
+	key  key.NodePrivate // the host knows this page by it
 	http *http.Client
 	mu   sync.Mutex
 	cl   *tailcat.Client
@@ -33,7 +35,7 @@ func (t *tunnel) client() *tailcat.Client {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.cl == nil {
-		t.cl = &tailcat.Client{Server: t.addr, Logf: logger.Discard}
+		t.cl = &tailcat.Client{Server: t.addr, Key: t.key, Logf: logger.Discard}
 	}
 	return t.cl
 }
@@ -294,7 +296,7 @@ func main() {
 		if ci, err := tailcat.ParseAddr(addr); err != nil || ci.PresharedKey.IsZero() {
 			return nil
 		}
-		t := &tunnel{addr: addr}
+		t := &tunnel{addr: addr, key: key.NewNode()}
 		t.http = &http.Client{
 			Transport:     &http.Transport{DialContext: t.dial, MaxConnsPerHost: 8, IdleConnTimeout: 30 * time.Second},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

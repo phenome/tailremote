@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -127,6 +128,8 @@ func newProxy(port uint16, secret string, stunServers []string) http.Handler {
 			r.Out.Host = target.Host
 			r.Out.Header.Set("Origin", target.String())
 			r.Out.Header.Set("X-TailRemote-Tailcat", secret)
+			viewer, _, _ := net.SplitHostPort(r.In.RemoteAddr)
+			r.Out.Header.Set("X-TailRemote-Viewer", viewer) // each open page has its own address
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
 			sendError(w, http.StatusBadGateway, "TailRemote is not responding on this computer.")
