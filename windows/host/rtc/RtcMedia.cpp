@@ -513,8 +513,10 @@ VideoPipeline::VideoPipeline(Display display,
                 }
             }
                 if (iterFailed) {
-                    if (checkThreadInputDesktop().mismatch) return ThreadExit::DesktopSwitch;
-                    ++consecutiveErrors;
+                    const auto desktopNow = checkThreadInputDesktop();
+                    if (desktopNow.mismatch) return ThreadExit::DesktopSwitch;
+                    // Without system rights, a protected screen such as an admin prompt has to go away first.
+                    if (desktopNow.lastError != ERROR_ACCESS_DENIED) ++consecutiveErrors;
                     const char* errCode = resolveCaptureErrorCode(isCurrentProcessSessionLocked());
                     std::lock_guard lock(stats->mutex);
                     stats->error = iterErr.empty() ? "Windows capture failed" : iterErr;
