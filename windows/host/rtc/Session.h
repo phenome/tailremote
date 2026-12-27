@@ -65,6 +65,7 @@ public:
     std::shared_ptr<StreamStats> stats = std::make_shared<StreamStats>();
     SessionDiag diagnostics() const;
     bool expired() const;
+    void end(const std::string& message); // for the page, which may stay a moment, but controls and gets nothing more
     void displayChanged();
     void sendMessage(const std::string& text);
     void sendBinary(const uint8_t* data, size_t len);
@@ -101,6 +102,7 @@ private:
     std::chrono::steady_clock::time_point created_ = std::chrono::steady_clock::now();
     std::atomic_bool connected_{false};
     std::atomic_bool closed_{false};
+    std::atomic_bool ended_{false};
     std::atomic_bool dcOpen_{false};
     std::atomic<uint64_t> connectedAtMs_{0};
     std::atomic<uint64_t> lastKeyframeReqMs_{0};

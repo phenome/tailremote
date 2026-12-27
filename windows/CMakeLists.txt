@@ -290,3 +290,5 @@ if(TAILREMOTE_BUILD_TESTS)
     endforeach()
   endif()
 endif()
+
+include(assist/Assist.cmake)
