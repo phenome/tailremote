@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <style>
+    #small { display: none }
+    @media (max-width: 24px) { #small { display: inline } #large { display: none } }
+  </style>
+  <defs>
+    <linearGradient id="green" x2=".85" y2="1">
+      <stop stop-color="#4fdca4"/>
+      <stop offset="1" stop-color="#08795a"/>
+    </linearGradient>
+  </defs>
+  <g id="large">
+    <rect x="17" y="19" width="222" height="222" rx="54" fill="url(#green)"/>
+    <g stroke="#fff">
+      <path d="M80 72h88q24 0 24 24v52q0 24-24 24h-36l-30 28v-28H80q-24 0-24-24V96q0-24 24-24Z" stroke-width="13"/>
+      <path d="M102 116v4M146 116v4" stroke-width="12"/>
+      <path d="M108 138q16 16 32 0" stroke-width="7"/>
+    </g>
+  </g>
+  <!-- The same drawn for 16 pixels -->
+  <g id="small" transform="scale(16)" stroke-linecap="square">
+    <rect width="16" height="16" rx="3.6" fill="url(#green)"/>
+    <g stroke="#fff">
+      <path d="M4 2.5h8q1.5 0 1.5 1.5v6q0 1.5-1.5 1.5H8.5l-3 2.5v-2.5H4q-1.5 0-1.5-1.5V4q0-1.5 1.5-1.5Z" stroke-width="1.2"/>
+      <path d="M5.5 5.5v.6M10.5 5.5v.6M6.9 8.5h2.2" stroke-width="1.1"/>
+      <path d="M6 8.2l.5.3h3l.5-.3"/>
+    </g>
+  </g>
+</svg>

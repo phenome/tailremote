@@ -1,27 +1,31 @@
 // Loads the host's own web app through Tailcat and runs it in this page.
 // The app stays unmodified, so the few browser APIs it uses to reach its
 // host are redirected here.
-const home = location.pathname;
+const home = location.pathname, product = document.title; // Tail Assist's page shares this file
+const look = document.getElementById('look')?.outerHTML || '';
 const messages = {
   none: 'Open the link from TailRemote on the computer you want to reach.',
   link: 'This link is not valid. Copy it again from TailRemote.',
-  browser: 'This browser cannot open TailRemote links. Use a current Chrome, Edge, Firefox or Safari.',
+  browser: `This browser cannot open ${product} links. Use a current Chrome, Edge, Firefox or Safari.`,
   storage: 'This browser blocks site data for this page. Allow it, then open the link again.',
   start: 'The viewer did not start.',
   load: 'Could not load the viewer. Check this device’s internet connection.',
   relay: 'Could not reach the Tailcat relay. Check this device’s internet connection.',
   offline: 'Can’t reach this computer. It may be offline, or the link may have been replaced. Get the current link from TailRemote on that computer.',
-  ended: 'The session was ended on the computer. Ask for a new link to connect again.',
+  ended: 'Session ended. It was ended on the computer. Ask for a new link to connect again.',
   busy: 'Someone else is connected to this computer. Try again when they have disconnected.',
   protected: 'Windows is locked or shows a protected screen that only the person at the computer can see. The picture comes back by itself afterwards.',
-  replaced: 'The link was replaced on the computer. Get the current link from TailRemote there.',
+  replaced: `The link was replaced on the computer. Get the current link from ${product} there.`,
   host: 'The computer is online, but TailRemote is not responding.',
   path: 'Could not open a direct connection for the video, and this browser cannot use the relay instead. Use a current Chrome, Edge or Safari, or try another network.',
-  old: 'Could not open a direct connection for the video, and TailRemote on the computer is too old to use the relay instead. Update it there, or try another network.',
+  old: `Could not open a direct connection for the video, and ${product} on the computer is too old to use the relay instead. Update it there, or try another network.`,
   both: 'Could not open a direct connection for the video, and the connection over the relay failed too. Try again, or try another network.',
 };
 function fail(code) {
-  document.getElementById('status').textContent = messages[code];
+  const heading = document.getElementById('heading'), [, first, rest] = /^(.*?)\.(?: (.*))?$/.exec(messages[code]);
+  if (heading) heading.textContent = first;
+  document.getElementById('status').textContent = heading ? rest : messages[code];
+  document.body.className = 'error';
   document.getElementById('retry').hidden = ['none', 'link', 'browser', 'storage', 'replaced', 'ended'].includes(code);
 }
 function leave(code) {
@@ -72,7 +76,7 @@ async function boot() {
     if (code === 'relay' || pc?.connectionState === 'connected') lost = 0;
     else if (['offline', 'host'].includes(code) && Date.now() - (lost ||= Date.now()) > 10000) leave(replaced && code === 'offline' ? 'replaced' : code);
   };
-  // TailRemote Assist repeats this every second while the picture stands still.
+  // Tail Assist repeats this every second while the picture stands still.
   let note;
   const showProtected = () => {
     note ||= Object.assign(document.createElement('p'), { role: 'status', textContent: messages.protected,
@@ -89,7 +93,7 @@ async function boot() {
       roundTrip = Math.min(roundTrip, performance.now() - start);
       if (res.status === 502 && new TextDecoder().decode(res.body).includes('TailRemote is not responding')) missed('host'); // the helper's own text
       else lost = 0;
-      if (check && res.status === 423) leave('busy'); // TailRemote Assist lets one person in
+      if (check && res.status === 423) leave('busy'); // Tail Assist lets one person in
       return res;
     }, (e) => { missed(e.message); throw e; });
   };
@@ -238,7 +242,7 @@ async function boot() {
     try {
       const res = await request('GET', pathname + search, []); // fetch would hold the file twice
       if (res.status === 404) return alert(`"${download}" is no longer available. Copy it again on the computer.`);
-      if (res.status !== 200) return alert(`"${download}" could not be downloaded: TailRemote on the computer answered with error ${res.status}.`);
+      if (res.status !== 200) return alert(`"${download}" could not be downloaded: ${product} on the computer answered with error ${res.status}.`);
       const href = URL.createObjectURL(new Blob([res.body]));
       Object.assign(document.createElement('a'), { href, download }).click();
       setTimeout(() => URL.revokeObjectURL(href), 60000);
@@ -257,7 +261,8 @@ async function boot() {
     display(a.pathname);
     window.open(home);
   });
-  document.write(new TextDecoder().decode(index.body).replace(/<link rel="manifest"[^>]*>/, '').replaceAll('"/icon', '"icon'));
+  document.write(new TextDecoder().decode(index.body).replace(/<link rel="manifest"[^>]*>/, '')
+    .replaceAll('"/icon', '"icon').replaceAll('>TailRemote<', `>${product}<`).replace('</head>', () => look + '</head>'));
   document.close();
 }
 window.addEventListener('hashchange', () => location.reload());
