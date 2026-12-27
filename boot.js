@@ -11,6 +11,9 @@ const messages = {
   load: 'Could not load the viewer. Check this device’s internet connection.',
   relay: 'Could not reach the Tailcat relay. Check this device’s internet connection.',
   offline: 'Can’t reach this computer. It may be offline, or the link may have been replaced. Get the current link from TailRemote on that computer.',
+  ended: 'The session was ended on the computer. Ask for a new link to connect again.',
+  busy: 'Someone else is connected to this computer. Try again when they have disconnected.',
+  protected: 'Windows is locked or shows a protected screen that only the person at the computer can see. The picture comes back by itself afterwards.',
   replaced: 'The link was replaced on the computer. Get the current link from TailRemote there.',
   host: 'The computer is online, but TailRemote is not responding.',
   path: 'Could not open a direct connection for the video, and this browser cannot use the relay instead. Use a current Chrome, Edge or Safari, or try another network.',
@@ -19,7 +22,7 @@ const messages = {
 };
 function fail(code) {
   document.getElementById('status').textContent = messages[code];
-  document.getElementById('retry').hidden = ['none', 'link', 'browser', 'storage', 'replaced'].includes(code);
+  document.getElementById('retry').hidden = ['none', 'link', 'browser', 'storage', 'replaced', 'ended'].includes(code);
 }
 function leave(code) {
   sessionStorage.setItem('tailcat.error', code);
@@ -69,6 +72,15 @@ async function boot() {
     if (code === 'relay' || pc?.connectionState === 'connected') lost = 0;
     else if (['offline', 'host'].includes(code) && Date.now() - (lost ||= Date.now()) > 10000) leave(replaced && code === 'offline' ? 'replaced' : code);
   };
+  // TailRemote Assist repeats this every second while the picture stands still.
+  let note;
+  const showProtected = () => {
+    note ||= Object.assign(document.createElement('p'), { role: 'status', textContent: messages.protected,
+      style: 'position:absolute;inset:16px 16px auto;z-index:9;margin:auto;width:fit-content;padding:8px 16px;border-radius:8px;background:#fafafa;color:#09090b;pointer-events:none' });
+    if (!note.isConnected) document.getElementById('viewer').append(note); // the part that can fill the screen
+    clearTimeout(note.timer);
+    note.timer = setTimeout(() => note.remove(), 3000);
+  };
   const request = (...args) => {
     // Someone at the computer may first have to allow the connection. Other requests work meanwhile, unless the host hangs.
     const check = ['/api/offer', '/tailcat/relay'].includes(args[1]) && setInterval(() => request('GET', '/api/status', []).catch(() => {}), 10000);
@@ -77,6 +89,7 @@ async function boot() {
       roundTrip = Math.min(roundTrip, performance.now() - start);
       if (res.status === 502 && new TextDecoder().decode(res.body).includes('TailRemote is not responding')) missed('host'); // the helper's own text
       else lost = 0;
+      if (check && res.status === 423) leave('busy'); // TailRemote Assist lets one person in
       return res;
     }, (e) => { missed(e.message); throw e; });
   };
@@ -180,6 +193,8 @@ async function boot() {
     createDataChannel(...args) {
       const channel = super.createDataChannel(...args);
       channel.addEventListener('message', ({ data }) => {
+        if (data === 'link-ended') leave('ended');
+        if (data === 'screen-protected') showProtected();
         if (data !== 'link-replaced') return;
         replaced = true;
         setTimeout(() => { if (this.connectionState === 'connected') replaced = false; }, 15000); // the rotation failed
@@ -218,12 +233,27 @@ async function boot() {
   document.open(); // drops the window's listeners
   window.addEventListener('hashchange', () => location.reload());
   window.addEventListener('popstate', () => display(history.state));
+  // The browser would ask this page's own server for a file from the host.
+  const save = async ({ download, pathname, search }) => {
+    try {
+      const res = await request('GET', pathname + search, []); // fetch would hold the file twice
+      if (res.status === 404) return alert(`"${download}" is no longer available. Copy it again on the computer.`);
+      if (res.status !== 200) return alert(`"${download}" could not be downloaded: TailRemote on the computer answered with error ${res.status}.`);
+      const href = URL.createObjectURL(new Blob([res.body]));
+      Object.assign(document.createElement('a'), { href, download }).click();
+      setTimeout(() => URL.revokeObjectURL(href), 60000);
+    } catch (e) {
+      alert(e.message === 'large' ? `"${download}" is too large. This page can download files of up to 512 MB, if the browser has enough memory.`
+        : `The connection was interrupted while downloading "${download}". Copy it again on the computer.`);
+    }
+  };
   // Middle click is an auxclick.
   for (const type of ['click', 'auxclick']) window.addEventListener(type, (event) => {
     if (event.button > 1) return;
-    const a = event.target.closest?.('a[href^="/display/"]');
+    const a = event.target.closest?.('a[href^="/display/"], a[href^="/api/files/"]');
     if (!a) return;
     event.preventDefault();
+    if (a.download) return save(a);
     display(a.pathname);
     window.open(home);
   });
