@@ -2,7 +2,7 @@
 
 Install via the single-file `TailRemote-windows-x64-setup.exe` installer (or extract the portable `.zip` and run `TailRemote.exe` in the signed-in desktop session). Install Tailscale, connect it to the tailnet and enable HTTPS (or switch to LAN / VPN mode). The native Win32 panel uses the Windows system libraries. The tray menu opens the panel or quits the host. Use the HTTPS address shown in the panel on another tailnet device.
 
-TailRemote Assist is a separate program for helping someone through a link. [docs/DEVELOPMENT.md](../docs/DEVELOPMENT.md#tailremote-assist) says how to build it.
+Tail Assist is a separate program for helping someone through a link. [docs/DEVELOPMENT.md](../docs/DEVELOPMENT.md#tail-assist) says how to build it.
 
 ## Command-line build
 

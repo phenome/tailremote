@@ -46,7 +46,7 @@ static Reply request(int port, const std::string& method, const std::string& pat
     return reply;
 }
 
-// What the fake helper got: link/PORT/PID/SECRET/KEY
+// What the fake helper got: page/assist/#PORT/PID/SECRET/KEY
 struct Link {
     int port = 0;
     DWORD pid = 0;
@@ -55,7 +55,7 @@ struct Link {
     explicit Link(const std::string& text) {
         char s[80]{}, k[80]{};
         unsigned long p = 0;
-        CHECK(std::sscanf(text.c_str(), "link/%d/%lu/%79[^/]/%79s", &port, &p, s, k) == 4);
+        CHECK(std::sscanf(text.c_str(), "page/assist/#%d/%lu/%79[^/]/%79s", &port, &p, s, k) == 4);
         pid = p, secret = s, key = k;
     }
     Reply as(const char* viewer, const std::string& method, const std::string& path, const std::string& body = {}) const {
@@ -183,7 +183,7 @@ int main() {
     {
         AssistHost host;
         folder = host.folder();
-        helper = fs::join(folder, L"tailremote-tailcat.exe");
+        helper = fs::join(folder, L"Tail Assist Helper.exe");
         const Link link = waitForLink(host);
         CHECK(fs::exists(fs::join(folder, L"LICENSES.txt")) && !DeleteFileW(helper.c_str()));
         testOnlyWithTheSecret(link);

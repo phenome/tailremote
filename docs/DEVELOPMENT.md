@@ -30,7 +30,7 @@ Requires CMake 3.24+ and Visual Studio 2022 Build Tools. See [windows/README.md]
 .\windows\build.ps1 -Architecture x64
 ```
 
-#### TailRemote Assist
+#### Tail Assist
 This is a program of its own, with the Tailcat helper inside. Build the helper with Go and Bash on any system, then the program on Windows, which also needs Python:
 
 ```sh
@@ -41,6 +41,8 @@ GOOS=windows ./tailcat/build.sh <dir>
 ```
 
 `-Tests` also builds `test_assist_host` and `test_assist_policy`, which `build.ps1 -UnitTests` builds too, without the helper. `test_assist_host` needs a screen and an Internet connection.
+
+The icon is drawn in `tailcat/page/assist/icon.svg`. After a change, `windows/assist/icon.sh` makes the others from it, with `rsvg-convert` and Python's Pillow.
 
 When merging upstream's v2.5.0: its `/api/offer` starts with an update check (`updaterMgr.checkIfStale`). Skip it if `state.busy` is set, as Assist has no updates and must not contact the update server.
 
@@ -92,7 +94,7 @@ Output artifacts are written to `macos/dist/`.
 The version is upstream's with one more number, which counts the fork's releases: `2.4.0.1`, `2.4.0.2`, and `2.5.0.1` after merging upstream's v2.5.0. A suffix such as `-tailcat.2` does not work: the macOS updater ignores it.
 
 1. Name the section in `CHANGELOG.md` after the version, with the release's date. It becomes the release notes. Set the same version in `macos/Packaging/Info.plist`, `linux/CMakeLists.txt` and `linux/packaging/arch/PKGBUILD`, for builds from source.
-2. If `tailcat/` or `web/icon*` changed, run `./tailcat/build.sh <dir>` and publish all files in `<dir>/viewer/`, with `.nojekyll`, as `https://phenome.github.io/tailremote/`.
+2. If `tailcat/` or `web/icon*` changed, run `./tailcat/build.sh <dir>` and publish everything in `<dir>/viewer/`, with `.nojekyll`, as `https://phenome.github.io/tailremote/`. Its folder `assist/` is the page of Tail Assist's links.
 3. Run the **Release** workflow with the version, and leave the other inputs as they are. It builds the packages with the Go version in `tailcat/go.mod`, and creates a draft release with them, `SHA256SUMS.txt` and `latest.json`.
 4. Check the draft and publish it as the latest release, not as a pre-release. This creates the tag. Installed hosts look for updates at `releases/latest/download/latest.json`, so they see it from then on.
 
@@ -102,7 +104,7 @@ The macOS app is signed ad hoc. For a signed one, join the Apple Developer Progr
 
 The normal Windows app is switched off until it has Tailcat. The comment above `build-windows` in the workflow says what to change then.
 
-TailRemote Assist is not in the workflow. It is built by hand, as above, and is not signed. Push the commit it was built from first, as its window links to the source, and publish the page (step 2), as the old one cannot explain why Assist refuses someone. Then publish the program with its SHA-256 checksum. Check every build with Microsoft Defender on a real Windows before: unsigned programs are sometimes taken for malware.
+Tail Assist is not in the workflow. It is built by hand, as above, and is not signed. Push the commit it was built from first, as its window links to the source, and publish the page (step 2), as its links open there. Then publish the program with its SHA-256 checksum. Check every build with Microsoft Defender on a real Windows before: unsigned programs are sometimes taken for malware.
 
 ---
 

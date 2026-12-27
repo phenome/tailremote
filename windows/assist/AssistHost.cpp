@@ -48,9 +48,9 @@ static void remove(const std::wstring& folder) {
 
 AssistHost::AssistHost() {
     PWSTR local = nullptr;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) folder_ = fs::join(local, L"TailRemote Assist");
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) folder_ = fs::join(local, L"Tail Assist");
     CoTaskMemFree(local);
-    helper_ = fs::join(folder_, L"tailremote-tailcat.exe");
+    helper_ = fs::join(folder_, L"Tail Assist Helper.exe");
     state_.available = [] { return displays(); };
     state_.busy = [this](const std::string& clientId) { return isBusy(state_.sessions, clientId); };
     registerTailcatAuth(server_, state_);
@@ -257,6 +257,7 @@ void AssistHost::watch() {
     }
 
     next.link = helper.state == Tailcat::State::Ready ? helper.text : view().link;
+    if (helper.state == Tailcat::State::Ready) next.link.insert(next.link.find('#'), "assist/"); // this program's own page
     if (next.link.empty()) next.state = View::State::Starting;
     if (helper.state == Tailcat::State::Stopped) next.problem = Problem::HelperStopped;
     else if (offline_ && !awake_) next.problem = Problem::NoInternet;

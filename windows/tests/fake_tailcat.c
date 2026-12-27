@@ -10,7 +10,7 @@ int main(void) {
     if (scanf("%15s %79s %79s", port, secret, key) != 3) return 1;
     if (mode && !strcmp(mode, "unreachable")) printf("!Relay <a href=\"calc\">gone</a>\n");
     else if (!mode || strcmp(mode, "silent"))
-        printf("link/%s/%lu/%s/%s %s%s\n", port, GetCurrentProcessId(), secret, key, key, strchr(key, ':') ? "" : ":7");
+        printf("page/#%s/%lu/%s/%s %s%s\n", port, GetCurrentProcessId(), secret, key, key, strchr(key, ':') ? "" : ":7");
     fflush(stdout);
     while (getchar() != EOF) {}
     return 0;

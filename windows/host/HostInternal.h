@@ -54,7 +54,7 @@ struct HostState {
     std::function<bool(const Req&)> local;
     std::function<bool(int, int)> tailscaleProxyVerifier;
     std::function<std::vector<Display>()> available;
-    std::function<bool(const std::string& clientId)> busy; // TailRemote Assist lets one person in. Needs `mutex`
+    std::function<bool(const std::string& clientId)> busy; // Tail Assist lets one person in. Needs `mutex`
 
     explicit HostState(std::wstring transferDir = {}) : transfer(std::move(transferDir)) {}
 };

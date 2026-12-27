@@ -1,4 +1,4 @@
-# Builds TailRemote-Assist.exe. Build the helper first, with GOOS=windows tailcat/build.sh.
+# Builds Tail-Assist.exe. Build the helper first, with GOOS=windows tailcat/build.sh.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Helper,
@@ -16,4 +16,4 @@ $targets=if($Tests){'TailRemote.Assist','test_assist_host','test_assist_policy'}
 if($LASTEXITCODE -ne 0){throw 'CMake configure failed'}
 & cmake --build $build --config Release --parallel --target $targets | Out-Host
 if($LASTEXITCODE -ne 0){throw 'Windows build failed'}
-Write-Output "$build/Release/TailRemote-Assist.exe"
+Write-Output "$build/Release/Tail-Assist.exe"

@@ -5,8 +5,8 @@ Each release section is the single source of truth for GitHub Release notes (ext
 
 ## Unreleased
 
-- **TailRemote Assist for Windows**: One program for helping someone. They open it and send you the link it shows, and you see and control their computer in a browser. Nothing is installed, and the link ends 5 minutes after a disconnect. It is not signed and not part of this fork's releases yet. The README says how it works and what its limits are.
-- **Several people with one link**: The page now says if someone else is connected to TailRemote Assist, or if the session was ended on the computer.
+- **Tail Assist for Windows**: One program for helping someone. They open it and send you its link, and you see and control their computer in a browser. Nothing is installed, and the link ends 5 minutes after a disconnect. It is not signed and not part of this fork's releases yet. The README says how it works and what its limits are.
+- **Several people with one link**: The page now says if someone else is connected to Tail Assist, or if the session was ended on the computer.
 
 ## v2.4.0.1 (2026-12-26)
 

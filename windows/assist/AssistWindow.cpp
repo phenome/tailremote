@@ -8,7 +8,7 @@
 namespace tv::assist {
 #include "AssistText.inc"
 
-constexpr wchar_t kName[] = L"TailRemote Assist";
+constexpr wchar_t kName[] = L"Tail Assist";
 enum Button { kCopy = 100, kDisconnect, kNewLink };
 
 struct Page {

@@ -1,9 +1,9 @@
-# Packs what TailRemote Assist unpacks when it starts, in the format of installer/LzmaBcj.h.
+# Packs what Tail Assist unpacks when it starts, in the format of installer/LzmaBcj.h.
 # Usage: pack.py PAYLOAD HELPER WEB_FOLDER LICENCE_FILE...
 import io, lzma, pathlib, struct, sys, tarfile
 
 target, helper, web, *licences = map(pathlib.Path, sys.argv[1:])
-files = [("tailremote-tailcat.exe", helper.read_bytes())]  # first: AssistHost.cpp compares it with the unpacked file
+files = [("Tail Assist Helper.exe", helper.read_bytes())]  # first: AssistHost.cpp compares it with the unpacked file
 files += [("Web/" + f.relative_to(web).as_posix(), f.read_bytes()) for f in sorted(web.rglob("*")) if f.is_file()]
 files += [("LICENSES.txt", b"\n\n".join(f.read_bytes() for f in licences))]
 

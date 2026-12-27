@@ -1,4 +1,4 @@
-set(TAILCAT_HELPER "" CACHE FILEPATH "Program from tailcat/build.sh for Windows; without it there is no TailRemote Assist")
+set(TAILCAT_HELPER "" CACHE FILEPATH "Program from tailcat/build.sh for Windows; without it there is no Tail Assist")
 
 # A program with everything it unpacks inside. The notices are where tailcat/build.sh leaves them.
 function(tv_add_assist target helper)
@@ -20,14 +20,14 @@ endfunction()
 
 if(TAILCAT_HELPER)
   get_filename_component(helper_dir "${TAILCAT_HELPER}" DIRECTORY)
-  add_executable(TailRemote.Assist WIN32 assist/AssistWindow.cpp panel/app.manifest Packaging/Icon.rc)
+  add_executable(TailRemote.Assist WIN32 assist/AssistWindow.cpp panel/app.manifest assist/Icon.rc)
   tv_add_assist(TailRemote.Assist "${TAILCAT_HELPER}" "${helper_dir}/viewer/THIRD_PARTY_LICENSES.md")
-  tv_add_version_rc(TailRemote.Assist "TailRemote Assist" "TailRemote.Assist" "TailRemote-Assist.exe")
+  tv_add_version_rc(TailRemote.Assist "Tail Assist" "Tail Assist" "Tail-Assist.exe" "Tail Assist")
   target_link_libraries(TailRemote.Assist PRIVATE comctl32 delayimp)
   # Imports come only from System32. These would still bring others from the program's folder, so they wait for wWinMain.
   target_link_options(TailRemote.Assist PRIVATE /DEPENDENTLOADFLAG:0x800
     /DELAYLOAD:d3d11.dll /DELAYLOAD:dxgi.dll /DELAYLOAD:mfplat.dll /DELAYLOAD:winhttp.dll /DELAYLOAD:wtsapi32.dll)
-  set_target_properties(TailRemote.Assist PROPERTIES OUTPUT_NAME "TailRemote-Assist")
+  set_target_properties(TailRemote.Assist PROPERTIES OUTPUT_NAME "Tail-Assist")
 endif()
 
 if(TAILREMOTE_BUILD_TESTS)
