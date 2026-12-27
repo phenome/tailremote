@@ -142,7 +142,7 @@ func (f *forwarder) close() {
 
 // receive handles datagrams from the Internet.
 func (f *forwarder) receive(c *net.UDPConn) {
-	b := make([]byte, 2048)
+	b := make([]byte, 1<<16) // any datagram: Windows fails the read of one that does not fit
 	for {
 		n, from, err := c.ReadFromUDPAddrPort(b)
 		if err != nil {
@@ -196,7 +196,7 @@ func (f *forwarder) flow(remote netip.AddrPort) *net.UDPConn {
 	c.SetReadBuffer(4 << 20)
 	f.flows[remote] = c
 	go func() {
-		b := make([]byte, 2048)
+		b := make([]byte, 1<<16) // any datagram: Windows fails the read of one that does not fit
 		var checked time.Time
 		for {
 			n, from, err := c.ReadFromUDPAddrPort(b)

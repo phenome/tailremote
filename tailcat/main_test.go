@@ -230,3 +230,38 @@ func TestAllPublicAddresses(t *testing.T) {
 		t.Error("an answer to TailRTC's check got lost", err)
 	}
 }
+
+// Windows fails the read of a datagram that does not fit, which ended the session.
+func TestLargeDatagrams(t *testing.T) {
+	f, err := newForwarder(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.close()
+	host, err := net.ListenUDP("udp4", net.UDPAddrFromAddrPort(netip.AddrPortFrom(f.local, 0)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.Close()
+	to := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(f.pub[0].LocalAddr().(*net.UDPAddr).Port))
+	browser, err := net.DialUDP("udp4", nil, net.UDPAddrFromAddrPort(to))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer browser.Close()
+	f.rewriteAnswer("a=candidate:1 1 udp 2 " + f.local.String() + " " + strconv.Itoa(host.LocalAddr().(*net.UDPAddr).Port) + " typ host\r\n")
+	flow := f.flow(netip.MustParseAddrPort(browser.LocalAddr().String()))
+	b := make([]byte, 1<<16)
+	for _, size := range []int{3000, 100} {
+		browser.Write(make([]byte, size))
+		host.SetReadDeadline(time.Now().Add(2 * time.Second))
+		if n, _, err := host.ReadFromUDP(b); n != size {
+			t.Errorf("to the host: %d of %d bytes, %v", n, size, err)
+		}
+		host.WriteTo(make([]byte, size), flow.LocalAddr())
+		browser.SetReadDeadline(time.Now().Add(2 * time.Second))
+		if n, err := browser.Read(b); n != size {
+			t.Errorf("to the browser: %d of %d bytes, %v", n, size, err)
+		}
+	}
+}
