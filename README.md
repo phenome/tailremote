@@ -92,6 +92,15 @@ To keep one link across restarts, run `tailremote start --stable-link`. This als
 
 **On macOS**, use the `.dmg` from the releases, or build it from source: install Xcode's Command Line Tools, CMake and Go, run `./tailrtc/scripts/build_mbedtls_min.sh` once and then `./macos/install.sh`, then open `~/Applications/TailRemote.app`. The app is 20 MB. It has its own ID and settings, so upstream's app and updates never replace it, but do not run both at once: they use the same port. `tailremote start --stable-link` works as on Linux, and stores the link in `~/Library/Application Support/TailRemote Tailcat/tailcat.key`.
 
+### TailRemote Assist (this fork, Windows)
+
+One file for helping someone, without installing anything: they open `TailRemote-Assist.exe` on Windows 10 or 11 (x64), copy the link it shows and send it to you. You open the link in Chrome or Edge and see and control their computer. It uses Tailcat as above, and works beside an installed TailRemote.
+
+- **Send the link only to someone you trust.** Whoever has it controls the computer, and can also copy text and files. One person can be connected at a time.
+- **It ends by itself.** **Disconnect**, or closing the window, ends it at once and leaves nothing running or installed. After a lost connection the link works for another 5 minutes. Every link is new.
+- **Windows warns about it**, because it is not signed: it is built by hand and is not part of the releases above. In Edge, choose **Keep**, then **Keep anyway**. Compare its SHA-256 checksum with the one from the person who gives it to you. Antivirus programs may block it.
+- **Limits:** you cannot see or control admin prompts and the lock screen, so the person there answers them, and the picture comes back afterwards. Programs which run as administrator ignore your mouse and keyboard, unless Assist runs as administrator too. The browser can download files of up to 512 MB.
+
 <br />
 
 ## How It Compares

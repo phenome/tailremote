@@ -30,6 +30,20 @@ Requires CMake 3.24+ and Visual Studio 2022 Build Tools. See [windows/README.md]
 .\windows\build.ps1 -Architecture x64
 ```
 
+#### TailRemote Assist
+This is a program of its own, with the Tailcat helper inside. Build the helper with Go and Bash on any system, then the program on Windows, which also needs Python:
+
+```sh
+GOOS=windows ./tailcat/build.sh <dir>
+```
+```powershell
+.\windows\build-assist.ps1 -Helper <dir>\tailremote-tailcat.exe -Version 2.4.0.1
+```
+
+`-Tests` also builds `test_assist_host` and `test_assist_policy`, which `build.ps1 -UnitTests` builds too, without the helper. `test_assist_host` needs a screen and an Internet connection.
+
+When merging upstream's v2.5.0: its `/api/offer` starts with an update check (`updaterMgr.checkIfStale`). Skip it if `state.busy` is set, as Assist has no updates and must not contact the update server.
+
 ### Omarchy / Arch Linux
 Requires CMake, Ninja, GCC, `wayland`, `wayland-protocols`, `libpipewire`, `wl-clipboard`, and `curl`, and Go for the Tailcat helper and page:
 
@@ -86,7 +100,9 @@ To build again, delete the draft first.
 
 The macOS app is signed ad hoc. For a signed one, join the Apple Developer Program, add the secrets `MACOS_CERT_P12` (a Developer ID Application certificate), `MACOS_CERT_PASSWORD`, `APPLE_ID`, `APPLE_TEAM_ID` and `APPLE_APP_PASSWORD`, and run the workflow with `macos_signing` set to `developer-id`. An app you signed with your own certificate only updates itself to one from the same Apple team.
 
-Windows is switched off until its host has Tailcat. The comment above `build-windows` in the workflow says what to change then.
+The normal Windows app is switched off until it has Tailcat. The comment above `build-windows` in the workflow says what to change then.
+
+TailRemote Assist is not in the workflow. It is built by hand, as above, and is not signed. Push the commit it was built from first, as its window links to the source, and publish the page (step 2), as the old one cannot explain why Assist refuses someone. Then publish the program with its SHA-256 checksum. Check every build with Microsoft Defender on a real Windows before: unsigned programs are sometimes taken for malware.
 
 ---
 

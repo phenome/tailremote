@@ -262,7 +262,7 @@ jobs:
             macos/dist/TailRemote-${{ needs.meta.outputs.version }}-arm64.tar.xz
             macos/dist/TailRemote-${{ needs.meta.outputs.version }}-arm64.dmg
 
-  # The Windows host has no Tailcat yet. Once it does, remove this condition, add
+  # The normal Windows app has no Tailcat yet. Once it does, remove this condition, add
   # build-windows to the needs of publish, and its files to scripts/generate-latest-json.mjs.
   build-windows:
     if: github.repository != 'phenome/tailremote'
