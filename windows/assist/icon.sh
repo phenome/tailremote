@@ -1,5 +1,5 @@
 #!/bin/bash
-# Makes Tail Assist's other icons from the drawing on its page. Run it after changing that one.
+# Makes Tail Assist's other icons from the drawing on its page, and the resources of its helper. Run it after changing one of them.
 set -euo pipefail
 cd "$(dirname "$0")"
 page=../../tailcat/page/assist
@@ -15,3 +15,4 @@ from PIL import Image
 first, *others = map(Image.open, sys.argv[1:])
 first.save("Assist.ico", append_images=others, sizes=[i.size for i in (first, *others)])
 EOF
+llvm-windres Helper.rc -O coff -o ../../tailcat/assist_windows_amd64.syso

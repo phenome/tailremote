@@ -42,7 +42,7 @@ GOOS=windows ./tailcat/build.sh <dir>
 
 `-Tests` also builds `test_assist_host` and `test_assist_policy`, which `build.ps1 -UnitTests` builds too, without the helper. `test_assist_host` needs a screen and an Internet connection.
 
-The icon is drawn in `tailcat/page/assist/icon.svg`. After a change, `windows/assist/icon.sh` makes the others from it, with `rsvg-convert` and Python's Pillow.
+The icon is drawn in `tailcat/page/assist/icon.svg`. After a change, `windows/assist/icon.sh` makes the others from it, and `tailcat/assist_windows_amd64.syso` with the name and icon of the helper. It needs `rsvg-convert`, `llvm-windres` and Python's Pillow.
 
 When merging upstream's v2.5.0: its `/api/offer` starts with an update check (`updaterMgr.checkIfStale`). Skip it if `state.busy` is set, as Assist has no updates and must not contact the update server.
 
