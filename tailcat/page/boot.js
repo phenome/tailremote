@@ -218,12 +218,27 @@ async function boot() {
   document.open(); // drops the window's listeners
   window.addEventListener('hashchange', () => location.reload());
   window.addEventListener('popstate', () => display(history.state));
+  // The browser would ask this page's own server for a file from the host.
+  const save = async ({ download, pathname, search }) => {
+    try {
+      const res = await request('GET', pathname + search, []); // fetch would hold the file twice
+      if (res.status === 404) return alert(`"${download}" is no longer available. Copy it again on the computer.`);
+      if (res.status !== 200) return alert(`"${download}" could not be downloaded: TailRemote on the computer answered with error ${res.status}.`);
+      const href = URL.createObjectURL(new Blob([res.body]));
+      Object.assign(document.createElement('a'), { href, download }).click();
+      setTimeout(() => URL.revokeObjectURL(href), 60000);
+    } catch (e) {
+      alert(e.message === 'large' ? `"${download}" is too large. This page can download files of up to 512 MB, if the browser has enough memory.`
+        : `The connection was interrupted while downloading "${download}". Copy it again on the computer.`);
+    }
+  };
   // Middle click is an auxclick.
   for (const type of ['click', 'auxclick']) window.addEventListener(type, (event) => {
     if (event.button > 1) return;
-    const a = event.target.closest?.('a[href^="/display/"]');
+    const a = event.target.closest?.('a[href^="/display/"], a[href^="/api/files/"]');
     if (!a) return;
     event.preventDefault();
+    if (a.download) return save(a);
     display(a.pathname);
     window.open(home);
   });

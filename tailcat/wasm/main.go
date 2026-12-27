@@ -3,6 +3,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -159,18 +160,49 @@ func (t *tunnel) request(_ js.Value, a []js.Value) any {
 			return map[string]any{"send": stream(c, a[6])}, nil
 		}
 		defer res.Body.Close()
-		b, err := io.ReadAll(res.Body)
+		body, err := toJS(res.Body, res.ContentLength)
 		if err != nil {
 			return nil, err
 		}
-		body := js.Global().Get("Uint8Array").New(len(b))
-		js.CopyBytesToJS(body, b)
 		headers := js.Global().Get("Array").New()
 		for k, v := range res.Header {
 			headers.Call("push", js.ValueOf([]any{k, strings.Join(v, ", ")}))
 		}
 		return map[string]any{"status": res.StatusCode, "headers": headers, "body": body}, nil
 	})
+}
+
+// toJS reads an answer into a Uint8Array. A large file would not fit through
+// Go's memory here, which ends the whole page when it is full.
+func toJS(r io.Reader, size int64) (v js.Value, err error) {
+	if size < 0 {
+		b, err := io.ReadAll(r)
+		if err != nil {
+			return v, err
+		}
+		r, size = bytes.NewReader(b), int64(len(b))
+	}
+	if size > 1<<29 { // browsers hold a file up to three times while saving it
+		return v, errors.New("large")
+	}
+	defer func() {
+		if recover() != nil { // the browser has no memory left
+			err = errors.New("large")
+		}
+	}()
+	v = js.Global().Get("Uint8Array").New(size)
+	_, err = io.Copy(&array{v: v}, r)
+	return
+}
+
+type array struct {
+	v  js.Value
+	at int
+}
+
+func (a *array) Write(b []byte) (int, error) {
+	a.at += js.CopyBytesToJS(a.v.Call("subarray", a.at), b)
+	return len(b), nil
 }
 
 // stream passes messages between c and the page. Each has a 4 byte length and
