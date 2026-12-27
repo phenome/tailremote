@@ -23,7 +23,7 @@ if(TAILCAT_HELPER)
   add_executable(TailRemote.Assist WIN32 assist/AssistWindow.cpp panel/app.manifest assist/Icon.rc)
   tv_add_assist(TailRemote.Assist "${TAILCAT_HELPER}" "${helper_dir}/viewer/THIRD_PARTY_LICENSES.md")
   tv_add_version_rc(TailRemote.Assist "Tail Assist" "Tail Assist" "Tail-Assist.exe" "Tail Assist")
-  target_link_libraries(TailRemote.Assist PRIVATE comctl32 delayimp)
+  target_link_libraries(TailRemote.Assist PRIVATE comctl32 dwmapi uxtheme delayimp)
   # Imports come only from System32. These would still bring others from the program's folder, so they wait for wWinMain.
   target_link_options(TailRemote.Assist PRIVATE /DEPENDENTLOADFLAG:0x800
     /DELAYLOAD:d3d11.dll /DELAYLOAD:dxgi.dll /DELAYLOAD:mfplat.dll /DELAYLOAD:winhttp.dll /DELAYLOAD:wtsapi32.dll)
