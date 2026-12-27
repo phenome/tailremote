@@ -38,6 +38,7 @@ struct HostState {
     std::mutex displayModeMutex;
     Tailnet net;
     DirectConfig directCfg;
+    std::string tailcatSecret; // empty while there is no link, then nothing matches
     std::string directError;
     std::string lastSessionError;
     std::string lastSessionErrorCode;
@@ -53,6 +54,7 @@ struct HostState {
     std::function<bool(const Req&)> local;
     std::function<bool(int, int)> tailscaleProxyVerifier;
     std::function<std::vector<Display>()> available;
+    std::function<bool(const std::string& clientId)> busy; // TailRemote Assist lets one person in. Needs `mutex`
 
     explicit HostState(std::wstring transferDir = {}) : transfer(std::move(transferDir)) {}
 };
@@ -100,6 +102,10 @@ JsonDoc parseBody(const std::string& text);
 std::string peerIP(const Req& req);
 std::string directPeerIP(const Req& req);
 bool isDirectCookieValid(const Req& req, const std::string& token);
+bool isTailcat(const Req& req);
+bool isLinkValidLocked(const Req& req, const HostState& state);
+std::string linkHostIP(const Req& req);
+void registerTailcatAuth(http::Server& srv, HostState& state);
 void registerTailnetAuth(http::Server& server, HostState& state);
 void registerDirectAuth(http::Server& srv, HostState& state);
 void expireAuthFailures(HostState& state);

@@ -90,7 +90,6 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
     auto& rtc = state.rtc;
     auto& transfer = state.transfer;
     auto& sessions = state.sessions;
-    auto& directCfg = state.directCfg;
     auto& lastSessionError = state.lastSessionError;
     auto& lastSessionErrorAtMs = state.lastSessionErrorAtMs;
     auto& idleSince = state.idleSince;
@@ -167,10 +166,10 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
             std::lock_guard lock(mutex);
             if (survivingSessions() >= 8) return replyError(res, "Host session limit reached", 429);
             if (isDirect) {
-                if (!directCfg.enabled || !isDirectCookieValid(r, directCfg.token)) {
+                if (!isLinkValidLocked(r, state)) {
                     return replyError(res, "Authentication required.", 401);
                 }
-                ip = resolveDirectHostIP(r.get_header_value("Host"), owner);
+                ip = linkHostIP(r);
                 if (ip.empty()) return replyError(res, "No active IPv4 interface available for Direct Network.", 500);
             } else {
                 ip = net.ip;
@@ -194,10 +193,13 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
         const char* rejectMsg = nullptr;
         {
             std::lock_guard lock(mutex);
-            if (survivingSessions() >= 8) {
+            if (state.busy && state.busy(clientId)) {
+                rejectStatus = 423;
+                rejectMsg = "Someone else is connected to this computer.";
+            } else if (survivingSessions() >= 8) {
                 rejectStatus = 429;
                 rejectMsg = "Host session limit reached";
-            } else if (isDirect && (!directCfg.enabled || !isDirectCookieValid(r, directCfg.token))) {
+            } else if (isDirect && !isLinkValidLocked(r, state)) {
                 rejectStatus = 401;
                 rejectMsg = "Authentication required.";
             } else {
@@ -257,7 +259,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
         std::vector<std::shared_ptr<Session>> displaced;
         {
             std::lock_guard lock(mutex);
-            if (isDirect && (!directCfg.enabled || !isDirectCookieValid(r, directCfg.token))) {
+            if (isDirect && !isLinkValidLocked(r, state)) {
                 sessions.erase(key);
                 return replyError(res, "Authentication required.", 401);
             }

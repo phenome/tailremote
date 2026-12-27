@@ -1,6 +1,7 @@
 #include <winsock2.h>
 #include "HostInternal.h"
 #include "WinFs.h"
+#include <ws2tcpip.h>
 #include <iphlpapi.h>
 #include <tlhelp32.h>
 #include <winsvc.h>
@@ -10,6 +11,9 @@
 
 namespace tv::host_detail {
 using Clock = std::chrono::steady_clock;
+// The Tailcat helper proves with the first that it sent the request. The second is the viewer's address in the tunnel.
+constexpr const char* kSecretHeader = "X-TailRemote-Tailcat";
+constexpr const char* kViewerHeader = "X-TailRemote-Viewer";
 
 static std::string trim(std::string s) {
     auto start = s.find_first_not_of(" \t\r\n");
@@ -27,6 +31,7 @@ std::string peerIP(const Req& req) {
     return trim(chain);
 }
 std::string directPeerIP(const Req& req) {
+    if (isTailcat(req)) return req.get_header_value(kViewerHeader);
     return req.remote_addr.empty() ? "unknown" : req.remote_addr;
 }
 static bool extractDirectCookie(const Req& req, std::string& out) {
@@ -50,6 +55,30 @@ bool isDirectCookieValid(const Req& req, const std::string& token) {
     if (token.empty()) return false;
     std::string val;
     return extractDirectCookie(req, val) && constantTimeEqual(val, token);
+}
+
+// The LAN listener refuses these requests, so their header is not a guess by a LAN viewer.
+bool isTailcat(const Req& req) {
+    return req.has_header(kSecretHeader);
+}
+bool isLinkValidLocked(const Req& req, const HostState& state) {
+    if (isTailcat(req)) return constantTimeEqual(req.get_header_value(kSecretHeader), state.tailcatSecret);
+    return state.directCfg.enabled && isDirectCookieValid(req, state.directCfg.token);
+}
+std::string linkHostIP(const Req& req) {
+    if (!isTailcat(req)) return resolveDirectHostIP(req.get_header_value("Host"), directPeerIP(req));
+    // The helper exchanges the media with the same address, see localAddr in tailcat/media.go.
+    sockaddr_in to{}, own{};
+    to.sin_family = AF_INET;
+    to.sin_port = htons(9);
+    inet_pton(AF_INET, "192.0.2.1", &to.sin_addr);
+    int size = sizeof(own);
+    char ip[INET_ADDRSTRLEN] = "127.0.0.1";
+    const SOCKET s = socket(AF_INET, SOCK_DGRAM, 0);
+    if (!connect(s, reinterpret_cast<sockaddr*>(&to), sizeof(to)) && !getsockname(s, reinterpret_cast<sockaddr*>(&own), &size))
+        inet_ntop(AF_INET, &own.sin_addr, ip, sizeof(ip));
+    closesocket(s);
+    return ip;
 }
 
 namespace {
@@ -281,6 +310,25 @@ void registerTailnetAuth(http::Server& server, HostState& state) {
     });
 }
 
+void registerTailcatAuth(http::Server& srv, HostState& state) {
+    srv.set_pre_routing_handler([&state](const Req& r, Res& res) {
+        const std::string viewer = directPeerIP(r);
+        bool allowed = false, connected = false;
+        {
+            std::lock_guard lock(state.mutex);
+            allowed = isTailcat(r) && isLinkValidLocked(r, state);
+            connected = std::any_of(state.sessions.begin(), state.sessions.end(),
+                                    [&](const auto& s) { return s.second.owner == viewer; });
+        }
+        // Before that, the link only opens the page and asks for a session.
+        const bool needsSession = state.busy && r.path.starts_with("/api/") && r.path != "/api/status" && r.path != "/api/offer";
+        if (!allowed) replyError(res, "This port is only for Tailcat.", 403);
+        else if (needsSession && !connected) replyError(res, "Session closed", 404);
+        else if (checkBodyLimit(r, res)) return http::Server::HandlerResponse::Unhandled;
+        return http::Server::HandlerResponse::Handled;
+    });
+}
+
 void registerDirectAuth(http::Server& srv, HostState& state) {
     auto& mutex = state.mutex;
     auto& directCfg = state.directCfg;
@@ -296,7 +344,7 @@ void registerDirectAuth(http::Server& srv, HostState& state) {
             return http::Server::HandlerResponse::Handled;
         }
         auto host = r.get_header_value("Host");
-        if (r.has_header("Tailscale-Funnel-Request") || host.empty()) {
+        if (r.has_header("Tailscale-Funnel-Request") || r.has_header(kSecretHeader) || r.has_header(kViewerHeader) || host.empty()) {
             replyError(res, "Direct connection required.", 403);
             return http::Server::HandlerResponse::Handled;
         }
