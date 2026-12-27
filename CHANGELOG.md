@@ -19,6 +19,7 @@ Each release section is the single source of truth for GitHub Release notes (ext
 - **Mouse cursor on Hyprland**: Viewing a virtual display no longer hides the cursor on the physical monitors.
 - **Updates from the browser on Linux**: The update no longer stops at `sudo` when the host runs in the background. Over Tailcat, an update ends the link unless it is a stable one.
 - **Update check on Linux**: The window no longer says "Up to date" when the check failed or has not run yet.
+- **Licences**: The files now include the licences of xxhash and Snappy, which the Tailcat helper and the page contain.
 
 ### Install
 - **macOS 13 or later, Apple Silicon**: Open `TailRemote-arm64.dmg` and drag TailRemote to Applications. Apple has not checked this app, so macOS blocks the first start. Open **System Settings > Privacy & Security**, scroll down and choose **Open Anyway**. Then allow **Screen Recording** and **Accessibility**. After each update, macOS asks for both again: if TailRemote is already in the list, remove it there first.
