@@ -1,10 +1,12 @@
 // Without a direct path, the host's frames arrive through the tunnel. A second
 // connection inside this page hands them to the app's own one: it encodes a
 // tiny picture and silence, and swap.js puts the real frames in their place.
+// A phone's encoder can stop for good after a few seconds. So where the browser
+// can copy an encoded picture, the first one carries all frames.
 // The kinds of messages are described in relay.go.
 const [ANSWER, VIDEO, AUDIO, TEXT, BYTES, MOUSE, SHOWN, , WANT_AUDIO] = Array(9).keys();
 const isH264 = (c) => c.mimeType === 'video/H264' && !/packetization-mode=0/.test(c.sdpFmtpLine);
-let worker, silence, current;
+let worker, silence, current, stalls = 0;
 
 // Firefox has the transform, but its encoder does not keep up.
 export const supported = () => !!window.RTCRtpScriptTransform && 'requestFrame' in (window.CanvasCaptureMediaStreamTrack?.prototype || {}) && RTCRtpSender.getCapabilities('video').codecs.some(isH264);
@@ -59,9 +61,9 @@ async function describe(pc) {
 // Connects the app's connection to the host through the tunnel, and returns the
 // reply to its offer, or null if the helper cannot reach the host.
 export async function offer(app, body, request, NativePC) {
-  const pc = new NativePC(), wanted = JSON.parse(body), channels = {}, early = [], ports = {}, tracks = [];
+  const copies = 'createEncodedStreams' in RTCRtpSender.prototype, pc = new NativePC({ encodedInsertableStreams: copies }), wanted = JSON.parse(body), channels = {}, early = [], ports = {}, tracks = [];
   wanted.codec = 'H264'; // also if the user chose another
-  let send = () => {}, answered, begun, waiting = 0;
+  let send = () => {}, answered, copying, got = 0, shown = 0, since, lossReports = 0;
   const answer = new Promise((resolve) => { answered = resolve; });
 
   const canvas = Object.assign(document.createElement('canvas'), { width: 320, height: 240 }), pen = canvas.getContext('2d', { willReadFrequently: true });
@@ -71,13 +73,29 @@ export async function offer(app, body, request, NativePC) {
     pen.fillRect(0, 0, 8, 8);
     picture.requestFrame();
   };
-  const timer = setInterval(() => waiting && encode(), 20); // the encoder may skip a picture
+  const timer = setInterval(() => {
+    if (shown === got) return;
+    if (performance.now() - since > (shown ? 3000 : 8000)) { // a new connection has a new encoder
+      end();
+      return app.fail(!shown || ++stalls > 2 ? 'path' : '');
+    }
+    if (!copying) encode(); // the encoder may skip a picture
+  }, 20);
+  // The app asks for a key frame when it cannot show the picture.
+  const watch = setInterval(async () => {
+    for (const s of (await pc.getStats()).values()) {
+      if (s.type !== 'outbound-rtp' || !(s.pliCount > lossReports)) continue;
+      lossReports = s.pliCount;
+      send(message(TEXT, 'request-keyframe'));
+    }
+  }, 500);
   pc.onconnectionstatechange = () => {
-    if (pc.connectionState === 'connected') setTimeout(() => { if (!begun) [canvas.width, canvas.height] = [640, 480]; }, 2000); // or may not take such a small one
+    if (pc.connectionState === 'connected') setTimeout(() => { if (!shown) [canvas.width, canvas.height] = [640, 480]; }, 2000); // or may not take such a small one
   };
 
   const end = () => {
     clearInterval(timer);
+    clearInterval(watch);
     pc.close();
     for (const track of tracks) track.stop();
   };
@@ -86,10 +104,9 @@ export async function offer(app, body, request, NativePC) {
   // The frames wait in the port until the transform takes them.
   for (const kind of ['video', 'audio']) ports[kind] = new MessageChannel();
   ports.video.port1.onmessage = ({ data }) => {
-    if (data === 'key') return send(message(TEXT, 'request-keyframe'));
-    begun = true;
-    waiting = data;
-    send(message(SHOWN));
+    if (data === 'copying') return copying = true;
+    since = performance.now();
+    for (; shown < data; shown++) send(message(SHOWN)); // data counts all frames, so the next one makes up for a lost one
   };
   const toApp = (data) => (channels.input?.readyState === 'open' ? channels.input.send(data) : early.push(data));
   pc.ondatachannel = ({ channel }) => {
@@ -110,8 +127,8 @@ export async function offer(app, body, request, NativePC) {
       case ANSWER: return answered(JSON.parse(new TextDecoder().decode(data)));
       case VIDEO:
         ports.video.port1.postMessage(data.buffer, [data.buffer]);
-        waiting++;
-        return encode();
+        if (got++ === shown) since = performance.now();
+        return copying || encode();
       case AUDIO: return ports.audio.port1.postMessage(data.buffer, [data.buffer]);
       case TEXT: return toApp(new TextDecoder().decode(data));
       case BYTES: return toApp(data);
@@ -137,7 +154,11 @@ export async function offer(app, body, request, NativePC) {
       await t.sender.replaceTrack(track);
       t.direction = 'sendonly';
       if (kind === 'audio' && !wanted.audio) send(message(WANT_AUDIO));
-      t.sender.transform = new RTCRtpScriptTransform(worker, { port: ports[kind].port2, live: kind === 'audio' }, [ports[kind].port2]);
+      const options = { port: ports[kind].port2, live: kind === 'audio' };
+      if (copies) {
+        const { readable, writable } = t.sender.createEncodedStreams(); // a script transform drops copies
+        worker.postMessage({ readable, writable, options }, [readable, writable, options.port]);
+      } else t.sender.transform = new RTCRtpScriptTransform(worker, options, [options.port]);
     }
     return describe(pc);
   };
