@@ -164,7 +164,8 @@ async function boot() {
         this.fail();
       }, () => {});
     }
-    fail() {
+    fail(code) {
+      if (code) return leave(code);
       this.hopeless = true;
       this.dispatchEvent(new Event('connectionstatechange'));
     }
