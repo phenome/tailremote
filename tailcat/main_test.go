@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/iotest"
 	"time"
@@ -75,6 +76,31 @@ func TestProxyHeaders(t *testing.T) {
 			t.Error(w.Code, w.Body)
 		}
 		host.Close()
+	}
+}
+
+func TestEndedLinkOnlyTellsWhy(t *testing.T) {
+	asked, cut := make(chan bool, 9), make(chan bool)
+	host := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		asked <- true
+		<-cut
+		panic(http.ErrAbortHandler)
+	}))
+	defer host.Close()
+	proxy := newProxy(uint16(host.Listener.Addr().(*net.TCPAddr).Port), "SECRET", nil)
+	defer func() { ended = atomic.Value{} }()
+	for i, r := range [][2]string{{"POST", "/api/clipboard"}, {"GET", "/"}, {"GET", "/api/status"}, {"POST", "/api/offer"}, {"POST", "/tailcat/relay"}} {
+		if i == 0 { // on its way when the link ends
+			go func() { <-asked; ended.Store("expired"); close(cut) }()
+		}
+		w := httptest.NewRecorder()
+		proxy.ServeHTTP(w, httptest.NewRequest(r[0], "http://host"+r[1], strings.NewReader("{}")))
+		if w.Code != http.StatusBadGateway || w.Header().Get("Tailcat-Ended") != "expired" || !strings.Contains(w.Body.String(), "TailRemote is not responding") {
+			t.Error(r, w.Code, w.Header(), w.Body)
+		}
+	}
+	if len(asked) > 0 {
+		t.Error("the host got a request after the end")
 	}
 }
 

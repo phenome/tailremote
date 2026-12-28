@@ -97,7 +97,7 @@ To keep one link across restarts, run `tailremote start --stable-link`. This als
 Tail Assist is part of this TailRemote fork: one file for helping someone, without installing anything. They open `Tail-Assist.exe` on Windows 10 or 11 (x64), copy the link and send it to you. You open the link in Chrome or Edge and see and control their computer. It uses Tailcat as above, and works beside an installed TailRemote.
 
 - **Send the link only to someone you trust.** Whoever has it controls the computer, and can also copy text and files. One person can be connected at a time.
-- **It ends by itself.** **Disconnect**, or closing the window, ends it at once and leaves nothing running or installed. After a lost connection the link works for another 5 minutes. Every link is new.
+- **It ends by itself.** **Disconnect**, or closing the window, ends it at once. A closed window leaves nothing running or installed. After a lost connection the link works for another 5 minutes. Every link is new. While the window is open, an old link still tells whoever opens it whether it was ended or has expired, and nothing else.
 - **Windows warns about it**, because it is not signed: it is built by hand and is not part of the releases above. In Edge, choose **Keep**, then **Keep anyway**. Compare its SHA-256 checksum with the one from the person who gives it to you. Antivirus programs may block it.
 - **Limits:** you cannot see or control admin prompts and the lock screen, so the person there answers them, and the picture comes back afterwards. Programs which run as administrator ignore your mouse and keyboard, unless Assist runs as administrator too. The browser can download files of up to 512 MB.
 

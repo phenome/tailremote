@@ -1,5 +1,6 @@
 #include "Tailcat.h"
 #include <chrono>
+#include <utility>
 
 namespace tv {
 Tailcat::Tailcat() : job_(CreateJobObjectW(nullptr, nullptr)) {
@@ -16,7 +17,15 @@ Tailcat::~Tailcat() {
 void Tailcat::start(const std::wstring& exe, int port, const std::string& secret, const std::string& key) {
     stop();
     set(State::Starting);
+    ended_.clear();
     thread_ = std::jthread([=, this](std::stop_token stop) { run(stop, exe, std::to_string(port) + ' ' + secret + ' ', key); });
+}
+
+void Tailcat::end(const std::string& reason) {
+    std::lock_guard lock(mutex_);
+    ended_ = reason + '\n';
+    DWORD n = 0;
+    if (input_) WriteFile(input_, ended_.data(), DWORD(ended_.size()), &n, nullptr);
 }
 
 void Tailcat::stop() {
@@ -86,9 +95,13 @@ void Tailcat::run(std::stop_token stop, std::wstring exe, std::string input, std
     while (!stop.stop_requested()) {
         HANDLE in{}, out{};
         if (const DWORD error = launch(stop, exe, in, out)) return set(State::CannotStart, {}, error);
-        const std::string first = input + key + '\n';
         DWORD n = 0;
-        WriteFile(in, first.data(), DWORD(first.size()), &n, nullptr); // if this fails, the helper has stopped
+        {
+            std::lock_guard lock(mutex_);
+            const std::string first = input + key + '\n' + ended_;
+            WriteFile(in, first.data(), DWORD(first.size()), &n, nullptr); // if this fails, the helper has stopped
+            input_ = in;
+        }
         std::string text;
         char chunk[512];
         while (ReadFile(out, chunk, sizeof(chunk), &n, nullptr) && n) {
@@ -104,7 +117,10 @@ void Tailcat::run(std::stop_token stop, std::wstring exe, std::string input, std
                 }
             }
         }
-        CloseHandle(in);
+        {
+            std::lock_guard lock(mutex_);
+            CloseHandle(std::exchange(input_, nullptr));
+        }
         CloseHandle(out);
         if (stop.stop_requested()) return;
         set(State::Stopped);

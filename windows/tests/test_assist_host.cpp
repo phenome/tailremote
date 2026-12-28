@@ -177,6 +177,20 @@ static void testMissingHelper() {
     CHECK(tailcat.status().winError == ERROR_PATH_NOT_FOUND || tailcat.status().winError == ERROR_FILE_NOT_FOUND);
 }
 
+static void testReasonOfTheEnd(const std::wstring& helper) {
+    Tailcat tailcat;
+    unsigned long first = 0, second = 0;
+    const auto told = [&](unsigned long& pid) { return std::sscanf(tailcat.status().text.c_str(), "page/#expired/%lu", &pid) == 1; };
+    tailcat.start(helper, 1, "secret", "key");
+    CHECK(within(2000, [&] { return tailcat.status().state == Tailcat::State::Ready; }) && !told(first));
+    tailcat.end("expired");
+    CHECK(within(2000, [&] { return told(first); }));
+    TerminateProcess(OpenProcess(PROCESS_TERMINATE, FALSE, first), 1); // the next one knows it too
+    CHECK(within(8000, [&] { return told(second) && second != first; }));
+    tailcat.start(helper, 1, "secret", "key");
+    CHECK(!within(1000, [&] { return told(second); }));
+}
+
 int main() {
     std::wstring folder, helper;
     DWORD last = 0;
@@ -202,13 +216,14 @@ int main() {
         std::thread asking([&] { while (!done) again.offer("c", "C", display); });
         Sleep(200);
         disconnect(host);
-        CHECK(!again.as("c", "GET", "/").status && !again.offer("c", "C", display).status && !isRunning(again.pid)); // nothing answers
+        CHECK(!again.as("c", "GET", "/").status && !again.offer("c", "C", display).status); // nothing answers
         done = true;
         asking.join();
         CHECK(host.view().state == State::Ended && host.view().link.empty());
 
         host.newLink();
         const Link fresh = waitForLink(host);
+        CHECK(!isRunning(again.pid)); // it told the reason until now
         Link old = again;
         old.port = fresh.port;
         CHECK(fresh.secret != link.secret && fresh.key != link.key && old.as("a", "GET", "/").status == 403);
@@ -229,7 +244,10 @@ int main() {
         host.newLink(); // without Disconnect before
         const Link repaired = waitForLink(host);
         CHECK(repaired.as("a", "GET", "/").status == 200);
+        testReasonOfTheEnd(helper);
+        disconnect(host);
         last = repaired.pid;
+        CHECK(isRunning(last));
     }
     CHECK(!fs::exists(folder) && !isRunning(last));
 

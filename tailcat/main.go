@@ -3,6 +3,7 @@
 // PORT is a loopback listener with the rights of a LAN link viewer. It only
 // accepts requests with SECRET, so other local users cannot use it.
 // KEY is a random 256-bit seed in hex, then ":" and the relay region once known.
+// Another line on stdin ends the link. Viewers only get that line, the reason.
 // Every line on stdout is the current link and its KEY, or "!" and an error.
 package main
 
@@ -22,6 +23,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/tailscale/tailcat"
@@ -30,6 +32,9 @@ import (
 
 // page is where the static viewer is published.
 const page = "https://phenome.github.io/tailremote/"
+
+var ended atomic.Value                                             // the reason, once the link leads nowhere
+var over, closeSessions = context.WithCancel(context.Background()) // for the sessions which are left then
 
 func main() {
 	in := bufio.NewReader(os.Stdin)
@@ -40,7 +45,14 @@ func main() {
 		io.Copy(io.Discard, in)
 		return
 	}
-	go func() { io.Copy(io.Discard, in); os.Exit(0) }()
+	go func() {
+		if reason, err := in.ReadString('\n'); err == nil {
+			ended.Store(strings.TrimSpace(reason))
+			time.AfterFunc(2*time.Second, closeSessions) // the host first tells its viewer
+			io.Copy(io.Discard, in)
+		}
+		os.Exit(0)
+	}()
 	for {
 		err := serve(k, seed, port, secret)
 		fmt.Printf("!%.400s\n", strings.ReplaceAll(err.Error(), "\n", " "))
@@ -132,7 +144,7 @@ func newProxy(port uint16, secret string, stunServers []string) http.Handler {
 			r.Out.Header.Set("X-TailRemote-Viewer", viewer) // each open page has its own address
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
-			sendError(w, http.StatusBadGateway, "TailRemote is not responding on this computer.")
+			sendNoHost(w)
 		},
 	}
 	m := http.NewServeMux()
@@ -142,7 +154,21 @@ func newProxy(port uint16, secret string, stunServers []string) http.Handler {
 	m.Handle("GET /", &get)
 	m.HandleFunc("POST /api/offer", func(w http.ResponseWriter, r *http.Request) { offer(w, r, *p, stunServers) })
 	m.HandleFunc("POST /tailcat/relay", func(w http.ResponseWriter, r *http.Request) { relay(w, r, *p) })
-	return m
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if ended.Load() != nil {
+			sendNoHost(w)
+			return
+		}
+		m.ServeHTTP(w, r)
+	})
+}
+
+// sendNoHost also says why, if the link has ended. The page looks for the text.
+func sendNoHost(w http.ResponseWriter) {
+	if reason, _ := ended.Load().(string); reason != "" {
+		w.Header().Set("Tailcat-Ended", reason)
+	}
+	sendError(w, http.StatusBadGateway, "TailRemote is not responding on this computer.")
 }
 
 // within limits how long a host which hangs can keep a viewer waiting.

@@ -35,7 +35,7 @@ private:
     void request(Request request);
     void run();
     void openLink();
-    void endLink();
+    void endLink(const std::string& reason = "ended");
     void watch();
     bool unpack();
     bool listen();

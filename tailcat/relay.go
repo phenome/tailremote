@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -190,6 +191,7 @@ func relay(w http.ResponseWriter, r *http.Request, host httputil.ReverseProxy) {
 		return
 	}
 	defer conn.Close()
+	defer context.AfterFunc(over, func() { conn.Close() })()
 	s := &stream{Conn: conn, in: rw.Reader, feedback: twcc.NewRecorder(1)}
 	opened, gone := make(chan struct{}), make(chan struct{})
 	input.OnOpen(func() { close(opened) })

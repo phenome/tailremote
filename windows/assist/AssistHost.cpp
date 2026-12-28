@@ -91,6 +91,7 @@ void AssistHost::run() {
         watch();
     }
     endLink();
+    tailcat_.stop();
     if (listener_.joinable()) listener_.join();
     CloseHandle(helperFile_);
     remove(folder_);
@@ -99,6 +100,7 @@ void AssistHost::run() {
 
 void AssistHost::openLink() {
     if (link_.state() != LinkClock::State::Ended) endLink();
+    tailcat_.stop();
     {
         std::lock_guard lock(mutex_);
         view_ = {};
@@ -115,7 +117,9 @@ void AssistHost::openLink() {
     tailcat_.start(helper_, state_.port, secret, key);
 }
 
-void AssistHost::endLink() {
+// The helper goes on, but only tells whoever opens the link why it has ended.
+void AssistHost::endLink(const std::string& reason) {
+    tailcat_.end(reason);
     std::vector<std::shared_ptr<Session>> ended;
     {
         std::lock_guard lock(state_.mutex);
@@ -125,11 +129,10 @@ void AssistHost::endLink() {
         link_.end();
     }
     server_.stop(); // also what is still being copied
-    for (const auto& session : ended) session->end("link-ended");
+    for (const auto& session : ended) session->end("link-" + reason);
     for (int i = 0; i < 10 && !std::ranges::all_of(ended, &Session::expired, [](auto& s) -> auto& { return *s; }); ++i)
         Sleep(100); // the page leaves when it has the message, which can take a moment over the relay
     ended.clear();
-    tailcat_.stop();
     if (std::exchange(awake_, false)) SetThreadExecutionState(ES_CONTINUOUS);
     std::lock_guard lock(mutex_);
     view_ = {View::State::Ended};
@@ -137,6 +140,7 @@ void AssistHost::endLink() {
 
 bool AssistHost::fail(Problem problem, DWORD winError) {
     endLink();
+    tailcat_.stop();
     if (winError == ERROR_VIRUS_INFECTED || winError == ERROR_VIRUS_DELETED) problem = Problem::Antivirus;
     // Group policy, or one of the codes of Smart App Control and other code integrity policies.
     if (winError == ERROR_ACCESS_DISABLED_BY_POLICY || (winError >= 4550 && winError <= 4560)) problem = Problem::Policy;
@@ -237,7 +241,7 @@ void AssistHost::watch() {
         next.leftMs = link_.leftMs(now);
     }
     gone.clear(); // outside the lock
-    if (ended) return endLink();
+    if (ended) return endLink("expired");
 
     if (awake_ == connected.empty()) {
         awake_ = !awake_;

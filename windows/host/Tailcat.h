@@ -20,6 +20,7 @@ public:
     ~Tailcat();
     // `key` has 256 bits in hex. A helper that stops comes back after 5 s with the same link.
     void start(const std::wstring& exe, int port, const std::string& secret, const std::string& key);
+    void end(const std::string& reason); // the link leads nowhere from now on, but tells viewers the reason
     void stop(); // returns once the helper is gone
     Status status() const;
 
@@ -33,6 +34,8 @@ private:
     mutable std::mutex mutex_;
     std::condition_variable_any wake_;
     Status status_;
+    HANDLE input_ = nullptr; // the helper's, while it runs
+    std::string ended_;
     std::jthread thread_;
 };
 }

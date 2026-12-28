@@ -12,6 +12,8 @@ int main(void) {
     else if (!mode || strcmp(mode, "silent"))
         printf("page/#%s/%lu/%s/%s %s%s\n", port, GetCurrentProcessId(), secret, key, key, strchr(key, ':') ? "" : ":7");
     fflush(stdout);
+    if (scanf("%79s", key) == 1) printf("page/#%s/%lu key\n", key, GetCurrentProcessId()); /* the link has ended */
+    fflush(stdout);
     while (getchar() != EOF) {}
     return 0;
 }

@@ -13,6 +13,7 @@ const messages = {
   relay: 'Could not reach the Tailcat relay. Check this device’s internet connection.',
   offline: 'Can’t reach this computer. It may be offline, or the link may have been replaced. Get the current link from TailRemote on that computer.',
   ended: 'Session ended. It was ended on the computer. Ask for a new link to connect again.',
+  expired: 'This link has expired. Nobody was connected for 5 minutes. Ask for a new link to connect again.',
   busy: 'Someone else is connected to this computer. Try again when they have disconnected.',
   protected: 'Windows is locked or shows a protected screen that only the person at the computer can see. The picture comes back by itself afterwards.',
   replaced: `The link was replaced on the computer. Get the current link from ${product} there.`,
@@ -26,7 +27,7 @@ function fail(code) {
   if (heading) heading.textContent = first;
   document.getElementById('status').textContent = heading ? rest : messages[code];
   document.body.className = 'error';
-  document.getElementById('retry').hidden = ['none', 'link', 'browser', 'storage', 'replaced', 'ended'].includes(code);
+  document.getElementById('retry').hidden = ['none', 'link', 'browser', 'storage', 'replaced', 'ended', 'expired'].includes(code);
 }
 function leave(code) {
   sessionStorage.setItem('tailcat.error', code);
@@ -90,6 +91,8 @@ async function boot() {
     const check = ['/api/offer', '/tailcat/relay'].includes(args[1]) && setInterval(() => request('GET', '/api/status', []).catch(() => {}), 10000);
     const start = performance.now();
     return tunnel(...args).finally(() => clearInterval(check)).then((res) => {
+      const [, ended] = res.headers?.find(([name]) => name === 'Tailcat-Ended') || [];
+      if (ended) return new Promise(() => leave(ended)); // Tail Assist's link, nothing else answers
       roundTrip = Math.min(roundTrip, performance.now() - start);
       if (res.status === 502 && new TextDecoder().decode(res.body).includes('TailRemote is not responding')) missed('host'); // the helper's own text
       else lost = 0;
@@ -197,7 +200,7 @@ async function boot() {
     createDataChannel(...args) {
       const channel = super.createDataChannel(...args);
       channel.addEventListener('message', ({ data }) => {
-        if (data === 'link-ended') leave('ended');
+        if (data === 'link-ended' || data === 'link-expired') leave(data.slice(5));
         if (data === 'screen-protected') showProtected();
         if (data !== 'link-replaced') return;
         replaced = true;

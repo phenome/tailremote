@@ -145,7 +145,7 @@ func (f *forwarder) receive(c *net.UDPConn) {
 	b := make([]byte, 1<<16) // any datagram: Windows fails the read of one that does not fit
 	for {
 		n, from, err := c.ReadFromUDPAddrPort(b)
-		if err != nil {
+		if err != nil || over.Err() != nil {
 			return
 		}
 		from = netip.AddrPortFrom(from.Addr().Unmap(), from.Port())
