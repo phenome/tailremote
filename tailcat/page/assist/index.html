@@ -32,6 +32,7 @@ body{margin:0;background:#09090b}
 button{margin-top:12px;padding:8px 16px;border:0;border-radius:6px;background:#0b7a57;color:#fff;font:600 15px system-ui,sans-serif}
 a{position:fixed;bottom:16px;color:#a1a1aa;font:12px system-ui,sans-serif}
 @media (orientation:landscape){a{right:16px}}
+@media (max-height:360px){.error img{display:none}} /* a long message on a small phone */
 </style>
 <script src="wasm_exec.js"></script>
 <script src="boot.js"></script>
@@ -49,5 +50,5 @@ const title = Object.getOwnPropertyDescriptor(Document.prototype, 'title');
 Object.defineProperty(document, 'title', { ...title, set(text) { title.set.call(document, text.replace(/TailRemote$/, 'Tail Assist')); } });
 </script>
 </head>
-<body><main id="connection" role="status"><div class="connectionCard"><div class="connectionBrand"><img src="assist/icon.svg" alt=""><span id="heading">Tail Assist</span></div><p id="status">Connecting…</p><div class="connectionBadge"><div class="spinner"></div></div><button id="retry" hidden onclick="location.reload()">Try again</button></div><a href="https://github.com/phenome/tailremote">Source code</a></main></body>
+<body><main id="connection" role="status"><div class="connectionCard"><div class="connectionBrand"><img src="assist/icon.svg" alt=""><span id="heading">Tail Assist</span></div><p id="status">&nbsp;</p><div class="connectionBadge"><div class="spinner"></div></div><button id="retry" hidden onclick="location.reload()"></button></div><a href="https://github.com/phenome/tailremote"></a></main></body>
 </html>

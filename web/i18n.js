@@ -1,4 +1,4 @@
-export const I18N_VERSION = '7b5fcc04e517';
+export const I18N_VERSION = '81cc5b6adb86';
 
 export const SUPPORTED_LOCALES = [
   'en',
@@ -9,7 +9,9 @@ export const SUPPORTED_LOCALES = [
   'de',
   'fr',
   'es',
+  'it',
   'pt',
+  'ru',
 ];
 
 const SUPPORTED_SET = new Set(SUPPORTED_LOCALES);

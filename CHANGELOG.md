@@ -7,6 +7,7 @@ Each release section is the single source of truth for GitHub Release notes (ext
 
 - **Tail Assist for Windows**: One program for helping someone. They open it and send you its link, and you see and control their computer in a browser. Nothing is installed, and the link ends 5 minutes after a disconnect. It is not signed and not part of this fork's releases yet. The README says how it works and what its limits are.
 - **Several people with one link**: The page now says if someone else is connected to Tail Assist, if the session was ended on the computer, or if the link has expired.
+- **Languages**: The page now uses the first language of your browser which it has: English, Chinese, French, German, Italian, Japanese, Korean, Portuguese, Russian or Spanish. The viewer gets its language from the page too, not from upstream's server.
 
 ## v2.4.0.1 (2026-12-26)
 

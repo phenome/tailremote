@@ -8,9 +8,9 @@ import { SUPPORTED_LOCALES } from '../web/i18n.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const I18N_PACKS_DIR = path.resolve(__dirname, '../web/i18n');
 
-test('all 8 external locale JSON packs exist and contain valid non-empty string entries', () => {
+test('all 10 external locale JSON packs exist and contain valid non-empty string entries', () => {
   const externalLocales = SUPPORTED_LOCALES.filter((lang) => lang !== 'en');
-  assert.equal(externalLocales.length, 8);
+  assert.equal(externalLocales.length, 10);
 
   const files = fs.readdirSync(I18N_PACKS_DIR).filter((f) => f.endsWith('.json')).sort();
   assert.deepEqual(

@@ -467,7 +467,7 @@ def _esbuild_bundle_app(esbuild: str, app_js: str) -> bytes | None:
     return res.stdout
 
 
-EXTERNAL_I18N_LOCALES = ("zh-Hans", "zh-Hant", "ja", "ko", "de", "fr", "es", "pt")
+EXTERNAL_I18N_LOCALES = ("zh-Hans", "zh-Hant", "ja", "ko", "de", "fr", "es", "it", "pt", "ru")
 
 
 def _compute_i18n_packs(i18n_dir: str) -> tuple[str, dict[str, bytes]]:

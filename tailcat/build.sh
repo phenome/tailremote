@@ -10,7 +10,7 @@ page_tags=$tags,ts_omit_nattraversal,ts_omit_udptransport # browsers have no UDP
 GOOS=$(go env GOHOSTOS) go test -tags "$tags" .
 go build -trimpath -tags "$tags" -ldflags="-s -w" -o "$1/tailremote-tailcat$(go env GOEXE)" .
 GOOS=js GOARCH=wasm go build -trimpath -tags "$page_tags" -ldflags="-s -w" -o "$1/viewer/tailcat.wasm" ./wasm
-cp -r "$(go env GOROOT)/lib/wasm/wasm_exec.js" page/* ../web/icon.svg ../web/icon-180.png ../LICENSE "$1/viewer/"
+cp -r "$(go env GOROOT)/lib/wasm/wasm_exec.js" page/* ../web/i18n ../web/icon.svg ../web/icon-180.png ../LICENSE "$1/viewer/"
 touch "$1/viewer/.nojekyll" # GitHub Pages publishes the files as they are
 
 # The notices of everything in the two binaries. Go has the same licence text as
