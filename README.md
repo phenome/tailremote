@@ -99,6 +99,7 @@ Tail Assist is part of this TailRemote fork: one file for helping someone, witho
 - **Send the link only to someone you trust.** Whoever has it controls the computer, and can also copy text and files. One person can be connected at a time.
 - **It ends by itself.** **Disconnect**, or closing the window, ends it at once. A closed window leaves nothing running or installed. After a lost connection the link works for another 5 minutes. Every link is new. While the window is open, an old link still tells whoever opens it whether it was ended or has expired, and nothing else.
 - **Windows warns about it**, because it is not signed: it is built by hand and is not part of the releases above. In Edge, choose **Keep**, then **Keep anyway**. Compare its SHA-256 checksum with the one from the person who gives it to you. Antivirus programs may block it.
+- **Languages:** the window and the page use the first language from your Windows or browser settings which they have: English, Chinese, French, German, Italian, Japanese, Korean, Portuguese, Russian or Spanish. Technical details of an error stay in English.
 - **Limits:** you cannot see or control admin prompts and the lock screen, so the person there answers them, and the picture comes back afterwards. Programs which run as administrator ignore your mouse and keyboard, unless Assist runs as administrator too. The browser can download files of up to 512 MB.
 
 <br />

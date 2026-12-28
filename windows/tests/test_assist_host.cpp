@@ -1,6 +1,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include "AssistHost.h"
+#include "I18n.h"
 #include "WinFs.h"
 
 #include <cstdio>
@@ -8,6 +9,10 @@
 using namespace tv;
 using namespace tv::assist;
 using State = View::State;
+
+namespace tv::assist {
+#include "AssistText.inc"
+}
 
 #define CHECK(cond)                                                              \
     do {                                                                         \
@@ -191,7 +196,25 @@ static void testReasonOfTheEnd(const std::wstring& helper) {
     CHECK(!within(1000, [&] { return told(second); }));
 }
 
+// Every language has every text, and a sentence keeps its end.
+static void testTexts() {
+    CHECK(std::size(kTexts) == 11);
+    for (const Texts& t : kTexts) {
+        const wchar_t* all[] = {t.font, t.starting, t.waiting, t.send, t.firewall, t.isConnected, t.connected, t.whatTheyCan, t.isLost, t.lost, t.stillWorks, t.ended, t.nobody,
+                                t.copy, t.copied, t.cannotCopy, t.disconnect, t.newLink, t.tryAgain, t.source, t.licenses, t.details, t.noMedia};
+        for (const wchar_t* text : all) CHECK(text && *text);
+        for (int i = 1; i < int(std::size(t.problems)); ++i) CHECK(t.problems[i].title && *t.problems[i].title && !*t.problems[i].text == !*kTexts[0].problems[i].text);
+        for (const Texts& other : kTexts) CHECK(&other == &t || (std::wstring(other.send) != t.send && std::string(other.language) != t.language));
+    }
+    const auto chosen = [](std::vector<std::string> languages) { return std::string(textsFor(languages).language); };
+    CHECK(chosen({"pt-PT"}) == "pt" && chosen({"es-MX", "en-US"}) == "es" && chosen({"it-IT"}) == "it" && chosen({"ru-RU"}) == "ru" && chosen({"ja"}) == "ja");
+    CHECK(chosen({"zh-CN"}) == "zh-Hans" && chosen({"zh-SG"}) == "zh-Hans" && chosen({"zh"}) == "zh-Hans" && chosen({"zh-Hans-HK"}) == "zh-Hans");
+    CHECK(chosen({"zh-TW"}) == "zh-Hant" && chosen({"zh-HK"}) == "zh-Hant" && chosen({"zh-Hant-MO"}) == "zh-Hant");
+    CHECK(chosen({"pl-PL", "de-CH", "fr-CH"}) == "de" && chosen({"kok-IN", "fil-PH"}) == "en" && chosen({}) == "en");
+}
+
 int main() {
+    testTexts();
     std::wstring folder, helper;
     DWORD last = 0;
     {

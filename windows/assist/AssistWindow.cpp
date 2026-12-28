@@ -9,8 +9,10 @@
 #include <shellapi.h>
 #include <uiautomation.h>
 #include <uxtheme.h>
+#include <windows.system.userprofile.h>
 #include <windowsx.h>
 #include <wrl/client.h>
+#include <wrl/wrappers/corewrappers.h>
 
 namespace tv::assist {
 #include "AssistText.inc"
@@ -61,8 +63,26 @@ HBRUSH brush(HDC dc, COLORREF color) {
     return HBRUSH(GetStockObject(DC_BRUSH));
 }
 
+// The languages in Windows' settings, the preferred one first, and then the one Windows itself is in.
+std::vector<std::string> languages() {
+    std::vector<std::string> tags;
+    Microsoft::WRL::ComPtr<ABI::Windows::System::UserProfile::IGlobalizationPreferencesStatics> windows;
+    Microsoft::WRL::ComPtr<ABI::Windows::Foundation::Collections::IVectorView<HSTRING>> found;
+    const Microsoft::WRL::Wrappers::HStringReference name(RuntimeClass_Windows_System_UserProfile_GlobalizationPreferences);
+    unsigned count = 0;
+    if (SUCCEEDED(RoGetActivationFactory(name.Get(), IID_PPV_ARGS(&windows))) && SUCCEEDED(windows->get_Languages(&found))) found->get_Size(&count);
+    for (unsigned i = 0; i < count; ++i) {
+        HSTRING tag = nullptr;
+        if (SUCCEEDED(found->GetAt(i, &tag))) tags.push_back(i18n::toUtf8(WindowsGetStringRawBuffer(tag, nullptr)));
+        WindowsDeleteString(tag);
+    }
+    tags.push_back(i18n::detectSystemLanguage());
+    return tags;
+}
+
 class Window {
 public:
+    explicit Window(const Texts& texts) : texts_(texts) {}
     void run();
 
 private:
@@ -81,7 +101,7 @@ private:
     int px(int size) const { return MulDiv(size, dpi_, 96); }
     SIZE measure(int id) const;
 
-    const Texts& texts_ = i18n::detectSystemLanguage() == "pt" ? kPortuguese : kEnglish;
+    const Texts& texts_;
     AssistHost host_;
     Page page_;
     HWND window_ = nullptr;
@@ -101,8 +121,9 @@ Page Window::describe() const {
     const auto& problem = texts_.problems[int(view.problem)];
     Page page;
     page[kStatus] = kName;
-    page[kLinks] = std::wstring(L"<a>") + texts_.source + L"</a> · <a>" + texts_.licences + L"</a>";
-    if (view.problem != Problem::None) page.add(problem.text + view.reason);
+    page[kLinks] = std::wstring(L"<a>") + texts_.source + L"</a> · <a>" + texts_.licenses + L"</a>";
+    if (view.problem != Problem::None) page.add(problem.text);
+    if (!view.reason.empty()) page.add(texts_.details + view.reason);
     switch (view.state) {
     case State::Starting:
         page[kTitle] = texts_.starting;
@@ -144,7 +165,7 @@ Page Window::describe() const {
     if ((view.problem == Problem::NoInternet || view.problem == Problem::Unreachable) && page[kDisconnect].empty()) page[kNewLink] = texts_.newLink;
     if (view.problem != Problem::None) page[kTitle] = problem.title;
     if (view.problem != Problem::None || view.state == State::Lost) page.dot = RGB(217, 119, 6);
-    if (!copyError_.empty()) page.add(texts_.cannotCopy + i18n::toWide(copyError_));
+    if (!copyError_.empty()) page.add(std::wstring(texts_.cannotCopy) + L"\r\n" + texts_.details + i18n::toWide(copyError_));
     return page;
 }
 
@@ -177,7 +198,7 @@ void Window::setDpi(UINT dpi) {
         const auto& style = kControls[id - kStatus];
         HFONT& font = fonts_[id - kStatus];
         DeleteObject(font);
-        font = CreateFontW(-px(style.size), 0, 0, 0, style.weight, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+        font = CreateFontW(-px(style.size), 0, 0, 0, style.weight, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, texts_.font);
         SendMessageW(control(id), WM_SETFONT, WPARAM(font), TRUE);
     }
     const auto loadIcon = [](int size, HICON& icon) {
@@ -332,8 +353,8 @@ INT_PTR Window::on(UINT message, WPARAM w, LPARAM l) {
             drawButton(*reinterpret_cast<NMCUSTOMDRAW*>(l));
             SetWindowLongPtrW(window_, DWLP_MSGRESULT, CDRF_SKIPDEFAULT);
         } else if (from.code == NM_CLICK || from.code == NM_RETURN) {
-            const std::wstring licences = fs::join(host_.folder(), L"LICENSES.txt");
-            const wchar_t* opened = reinterpret_cast<NMLINK*>(l)->item.iLink ? licences.c_str() : L"https://github.com/phenome/tailremote";
+            const std::wstring licenses = fs::join(host_.folder(), L"LICENSES.txt");
+            const wchar_t* opened = reinterpret_cast<NMLINK*>(l)->item.iLink ? licenses.c_str() : L"https://github.com/phenome/tailremote";
             ShellExecuteW(window_, nullptr, opened, nullptr, nullptr, SW_SHOWNORMAL);
         }
         return TRUE;
@@ -365,7 +386,6 @@ INT_PTR Window::on(UINT message, WPARAM w, LPARAM l) {
 
 void Window::run() {
     const HINSTANCE program = GetModuleHandleW(nullptr);
-    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     const INITCOMMONCONTROLSEX links{sizeof(links), ICC_LINK_CLASS};
     InitCommonControlsEx(&links);
     const struct { DLGTEMPLATE dialog; WORD menu, type, title; } empty{{WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN}};
@@ -421,7 +441,9 @@ void Window::run() {
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     // Windows' own DLLs, not one that lies next to this file in Downloads. Assist.cmake does it for the first ones.
     SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
-    if (!LoadLibraryW(L"mfplat.dll")) FatalAppExitW(0, L"mfplat.dll is missing. Windows N needs the Media Feature Pack.");
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const auto& texts = tv::assist::textsFor(tv::assist::languages());
+    if (!LoadLibraryW(L"mfplat.dll")) FatalAppExitW(0, texts.noMedia);
     const HANDLE running = CreateMutexW(nullptr, FALSE, L"Local\\TailRemote.Assist");
     while (WaitForSingleObject(running, 100) == WAIT_TIMEOUT) {
         if (const HWND first = FindWindowW(L"#32770", tv::assist::kName)) {
@@ -430,6 +452,6 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             return 0;
         }
     }
-    tv::assist::Window().run();
+    tv::assist::Window(texts).run();
     return 0;
 }
