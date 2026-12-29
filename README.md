@@ -94,11 +94,11 @@ To keep one link across restarts, run `tailremote start --stable-link`. This als
 
 ### Tail Assist (this fork, Windows)
 
-Tail Assist is part of this TailRemote fork: one file for helping someone, without installing anything. They open `Tail-Assist.exe` on Windows 10 or 11 (x64), copy the link and send it to you. You open the link in Chrome or Edge and see and control their computer. It uses Tailcat as above, and works beside an installed TailRemote.
+Tail Assist is part of this TailRemote fork: one file for helping someone, without installing anything. They download [`Tail-Assist.exe`](https://github.com/phenome/tailremote/releases/tag/tail-assist-v2.4.0), open it on Windows 10 or 11 (x64), copy the link and send it to you. You open the link in Chrome or Edge and see and control their computer. It uses Tailcat as above, and works beside an installed TailRemote.
 
 - **Send the link only to someone you trust.** Whoever has it controls the computer, and can also copy text and files. One person can be connected at a time.
 - **It ends by itself.** **Disconnect**, or closing the window, ends it at once. A closed window leaves nothing running or installed. After a lost connection the link works for another 5 minutes. Every link is new. Until they press **New link** or close the window, an old link still tells whoever opens it whether it was ended or has expired, and nothing else.
-- **Windows warns about it**, because it is not signed: it is built by hand and is not part of the releases above. In Edge, choose **Keep**, then **Keep anyway**. Compare its SHA-256 checksum with the one from the person who gives it to you. Antivirus programs may block it.
+- **Windows warns about it**, because it is not signed. In Edge, choose **Keep**, then **Keep anyway**. If Windows then says that it protected your PC, choose **More info**, then **Run anyway**. Smart App Control and antivirus programs may block it completely. It is built by hand, apart from the releases above, so take it only from this fork's releases page. `certutil -hashfile Tail-Assist.exe SHA256` shows its checksum, which must be the one in `SHA256SUMS.txt` there.
 - **Languages:** the window and the page use the first language from your Windows or browser settings which they have: English, Chinese, French, German, Italian, Japanese, Korean, Portuguese, Russian or Spanish. Technical details of an error stay in English or in the language of Windows.
 - **Limits:** you cannot see or control admin prompts and the lock screen, so the person there answers them, and the picture comes back afterwards. Programs which run as administrator ignore your mouse and keyboard, unless Assist runs as administrator too. The browser can download files of up to 512 MB.
 
