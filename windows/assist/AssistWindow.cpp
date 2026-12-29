@@ -63,7 +63,7 @@ HBRUSH brush(HDC dc, COLORREF color) {
     return HBRUSH(GetStockObject(DC_BRUSH));
 }
 
-// The languages in Windows' settings, the preferred one first, and then the one Windows itself is in.
+// The languages in Windows' settings, the preferred one first. Without any, the one Windows itself is in.
 std::vector<std::string> languages() {
     std::vector<std::string> tags;
     Microsoft::WRL::ComPtr<ABI::Windows::System::UserProfile::IGlobalizationPreferencesStatics> windows;
@@ -76,7 +76,7 @@ std::vector<std::string> languages() {
         if (SUCCEEDED(found->GetAt(i, &tag))) tags.push_back(i18n::toUtf8(WindowsGetStringRawBuffer(tag, nullptr)));
         WindowsDeleteString(tag);
     }
-    tags.push_back(i18n::detectSystemLanguage());
+    if (tags.empty()) tags.push_back(i18n::detectSystemLanguage());
     return tags;
 }
 
