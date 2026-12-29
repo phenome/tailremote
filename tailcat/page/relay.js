@@ -6,7 +6,12 @@
 // The kinds of messages are described in relay.go.
 const [ANSWER, VIDEO, AUDIO, TEXT, BYTES, MOUSE, SHOWN, , WANT_AUDIO] = Array(9).keys();
 const isH264 = (c) => c.mimeType === 'video/H264' && !/packetization-mode=0/.test(c.sdpFmtpLine);
-let worker, silence, current, stalls = 0;
+let worker, silence, current, worked, stalls = 0;
+
+// With the page, as later a failure would look like a browser which cannot use the relay.
+const swap = await fetch(new URL('swap.js', import.meta.url));
+if (!swap.ok) throw new TypeError('swap.js');
+const swapCode = URL.createObjectURL(await swap.blob());
 
 // Firefox has the transform, but its encoder does not keep up.
 export const supported = () => !!window.RTCRtpScriptTransform && 'requestFrame' in (window.CanvasCaptureMediaStreamTrack?.prototype || {}) && RTCRtpSender.getCapabilities('video').codecs.some(isH264);
@@ -81,7 +86,7 @@ export async function offer(app, body, request, NativePC) {
     else if (++idle > 150) { // 3 seconds; before the first picture, the app itself gives up after 4
       end();
       setTimeout(() => stalls--, 60000); // only stalls within a minute are a reason to stop trying
-      return app.fail(++stalls > 2 && (shown ? 'both' : 'path')); // a new connection has a new encoder
+      return app.fail(++stalls > 2 && (worked ? 'both' : 'path')); // a new connection has a new encoder
     }
     encode(); // the encoder may skip a picture
   }, 20);
@@ -109,6 +114,7 @@ export async function offer(app, body, request, NativePC) {
   // The frames wait in the port until the transform takes them.
   for (const kind of ['video', 'audio']) ports[kind] = new MessageChannel();
   ports.video.port1.onmessage = ({ data: written }) => {
+    worked = true;
     idle = 0;
     for (; shown < written; shown++) send(message(SHOWN)); // it counts all frames, so the next one makes up for a lost one
   };
@@ -148,7 +154,7 @@ export async function offer(app, body, request, NativePC) {
 
   const host = await answer;
   if (!host) return null;
-  worker ||= new Worker(new URL('swap.js', import.meta.url));
+  worker ||= new Worker(swapCode);
   current = async (offered) => {
     // Nothing limits the bandwidth inside this page.
     await pc.setRemoteDescription({ type: 'offer', sdp: addLoopback(offered).replace(/^a=fmtp:\d+ .*profile-level-id=.*$/gm, '$&;x-google-min-bitrate=20000;x-google-start-bitrate=50000;x-google-max-bitrate=100000') });
