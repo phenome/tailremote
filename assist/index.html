@@ -35,7 +35,7 @@ a{position:fixed;bottom:16px;color:#a1a1aa;font:12px system-ui,sans-serif}
 @media (max-height:360px){.error img{display:none}} /* a long message on a small phone */
 </style>
 <script src="wasm_exec.js"></script>
-<script src="boot.js"></script>
+<script src="boot.js" onerror="window.addEventListener('load', () => { document.getElementById('heading').textContent = 'Could not load Tail Assist'; document.getElementById('status').textContent = 'Check this device’s internet connection, then reload this page.'; document.body.className = 'error'; })"></script>
 <script>
 Object.assign(messages, {
   none: 'The link is missing. Ask the person you want to help for the link from Tail Assist.',
