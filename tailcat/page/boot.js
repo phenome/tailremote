@@ -4,7 +4,7 @@
 const home = location.pathname, product = document.title; // Tail Assist's page shares this file
 const look = document.getElementById('look')?.outerHTML || '';
 // These, or from text/*.json in the first language of the browser that is there. web/i18n.js has the same rule.
-const language = navigator.languages.map((tag) => !/^zh/i.test(tag) ? tag.toLowerCase().split('-')[0] : /hant|tw|hk|mo/i.test(tag) ? 'zh-Hant' : 'zh-Hans')
+const language = navigator.languages.map((tag) => !/^zh/i.test(tag) ? tag.toLowerCase().split('-')[0] : /hans/i.test(tag) || !/hant|tw|hk|mo/i.test(tag) ? 'zh-Hans' : 'zh-Hant')
   .find((tag) => ['en', 'zh-Hans', 'zh-Hant', 'ja', 'ko', 'de', 'fr', 'es', 'it', 'pt', 'ru'].includes(tag)) || 'en';
 const messages = {
   connecting: 'Connecting…',

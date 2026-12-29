@@ -48,6 +48,7 @@ test('the page and the app choose the same language', () => {
   for (const [wanted, expected] of [
     [['pt-PT'], 'pt'], [['pt-BR', 'en-US'], 'pt'], [['es-MX'], 'es'], [['es-419'], 'es'], [['de-AT'], 'de'], [['it-CH'], 'it'], [['ru'], 'ru'], [['ko-KR'], 'ko'], [['fr-CA'], 'fr'],
     [['zh'], 'zh-Hans'], [['zh-CN'], 'zh-Hans'], [['zh-SG'], 'zh-Hans'], [['zh-TW'], 'zh-Hant'], [['zh-HK'], 'zh-Hant'], [['zh-Hant-MO'], 'zh-Hant'],
+    [['zh-Hans-HK'], 'zh-Hans'], [['zh-Hans-MO'], 'zh-Hans'], [['zh-Hans-TW'], 'zh-Hans'],
     [['nl', 'pl-PL', 'ja'], 'ja'], [['en-GB', 'de'], 'en'], [['kok', 'fil'], 'en'], [['nl'], 'en'], [[], 'en'],
   ]) {
     Object.defineProperty(globalThis, 'navigator', { value: { languages: wanted }, configurable: true });

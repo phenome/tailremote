@@ -208,7 +208,7 @@ static void testTexts() {
     }
     const auto chosen = [](std::vector<std::string> languages) { return std::string(textsFor(languages).language); };
     CHECK(chosen({"pt-PT"}) == "pt" && chosen({"es-MX", "en-US"}) == "es" && chosen({"it-IT"}) == "it" && chosen({"ru-RU"}) == "ru" && chosen({"ja"}) == "ja");
-    CHECK(chosen({"zh-CN"}) == "zh-Hans" && chosen({"zh-SG"}) == "zh-Hans" && chosen({"zh"}) == "zh-Hans" && chosen({"zh-Hans-HK"}) == "zh-Hans");
+    CHECK(chosen({"zh-CN"}) == "zh-Hans" && chosen({"zh-SG"}) == "zh-Hans" && chosen({"zh"}) == "zh-Hans" && chosen({"zh-Hans-HK"}) == "zh-Hans" && chosen({"zh-Hans-MO"}) == "zh-Hans" && chosen({"zh-Hans-TW"}) == "zh-Hans");
     CHECK(chosen({"zh-TW"}) == "zh-Hant" && chosen({"zh-HK"}) == "zh-Hant" && chosen({"zh-Hant-MO"}) == "zh-Hant");
     CHECK(chosen({"pl-PL", "de-CH", "fr-CH"}) == "de" && chosen({"kok-IN", "fil-PH"}) == "en" && chosen({}) == "en");
 }

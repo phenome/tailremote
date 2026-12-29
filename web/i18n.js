@@ -286,7 +286,7 @@ function matchSupportedLanguage(raw) {
   if (SUPPORTED_SET.has(s)) return s;
   const lower = s.toLowerCase();
   if (lower.startsWith('zh')) {
-    if (lower.includes('hant') || lower.includes('tw') || lower.includes('hk') || lower.includes('mo')) {
+    if (!lower.includes('hans') && (lower.includes('hant') || lower.includes('tw') || lower.includes('hk') || lower.includes('mo'))) {
       return 'zh-Hant';
     }
     return 'zh-Hans';
