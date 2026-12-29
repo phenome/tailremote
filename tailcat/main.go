@@ -171,10 +171,18 @@ func sendNoHost(w http.ResponseWriter) {
 	sendError(w, http.StatusBadGateway, "TailRemote is not responding on this computer.")
 }
 
-// within limits how long a host which hangs can keep a viewer waiting.
+// within limits how long a host which hangs can keep a viewer waiting. Nothing
+// connects to the host after the end of the link.
 func within(limit time.Duration) http.RoundTripper {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.ResponseHeaderTimeout = limit
+	dial := t.DialContext
+	t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if ended.Load() != nil { // the port may be another program's by now
+			return nil, errors.New("the link has ended")
+		}
+		return dial(ctx, network, addr)
+	}
 	return t
 }
 

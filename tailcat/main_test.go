@@ -79,6 +79,10 @@ func TestProxyHeaders(t *testing.T) {
 	}
 }
 
+type lastRead func()
+
+func (f lastRead) Read([]byte) (int, error) { f(); return 0, io.EOF }
+
 func TestEndedLinkOnlyTellsWhy(t *testing.T) {
 	asked, cut := make(chan bool, 9), make(chan bool)
 	host := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
@@ -89,15 +93,22 @@ func TestEndedLinkOnlyTellsWhy(t *testing.T) {
 	defer host.Close()
 	proxy := newProxy(uint16(host.Listener.Addr().(*net.TCPAddr).Port), "SECRET", nil)
 	defer func() { ended = atomic.Value{} }()
-	for i, r := range [][2]string{{"POST", "/api/clipboard"}, {"GET", "/"}, {"GET", "/api/status"}, {"POST", "/api/offer"}, {"POST", "/tailcat/relay"}} {
-		if i == 0 { // on its way when the link ends
-			go func() { <-asked; ended.Store("expired"); close(cut) }()
-		}
+	request := func(method, path string, body io.Reader) {
 		w := httptest.NewRecorder()
-		proxy.ServeHTTP(w, httptest.NewRequest(r[0], "http://host"+r[1], strings.NewReader("{}")))
+		proxy.ServeHTTP(w, httptest.NewRequest(method, "http://host"+path, body))
 		if w.Code != http.StatusBadGateway || w.Header().Get("Tailcat-Ended") != "expired" || !strings.Contains(w.Body.String(), "TailRemote is not responding") {
-			t.Error(r, w.Code, w.Header(), w.Body)
+			t.Error(method, path, w.Code, w.Header(), w.Body)
 		}
+	}
+	go func() { <-asked; ended.Store("expired"); close(cut) }()
+	request("POST", "/api/clipboard", strings.NewReader("{}")) // on its way when the link ends
+	for _, r := range [][2]string{{"GET", "/"}, {"GET", "/api/status"}, {"POST", "/api/offer"}, {"POST", "/tailcat/relay"}} {
+		request(r[0], r[1], strings.NewReader("{}"))
+	}
+	for _, path := range []string{"/api/offer", "/tailcat/relay"} { // the end of the request comes after the end of the link
+		ended = atomic.Value{}
+		sdp := strings.NewReader(`{"sdp": "a=rtpmap:96 H264/90000\r\n"}`)
+		request("POST", path, io.MultiReader(sdp, lastRead(func() { ended.Store("expired") })))
 	}
 	if len(asked) > 0 {
 		t.Error("the host got a request after the end")
