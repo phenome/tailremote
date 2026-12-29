@@ -3,7 +3,13 @@
 // host are redirected here.
 const home = location.pathname, product = document.title; // Tail Assist's page shares this file
 const look = document.getElementById('look')?.outerHTML || '';
+// These, or from text/*.json in the first language of the browser that is there. web/i18n.js has the same rule.
+const language = navigator.languages.map((tag) => !/^zh/i.test(tag) ? tag.toLowerCase().split('-')[0] : /hans/i.test(tag) || !/hant|tw|hk|mo/i.test(tag) ? 'zh-Hans' : 'zh-Hant')
+  .find((tag) => ['en', 'zh-Hans', 'zh-Hant', 'ja', 'ko', 'de', 'fr', 'es', 'it', 'pt', 'ru'].includes(tag)) || 'en';
 const messages = {
+  connecting: 'Connecting…',
+  again: 'Try again',
+  source: 'Source code',
   none: 'Open the link from TailRemote on the computer you want to reach.',
   link: 'This link is not valid. Copy it again from TailRemote.',
   browser: `This browser cannot open ${product} links. Use a current Chrome, Edge, Firefox or Safari.`,
@@ -13,6 +19,7 @@ const messages = {
   relay: 'Could not reach the Tailcat relay. Check this device’s internet connection.',
   offline: 'Can’t reach this computer. It may be offline, or the link may have been replaced. Get the current link from TailRemote on that computer.',
   ended: 'Session ended. It was ended on the computer. Ask for a new link to connect again.',
+  expired: 'This link has expired. Nobody was connected for 5 minutes. Ask for a new link to connect again.',
   busy: 'Someone else is connected to this computer. Try again when they have disconnected.',
   protected: 'Windows is locked or shows a protected screen that only the person at the computer can see. The picture comes back by itself afterwards.',
   replaced: `The link was replaced on the computer. Get the current link from ${product} there.`,
@@ -20,13 +27,30 @@ const messages = {
   path: 'Could not open a direct connection for the video, and this browser cannot use the relay instead. Use a current Chrome, Edge or Safari, or try another network.',
   old: `Could not open a direct connection for the video, and ${product} on the computer is too old to use the relay instead. Update it there, or try another network.`,
   both: 'Could not open a direct connection for the video, and the connection over the relay failed too. Try again, or try another network.',
+  gone: '"{name}" is no longer available. Copy it again on the computer.',
+  refused: `"{name}" could not be downloaded: ${product} on the computer answered with error {status}.`,
+  large: '"{name}" is too large. This page can download files of up to 512 MB, if the browser has enough memory.',
+  interrupted: 'The connection was interrupted while downloading "{name}". Copy it again on the computer.',
 };
-function fail(code) {
-  const heading = document.getElementById('heading'), [, first, rest] = /^(.*?)\.(?: (.*))?$/.exec(messages[code]);
+let translated;
+async function translate() {
+  if (language !== 'en') try {
+    const file = await fetch(`text/${language}.json`, { signal: AbortSignal.timeout(4000) });
+    const texts = JSON.parse((await file.text()).replaceAll('{product}', product));
+    Object.assign(messages, texts, texts[product]);
+    document.documentElement.lang = language;
+  } catch {} // stays English
+  document.getElementById('status').textContent = messages.connecting;
+  document.getElementById('retry').textContent = messages.again;
+  document.querySelector('a').textContent = messages.source;
+}
+async function fail(code) {
+  await translated;
+  const heading = document.getElementById('heading'), [, first, rest] = /^(.*?)(?:\. |。|\.$)(.*)$/.exec(messages[code]);
   if (heading) heading.textContent = first;
   document.getElementById('status').textContent = heading ? rest : messages[code];
   document.body.className = 'error';
-  document.getElementById('retry').hidden = ['none', 'link', 'browser', 'storage', 'replaced', 'ended'].includes(code);
+  document.getElementById('retry').hidden = ['none', 'link', 'browser', 'storage', 'replaced', 'ended', 'expired'].includes(code);
 }
 function leave(code) {
   sessionStorage.setItem('tailcat.error', code);
@@ -34,6 +58,9 @@ function leave(code) {
 }
 
 async function boot() {
+  const files = document.baseURI;
+  translated = translate();
+  if (language !== 'en') fetch(`i18n/${language}.json`).catch(() => {}); // the app soon needs it
   // Keep the credential out of the address bar and in this tab. The browser's
   // own history still has the opened link, which a page cannot change.
   let link, error;
@@ -90,6 +117,8 @@ async function boot() {
     const check = ['/api/offer', '/tailcat/relay'].includes(args[1]) && setInterval(() => request('GET', '/api/status', []).catch(() => {}), 10000);
     const start = performance.now();
     return tunnel(...args).finally(() => clearInterval(check)).then((res) => {
+      const [, ended] = res.headers?.find(([name]) => name === 'Tailcat-Ended') || [];
+      if (ended) return new Promise(() => leave(ended === 'expired' ? 'expired' : 'ended')); // Tail Assist's link, nothing else answers
       roundTrip = Math.min(roundTrip, performance.now() - start);
       if (res.status === 502 && new TextDecoder().decode(res.body).includes('TailRemote is not responding')) missed('host'); // the helper's own text
       else lost = 0;
@@ -98,8 +127,9 @@ async function boot() {
     }, (e) => { missed(e.message); throw e; });
   };
   let index;
-  try { index = await request('GET', '/', []); } catch (e) { return fail(e.message in messages ? e.message : 'host'); }
+  try { index = await request('GET', '/', []); } catch (e) { return fail(['relay', 'offline'].includes(e.message) ? e.message : 'host'); }
   if (index.status !== 200) return fail('host');
+  await translated; // needs this page's elements, which the app replaces
 
   // The app's own files, requested by the document itself.
   navigator.serviceWorker.onmessage = ({ data, ports: [port] }) =>
@@ -108,8 +138,10 @@ async function boot() {
   // API requests skip the service worker, which cannot outlive the page's exit
   // requests or report upload progress.
   const nativeFetch = window.fetch;
+  window.__TAILREMOTE_I18N_BASE__ = '/i18n'; // the app's languages, which hosts do not have, from this page's server
   window.fetch = async (path, init = {}) => {
     if (typeof path !== 'string' || !path.startsWith('/')) return nativeFetch(path, init);
+    if (path.startsWith('/i18n/')) return nativeFetch(new URL(path.slice(1).split('?')[0], files), init);
     let { method = 'GET', headers, body, signal } = init;
     signal?.throwIfAborted();
     const [, action] = /^\/api\/(?:sessions\/[^/]+\/)?(offer|audio|stream|display|stats)$/.exec(path) || [];
@@ -198,7 +230,7 @@ async function boot() {
     createDataChannel(...args) {
       const channel = super.createDataChannel(...args);
       channel.addEventListener('message', ({ data }) => {
-        if (data === 'link-ended') leave('ended');
+        if (data === 'link-ended' || data === 'link-expired') leave(data.slice(5));
         if (data === 'screen-protected') showProtected();
         if (data !== 'link-replaced') return;
         replaced = true;
@@ -240,16 +272,16 @@ async function boot() {
   window.addEventListener('popstate', () => display(history.state));
   // The browser would ask this page's own server for a file from the host.
   const save = async ({ download, pathname, search }) => {
+    const say = (code, status) => alert(messages[code].replace('{status}', status).replace('{name}', () => download));
     try {
       const res = await request('GET', pathname + search, []); // fetch would hold the file twice
-      if (res.status === 404) return alert(`"${download}" is no longer available. Copy it again on the computer.`);
-      if (res.status !== 200) return alert(`"${download}" could not be downloaded: ${product} on the computer answered with error ${res.status}.`);
+      if (res.status === 404) return say('gone');
+      if (res.status !== 200) return say('refused', res.status);
       const href = URL.createObjectURL(new Blob([res.body]));
       Object.assign(document.createElement('a'), { href, download }).click();
       setTimeout(() => URL.revokeObjectURL(href), 60000);
     } catch (e) {
-      alert(e.message === 'large' ? `"${download}" is too large. This page can download files of up to 512 MB, if the browser has enough memory.`
-        : `The connection was interrupted while downloading "${download}". Copy it again on the computer.`);
+      say(e.message === 'large' ? 'large' : 'interrupted');
     }
   };
   // Middle click is an auxclick.
@@ -263,7 +295,8 @@ async function boot() {
     window.open(home);
   });
   document.write(new TextDecoder().decode(index.body).replace(/<link rel="manifest"[^>]*>/, '')
-    .replaceAll('"/icon', '"icon').replaceAll('>TailRemote<', `>${product}<`).replace('</head>', () => look + '</head>'));
+    .replaceAll('"/icon', '"icon').replaceAll('>TailRemote<', `>${product}<`)
+    .replace(/ data-i18n="conn.connecting">[^<]*/, () => '>' + messages.connecting).replace('</head>', () => look + '</head>'));
   document.close();
 }
 window.addEventListener('hashchange', () => location.reload());

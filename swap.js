@@ -1,7 +1,7 @@
 // Puts the host's frames into the app's connection, in place of the encoder's.
-async function swap({ readable, writable, options: { port, live } }, copies) {
+async function swap({ readable, writable, options: { port, live, copies } }) {
   const frames = [], reader = readable.getReader(), writer = writable.getWriter();
-  let model, first, time = 0, written = 0;
+  let model, begun, ticks = 0, written = 0;
   const write = async (frame) => {
     frame.data = frames.shift();
     await writer.write(frame);
@@ -9,8 +9,8 @@ async function swap({ readable, writable, options: { port, live } }, copies) {
   };
   const copy = () => {
     const metadata = model.getMetadata();
-    time = Math.max(time + 1, Math.round((performance.now() - first) * 90)); // each frame needs its own
-    metadata.rtpTimestamp = (metadata.rtpTimestamp + time) % 2 ** 32;
+    ticks = Math.max(ticks + 1, Math.round((performance.now() - begun) * 90)); // 90 a millisecond, and no two frames at the same one
+    metadata.rtpTimestamp = (metadata.rtpTimestamp + ticks) % 2 ** 32;
     return new RTCEncodedVideoFrame(model, { metadata });
   };
   port.onmessage = ({ data }) => {
@@ -22,18 +22,14 @@ async function swap({ readable, writable, options: { port, live } }, copies) {
     const { value, done } = await reader.read();
     if (done) return;
     if (model || !frames.length) continue;
-    if (copies && !live) {
-      model = value;
-      first = performance.now();
-      try { copy(); } catch { model = copies = undefined; } // then the encoder has to keep up
-    }
-    if (!model) {
+    if (!copies) {
       await write(value);
       continue;
     }
-    port.postMessage('copying');
+    model = value;
+    begun = performance.now();
     while (frames.length) write(copy());
   }
 }
-onmessage = ({ data }) => swap(data, true);
+onmessage = ({ data }) => swap(data);
 onrtctransform = ({ transformer }) => swap(transformer);

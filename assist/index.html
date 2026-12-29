@@ -21,7 +21,7 @@
 #connection:not(.failed) .connectionBrand{display:grid;justify-items:center;gap:16px;margin:0;color:#fafafa;font-size:21px;font-weight:700}
 #connection:not(.failed) .connectionBrand img{width:96px;height:96px;border-radius:0}
 #connection:not(.failed) #connectionTitle{color:inherit;font:inherit}
-#connection:not(.failed) .connectionBadge{order:1;width:140px;height:4px;margin-top:16px;border:0;border-radius:2px;background:#27272a;overflow:hidden}
+#connection:not(.failed) .connectionBadge{order:1;justify-items:start;width:140px;height:4px;margin-top:16px;border:0;border-radius:2px;background:#27272a;overflow:hidden}
 #connection:not(.failed) .spinner{width:45%;height:100%;border:0;border-radius:2px;background:#35c493;animation:slide 1.2s ease-in-out infinite alternate}
 @keyframes slide{from{translate:0}to{translate:122%}}
 </style>
@@ -32,6 +32,7 @@ body{margin:0;background:#09090b}
 button{margin-top:12px;padding:8px 16px;border:0;border-radius:6px;background:#0b7a57;color:#fff;font:600 15px system-ui,sans-serif}
 a{position:fixed;bottom:16px;color:#a1a1aa;font:12px system-ui,sans-serif}
 @media (orientation:landscape){a{right:16px}}
+@media (max-height:360px){.error img{display:none}} /* a long message on a small phone */
 </style>
 <script src="wasm_exec.js"></script>
 <script src="boot.js"></script>
@@ -39,7 +40,7 @@ a{position:fixed;bottom:16px;color:#a1a1aa;font:12px system-ui,sans-serif}
 Object.assign(messages, {
   none: 'The link is missing. Ask the person you want to help for the link from Tail Assist.',
   link: 'This link is not valid. Copy it again, or ask for a new one.',
-  offline: 'Can’t reach this computer. It may be offline, or Tail Assist was closed there. Ask for a new link.',
+  offline: 'Can’t reach this computer. The link may have expired or been replaced, Tail Assist may be closed, or the computer may be offline. Ask for a new link.',
   host: 'Tail Assist is not responding. The computer is online. Ask for a new link if this stays.',
   path: 'No connection for the video. No direct one opened, and this browser cannot use the relay instead. Use a current Chrome, Edge or Safari, or try another network.',
   both: 'No connection for the video. No direct one opened, and the one over the relay failed too. Try again, or try another network.',
@@ -49,5 +50,5 @@ const title = Object.getOwnPropertyDescriptor(Document.prototype, 'title');
 Object.defineProperty(document, 'title', { ...title, set(text) { title.set.call(document, text.replace(/TailRemote$/, 'Tail Assist')); } });
 </script>
 </head>
-<body><main id="connection" role="status"><div class="connectionCard"><div class="connectionBrand"><img src="assist/icon.svg" alt=""><span id="heading">Tail Assist</span></div><p id="status">Connecting…</p><div class="connectionBadge"><div class="spinner"></div></div><button id="retry" hidden onclick="location.reload()">Try again</button></div><a href="https://github.com/phenome/tailremote">Source code</a></main></body>
+<body><main id="connection" role="status"><div class="connectionCard"><div class="connectionBrand"><img src="assist/icon.svg" alt=""><span id="heading">Tail Assist</span></div><p id="status">&nbsp;</p><div class="connectionBadge"><div class="spinner"></div></div><button id="retry" hidden onclick="location.reload()"></button></div><a href="https://github.com/phenome/tailremote"></a></main></body>
 </html>
