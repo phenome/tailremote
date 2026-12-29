@@ -118,7 +118,7 @@ async function boot() {
     const start = performance.now();
     return tunnel(...args).finally(() => clearInterval(check)).then((res) => {
       const [, ended] = res.headers?.find(([name]) => name === 'Tailcat-Ended') || [];
-      if (ended) return new Promise(() => leave(ended)); // Tail Assist's link, nothing else answers
+      if (ended) return new Promise(() => leave(ended === 'expired' ? 'expired' : 'ended')); // Tail Assist's link, nothing else answers
       roundTrip = Math.min(roundTrip, performance.now() - start);
       if (res.status === 502 && new TextDecoder().decode(res.body).includes('TailRemote is not responding')) missed('host'); // the helper's own text
       else lost = 0;
@@ -127,8 +127,9 @@ async function boot() {
     }, (e) => { missed(e.message); throw e; });
   };
   let index;
-  try { index = await request('GET', '/', []); } catch (e) { return fail(e.message in messages ? e.message : 'host'); }
+  try { index = await request('GET', '/', []); } catch (e) { return fail(['relay', 'offline'].includes(e.message) ? e.message : 'host'); }
   if (index.status !== 200) return fail('host');
+  await translated; // needs this page's elements, which the app replaces
 
   // The app's own files, requested by the document itself.
   navigator.serviceWorker.onmessage = ({ data, ports: [port] }) =>
@@ -292,7 +293,6 @@ async function boot() {
     display(a.pathname);
     window.open(home);
   });
-  await translated;
   document.write(new TextDecoder().decode(index.body).replace(/<link rel="manifest"[^>]*>/, '')
     .replaceAll('"/icon', '"icon').replaceAll('>TailRemote<', `>${product}<`)
     .replace(/ data-i18n="conn.connecting">[^<]*/, () => '>' + messages.connecting).replace('</head>', () => look + '</head>'));
