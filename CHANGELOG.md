@@ -16,6 +16,7 @@ Each release section is the single source of truth for GitHub Release notes (ext
 
 ### Fixes
 - **More connections work without a relay**: The host offers every public address of a network with two Internet providers, keeps the browser's address that answered, and says why a connection failed.
+- **Relayed video**: The picture no longer freezes for good when the browser's video encoder stops. A browser whose encoder does not work at all now says that it cannot use the relay.
 - **Mouse cursor on Hyprland**: Viewing a virtual display no longer hides the cursor on the physical monitors.
 - **Updates from the browser on Linux**: The update no longer stops at `sudo` when the host runs in the background. Over Tailcat, an update ends the link unless it is a stable one.
 - **Update check on Linux**: The window no longer says "Up to date" when the check failed or has not run yet.
