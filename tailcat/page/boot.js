@@ -75,7 +75,7 @@ async function boot() {
   } catch { return fail('storage'); }
   if (error) return fail(error);
   if (!link) return fail('none');
-  if (!navigator.serviceWorker || !window.navigation || !window.RTCPeerConnection) return fail('browser');
+  if (!navigator.serviceWorker || !window.navigation || !window.RTCPeerConnection || !window.WebAssembly) return fail('browser');
   let relay;
   try {
     const go = new Go();
@@ -92,7 +92,7 @@ async function boot() {
     go.run(instance);
     relay = module;
     await controlled;
-  } catch (e) { return fail({ TypeError: 'load', start: 'start' }[e.name] || 'browser'); } // a failed download is a TypeError
+  } catch (e) { return fail({ start: 'start', SecurityError: 'browser' }[e.name] || 'load'); }
   // request(method, path, headers, bodySize, nextBodyChunk, signal, onmessage)
   const tunnel = tailcatOpen(link);
   if (!tunnel) return fail('link');
@@ -132,8 +132,12 @@ async function boot() {
   await translated; // needs this page's elements, which the app replaces
 
   // The app's own files, requested by the document itself.
+  let reason = 'host';
   navigator.serviceWorker.onmessage = ({ data, ports: [port] }) =>
-    request('GET', data, []).then((res) => port.postMessage(res), () => port.postMessage(null));
+    request('GET', data, []).then((res) => port.postMessage(res), (e) => {
+      if (['relay', 'offline'].includes(e.message)) reason = e.message;
+      port.postMessage(null);
+    });
 
   // API requests skip the service worker, which cannot outlive the page's exit
   // requests or report upload progress.
@@ -268,6 +272,7 @@ async function boot() {
     location.reload();
   });
   document.open(); // drops the window's listeners
+  window.addEventListener('error', ({ target }) => target.type === 'module' && leave(reason), true); // the app cannot start, nor say so
   window.addEventListener('hashchange', () => location.reload());
   window.addEventListener('popstate', () => display(history.state));
   // The browser would ask this page's own server for a file from the host.

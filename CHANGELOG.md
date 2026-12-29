@@ -9,7 +9,7 @@ Each release section is the single source of truth for GitHub Release notes (ext
 - **Several people with one link**: The page now says if someone else is connected to Tail Assist, if the session was ended on the computer, or if the link has expired.
 - **Languages**: The page now uses the first language of your browser which it has: English, Chinese, French, German, Italian, Japanese, Korean, Portuguese, Russian or Spanish. The viewer gets its language from the page too, not from upstream's server.
 
-## v2.4.0.1 (2026-12-26)
+## v2.4.0.1 (2026-12-29)
 
 > First release of the [phenome/tailremote](https://github.com/phenome/tailremote) fork: upstream's TailRemote v2.4.0 with a Tailcat link. The last number counts the fork's own releases. The fork looks for updates in its own releases.
 
@@ -30,7 +30,7 @@ Each release section is the single source of truth for GitHub Release notes (ext
 - **Licences**: The files now include the licences of xxhash and Snappy, which the Tailcat helper and the page contain.
 
 ### Install
-- **macOS 13 or later, Apple Silicon**: Open `TailRemote-arm64.dmg` and drag TailRemote to Applications. Apple has not checked this app, so macOS blocks the first start. Open **System Settings > Privacy & Security**, scroll down and choose **Open Anyway**. Then allow **Screen Recording** and **Accessibility**. After each update, macOS asks for both again: if TailRemote is already in the list, remove it there first.
+- **macOS 13 or later, Apple Silicon**: Open `TailRemote-arm64.dmg` and drag TailRemote to Applications. The app is not signed with an Apple developer certificate and Apple has not checked it, so macOS warns and blocks the first start. Open it once and close the warning. Then open **System Settings > Privacy & Security**, scroll down and choose **Open Anyway**. After that, allow **Screen Recording** and **Accessibility**. After each update, macOS asks for both again: if TailRemote is already in the list, remove it there first.
 - **Arch Linux, Omarchy (x86_64)**: `sudo pacman -U tailremote-x86_64.pkg.tar.zst`, then `tailremote`.
 - **Ubuntu 24.04 or later, Debian 13 or later (amd64, arm64)**: `sudo apt install ./tailremote-amd64.deb` or `./tailremote-arm64.deb`, then `tailremote`.
 - `SHA256SUMS.txt` has the checksums of all files.
