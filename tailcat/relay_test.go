@@ -263,6 +263,24 @@ func TestRelay(t *testing.T) {
 	t.Error("the relay still runs")
 }
 
+func TestArrival(t *testing.T) {
+	var s stream
+	start := time.Now()
+	for i, x := range []struct{ sent, now, want int }{ // milliseconds
+		{0, 30, 30},
+		{16, 46, 46},
+		{32, 182, 112}, // 120 ms late
+		{48, 183, 178},
+		{64, 184, 184}, // the whole delay is reported
+		{1064, 1094, 1094},
+	} {
+		ms := func(n int) time.Time { return start.Add(time.Duration(n) * time.Millisecond) }
+		if got := s.arrival(ms(x.sent), ms(x.now)); !got.Equal(ms(x.want)) {
+			t.Errorf("frame %d: %v, not %d ms", i, got.Sub(start), x.want)
+		}
+	}
+}
+
 func TestRelayRefuses(t *testing.T) {
 	proxy := proxyTo(t, func(w http.ResponseWriter, r *http.Request) { sendError(w, http.StatusConflict, "host's own error") })
 	valid, _ := json.Marshal(map[string]string{"sdp": h264Offer})
