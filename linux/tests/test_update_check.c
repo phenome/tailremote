@@ -1,4 +1,5 @@
 #include "host/tr_update.h"
+#include "panel/tr_panel_state.h"
 #include "tr_json.h"
 
 #include <arpa/inet.h>
@@ -743,6 +744,46 @@ static void test_http_update_contract(const char *host_bin) {
     cleanup_http_contract();
 }
 
+/* Without an answer from the update server, the status must say so */
+static void test_failed_check(const char *host_bin) {
+    char tmpdir[] = "/tmp/tr-update-failed-XXXXXX", settings_path[64], port_str[16], upd_url[64];
+    CHECK(mkdtemp(tmpdir) != NULL);
+    snprintf(settings_path, sizeof(settings_path), "%s/settings.json", tmpdir);
+    uint16_t port = bind_ephemeral_port(NULL);
+    snprintf(port_str, sizeof(port_str), "%u", (unsigned)port);
+    snprintf(upd_url, sizeof(upd_url), "http://127.0.0.1:%u/latest.json", (unsigned)bind_ephemeral_port(NULL));
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (pid == 0) {
+        int devnull = open("/dev/null", O_RDWR);
+        if (devnull >= 0) { dup2(devnull, STDOUT_FILENO); dup2(devnull, STDERR_FILENO); close(devnull); }
+        setenv("TAILREMOTE_UPDATE_URL", upd_url, 1);
+        setenv("TAILREMOTE_SETTINGS_PATH", settings_path, 1);
+        setenv("XDG_RUNTIME_DIR", tmpdir, 1);
+        unsetenv("WAYLAND_DISPLAY");
+        unsetenv("HYPRLAND_INSTANCE_SIGNATURE");
+        execl(host_bin, host_bin, "up", "--direct", "--port", port_str, "--token", "TEST12", "--no-serve", (char *)NULL);
+        _exit(127);
+    }
+    char resp[8192] = "";
+    const char *body = NULL;
+    bool failed = false;
+    for (int i = 0; i < 200 && !failed; ++i) {
+        failed = http_req(port, "GET", "/api/status", NULL, "TEST12", NULL, resp, sizeof(resp), &body) == 200 &&
+                 strstr(body, "\"check\":\"failed\"") != NULL;
+        nap_ms(50);
+    }
+    kill(pid, SIGTERM);
+    (void)waitpid(pid, NULL, 0);
+    static const char *const kFiles[] = { "settings.json", "settings.json.lock", "local.key", "local.key.lock" };
+    for (size_t i = 0; i < sizeof(kFiles) / sizeof(kFiles[0]); ++i) {
+        snprintf(settings_path, sizeof(settings_path), "%s/%s", tmpdir, kFiles[i]);
+        (void)unlink(settings_path);
+    }
+    (void)rmdir(tmpdir);
+    CHECK(failed);
+}
+
 static void test_notes_i18n(void) {
     static const char *const k_vars[3] = { "LC_ALL", "LC_MESSAGES", "LANG" };
     char *saved[3] = {0};
@@ -783,6 +824,18 @@ static void test_notes_i18n(void) {
     }
 }
 
+static void test_update_text(void) {
+    static tr_panel_state_t st;
+    const char *texts[][2] = { { "ok", "Up to date" }, { "failed", "Could not check for updates" },
+                               { "none", "Not checked for updates yet" }, { "", "Restart the host to check for updates" } };
+    CHECK(strcmp(tr_panel_update_text(&st), "Start the host to check for updates") == 0);
+    st.host_running = true;
+    for (int i = 0; i < 4; ++i) {
+        strcpy(st.update_check, texts[i][0]);
+        CHECK(strcmp(tr_panel_update_text(&st), texts[i][1]) == 0);
+    }
+}
+
 extern int test_update_platform_contracts(void);
 
 int main(int argc, char **argv) {
@@ -790,11 +843,13 @@ int main(int argc, char **argv) {
     test_manifest_parsing();
     test_notes_i18n();
     test_command_formatting();
+    test_update_text();
     g_checks += test_update_platform_contracts();
     test_fetch_cancellation();
     test_advancing_manifest_refresh();
     if (argc > 1 && argv[1][0]) {
         test_http_update_contract(argv[1]);
+        test_failed_check(argv[1]);
     }
     printf("[test_update_check] PASS (%d checks)\n", g_checks);
     return 0;
