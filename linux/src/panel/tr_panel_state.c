@@ -27,7 +27,8 @@ int64_t tr_panel_monotonic_ms(void) {
 static void update_qr_cache(tr_panel_state_t *st) {
     st->tailcat_qr_valid = st->tailcat_url[0] &&
         miniqr_encode((const uint8_t *)st->tailcat_url, strlen(st->tailcat_url), st->tailcat_qr_buf);
-    if (!st->url[0]) {
+    /* Without Tailscale it is this computer's own address, of no use on a phone */
+    if (!st->url[0] || strncmp(st->url, "http://127.0.0.1", 16) == 0) {
         st->qr_valid = false;
         st->qr_url[0] = '\0';
         return;
@@ -390,7 +391,7 @@ static bool fetch_local_status_port(uint16_t port, tr_panel_state_t *st) {
             snprintf(st->tailcat_error, sizeof(st->tailcat_error), "%s",
                      status == 401                ? "Not shown while running with --direct"
                      : err == TR_CLI_HTTP_TIMEOUT ? "The TailRemote host did not answer"
-                                                  : "The TailRemote host sent an invalid status");
+                                                  : "The program on TailRemote's port gives no status");
         }
         return false;
     }

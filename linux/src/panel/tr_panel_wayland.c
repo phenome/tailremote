@@ -233,6 +233,8 @@ static void *refresh_worker_main(void *arg) {
             tr_panel_refresh_live_state(snap, job->host_port, job->fuzz_mode);
             if (start && err == TR_CLI_HTTP_NOT_RUNNING && !atomic_load(&p->start_cancel)) {
                 memcpy(p->start_error, why, sizeof(why));
+            } else if (err != TR_CLI_HTTP_OK && err != TR_CLI_HTTP_NOT_RUNNING && !snap->host_running) {
+                tr_cli_port_taken(job->host_port, p->start_error, sizeof(p->start_error));
             }
         }
         p->start_host = false;

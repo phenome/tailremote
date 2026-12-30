@@ -100,6 +100,11 @@ bool tr_cli_service_exited(char *why, size_t cap) {
     return true;
 }
 
+void tr_cli_port_taken(uint16_t port, char *msg, size_t cap) {
+    snprintf(msg, cap, "Port %u is in use, but does not give TailRemote's status. If it is TailRemote, "
+             "run `tailremote stop`. If not, close the other program.", (unsigned)port);
+}
+
 static bool status_is_ready(const tr_jv_t *status) {
     if (!status) return false;
     const tr_jv_t *tailcat = tr_jv_get(status, "tailcat");
@@ -145,8 +150,9 @@ int tr_cli_cmd_start(int argc, char **argv) {
     tr_jv_t *existing = tr_cli_fetch_status(port, &err);
     bool restart = existing != NULL;
     if (!existing && err != TR_CLI_HTTP_NOT_RUNNING) { /* it may have a stable link */
-        return tr_cli_fail("TailRemote or another program uses the port, but does not give its status. "
-                           "If it is TailRemote, run `tailremote stop` first.");
+        char msg[192];
+        tr_cli_port_taken(port, msg, sizeof(msg));
+        return tr_cli_fail(msg);
     }
     if (existing) {
         bool done = link_is_stable(existing) == stable;
@@ -332,9 +338,10 @@ static bool match_tailremote_host_cmdline(int pid_num, const char *buf, size_t l
     return proc_port == target_port;
 }
 
-static bool stop_running_up_instances(uint16_t target_port) {
+/* 0: there was none, 1: stopped, -1: one does not end */
+static int stop_running_up_instances(uint16_t target_port) {
     DIR *dir = opendir("/proc");
-    if (!dir) return false;
+    if (!dir) return 0;
 
     pid_t self_pid = getpid();
     uid_t my_uid = geteuid();
@@ -376,20 +383,20 @@ static bool stop_running_up_instances(uint16_t target_port) {
     }
     closedir(dir);
 
-    if (pid_count == 0) return false;
+    if (pid_count == 0) return 0;
 
-    for (int wait_i = 0; wait_i < 100; ++wait_i) {
+    for (int wait_i = 0; wait_i < 120; ++wait_i) {
         bool any_alive = false;
         for (size_t i = 0; i < pid_count; ++i) {
-            if (kill(pids[i], 0) == 0 || errno != ESRCH) {
+            if (pid_matches_tailremote_exe((int)pids[i], &self_exe_st, has_self_exe)) {
                 any_alive = true;
-                break;
+                if (wait_i == 100) (void)kill(pids[i], SIGKILL); /* after 5 s, as systemd does */
             }
         }
-        if (!any_alive) break;
+        if (!any_alive) return 1;
         sleep_ms(50);
     }
-    return true;
+    return -1;
 }
 
 int tr_cli_cmd_stop(int argc, char **argv) {
@@ -433,9 +440,9 @@ int tr_cli_cmd_stop(int argc, char **argv) {
         stopped = true;
     }
 
-    if (stop_running_up_instances(port)) {
-        stopped = true;
-    }
+    int others = stop_running_up_instances(port);
+    if (others < 0) return tr_cli_fail("TailRemote does not end.");
+    if (others > 0) stopped = true;
 
     printf("%s\n", stopped ? "Stopped TailRemote." : "TailRemote is not running.");
     return 0;

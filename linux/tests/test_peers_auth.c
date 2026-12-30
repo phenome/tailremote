@@ -346,6 +346,22 @@ static void test_tailcat(tr_host_t *host, const char *dir, uint16_t main_port) {
     assert(strstr(reply_with(port, "/api/status", "X-TailRemote-Tailcat", secret).body, "198.51.100.9") == NULL);
     host->sessions[0] = NULL;
 
+    /* A link is not enough to unlock the desktop, but the LAN token is */
+    host->can_unlock = true;
+    assert(strstr(reply_with(lan, "/api/status", "Cookie", "tr_auth=A3K9M7").body, "\"canUnlock\":true") != NULL);
+    http_reply_t locked = reply_with(port, "/api/status", "X-TailRemote-Tailcat", secret);
+    assert(strstr(locked.body, "\"canUnlock\":false") != NULL && strstr(locked.body, "\"remoteUnlock\":false") != NULL);
+    host->can_unlock = false;
+    char unlock[320];
+    for (int i = 0; i < 2; ++i) {
+        uint16_t to = i ? lan : port;
+        snprintf(unlock, sizeof(unlock), "POST /api/unlock HTTP/1.1\r\nHost: 127.0.0.1:%u\r\n"
+                 "Origin: http://127.0.0.1:%u\r\n%s%s\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                 (unsigned)to, (unsigned)to, i ? "Cookie: tr_auth=" : "X-TailRemote-Tailcat: ", i ? "A3K9M7" : secret);
+        locked = send_http(to, unlock);
+        assert(locked.status == (i ? 200 : 403) && (i || strstr(locked.body, "unlock-unavailable") != NULL));
+    }
+
     /* The link outlives a helper which dies, but not a rotation or a new host */
     FILE *f = fopen(pid, "r");
     int helper_pid = 0;

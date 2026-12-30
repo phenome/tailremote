@@ -314,7 +314,7 @@ class MacOSReleaseContractTest(unittest.TestCase):
 
         build_step = _extract_step_block(yml, "Build and package macOS app")
         self.assertIn("APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}", build_step)
-        self.assertIn("run: ./macos/release.sh", build_step)
+        self.assertIn("set -o pipefail\n          ./macos/release.sh | tee", build_step)
         self.assertIn("name: macos-arm64\n          if-no-files-found: error", yml)
 
 

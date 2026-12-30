@@ -541,7 +541,7 @@ static void test_direct_live_and_stop_up(const char *bin, const char *settings_p
     CHECK(waitpid(spoof, &wst, 0) == spoof);
     g_clean.child_pid = 0;
 
-    if (!tcp_port_open(7442)) {
+    for (int hung = 0; hung < 2 && !tcp_port_open(7442); ++hung) {
         pid_t noarg = fork();
         CHECK(noarg >= 0);
         if (noarg == 0) {
@@ -563,13 +563,14 @@ static void test_direct_live_and_stop_up(const char *bin, const char *settings_p
             nap_ms(25);
         }
         CHECK(noarg_up);
+        if (hung) CHECK(kill(noarg, SIGSTOP) == 0); /* it does not react to SIGTERM */
         const char *env_def[] = { env_settings, "TAILREMOTE_HOST_PORT", env_path, NULL };
         run_cli(bin, a_stop, env_def, &r);
         CHECK(r.exit_code == 0);
         CHECK(strstr(r.out, "Stopped TailRemote.") != NULL);
         CHECK(waitpid(noarg, &wst, 0) == noarg);
         g_clean.child_pid = 0;
-        CHECK(WIFEXITED(wst) && WEXITSTATUS(wst) == 0);
+        CHECK(hung ? WIFSIGNALED(wst) && WTERMSIG(wst) == SIGKILL : WIFEXITED(wst) && WEXITSTATUS(wst) == 0);
         CHECK(!tcp_port_open(7442));
     }
 }
@@ -690,10 +691,10 @@ static void test_start_link_choice(const char *bin, const char *settings_path, c
         bool env_blocked;
         const char *err; /* NULL: succeeds */
     } cases[] = {
-        { plain, "401 Unauthorized", "{}", ignores, false, "does not give its status" },
-        { plain, NULL, "not JSON", ignores, false, "does not give its status" },
-        { plain, NULL, NULL, ignores, false, "does not give its status" }, /* no answer */
-        { with_stable, "401 Unauthorized", "{}", ignores, false, "does not give its status" },
+        { plain, "401 Unauthorized", "{}", ignores, false, "is in use, but does not give TailRemote's status" },
+        { plain, NULL, "not JSON", ignores, false, "is in use, but does not give TailRemote's status" },
+        { plain, NULL, NULL, ignores, false, "is in use, but does not give TailRemote's status" }, /* no answer */
+        { with_stable, "401 Unauthorized", "{}", ignores, false, "is in use, but does not give TailRemote's status" },
         { plain, NULL, stable, idle, false, "Run `tailremote stop` first" },
         { with_stable, NULL, not_stable, idle, false, "Run `tailremote stop` first" },
         { with_stable, NULL, stable, idle, false, NULL },
@@ -741,6 +742,7 @@ static void test_start_link_choice(const char *bin, const char *settings_path, c
             fprintf(stderr, "FAIL start case %zu: exit %d, %s\n", i, r.exit_code, r.err);
             exit(1);
         }
+        if (strstr(r.err, "is in use")) CHECK(strstr(r.err, strrchr(env_port, '=') + 1) != NULL);
         CHECK(!cases[i].err || !strstr(strstr(r.err, "Error: ") + 1, "Error: ")); /* it stops there */
         CHECK(access(env_file, F_OK) == 0);
         CHECK(access(key_file, F_OK) == 0 || (cases[i].env_blocked && cases[i].args == plain));

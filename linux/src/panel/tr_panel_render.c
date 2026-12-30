@@ -580,16 +580,23 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, double scale_x, double scal
     /* 8. Subtle toast overlay if active */
     if (st->toast_text[0] && now_ms < st->toast_until_ms) {
         double tw = 0.0, th = 0.0;
-        tr_panel_measure_text(g, cr, st->toast_text, &f_pill, 400.0, &tw, &th);
+        tr_panel_measure_text(g, cr, st->toast_text, &f_pill, 0.0, &tw, &th);
+        int lines = tw > 400.0 ? (int)(tw / 360.0) + 1 : 1; /* the reason why the host did not start is long */
+        if (lines > 1) tw = 400.0;
         double box_w = tw + 24.0;
-        double box_h = 28.0;
+        double box_h = 12.0 + th * lines;
+        if (box_h < 28.0) box_h = 28.0;
         double box_x = l->content_x + (l->content_w - box_w) * 0.5;
         double box_y = l->footer.y - box_h - 10.0;
         tr_panel_fill_stroke_rounded_rect(g, cr, box_x, box_y, box_w, box_h, 14.0,
                                           pal->fg, tr_panel_rgba_make(0, 0, 0, 0), 0.0);
         tr_text_style_t f_toast = f_pill;
         f_toast.align = TR_PANGO_ALIGN_CENTER;
-        tr_panel_draw_text_box(g, cr, st->toast_text, box_x, box_y, box_w, box_h, &f_toast, pal->bg);
+        if (lines > 1) {
+            tr_panel_draw_wrapped_text(g, cr, st->toast_text, box_x + 12.0, box_y + 6.0, tw, box_h - 6.0, &f_toast, pal->bg);
+        } else {
+            tr_panel_draw_text_box(g, cr, st->toast_text, box_x, box_y, box_w, box_h, &f_toast, pal->bg);
+        }
     }
 
     /* 9. In-panel Update Available modal sheet */

@@ -559,6 +559,10 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
     }
 
     if (strcmp(req->method, "POST") == 0 && strcmp(req->path, "/api/unlock") == 0) {
+        if (tr_host_is_tailcat_request(host, req, NULL)) { /* a link must not be enough to try passwords */
+            tailhttp_send_error(conn, 403, "Unlock this desktop on the host.", "unlock-unavailable", false);
+            return;
+        }
         tr_host_handle_unlock(host, conn, req);
         return;
     }
