@@ -1,10 +1,10 @@
+#include "cli/tr_cli.h"
 #include "tr_capture.h"
 #include "tr_encoder.h"
 #include "host/tr_host.h"
 #include "tr_json.h"
 #include "tr_omarchy.h"
 #include "panel/tr_panel.h"
-#include "tr_service.h"
 #include "tr_settings.h"
 #include "tr_tailscale.h"
 #include "tr_tray.h"
@@ -65,32 +65,41 @@ static void print_help(void) {
     printf(
         "TailRemote %s (Linux / Omarchy native host)\n\n"
         "Usage:\n"
-        "  tailremote                  Open the Hub UI and start the host (or 'up' when headless)\n"
-        "  tailremote panel [options]  Open the native Wayland / Omarchy Hub UI\n"
-        "  tailremote start [options]  Start the host in the background and wait until ready\n"
-        "  tailremote stop             Stop the host in the background\n"
-        "  tailremote up [options]     Run the host in this terminal\n"
-        "  tailremote status           Show Tailscale, display, encoder, and Omarchy status\n"
-        "  tailremote --version, -v    Print version\n"
-        "  tailremote --help, -h       Show this help\n\n"
+        "  tailremote                         Open the Hub UI and start the host (or 'up' when headless)\n"
+        "  tailremote start [--stable-link]   Start tailremote-host.service and wait until ready.\n"
+        "                                     --stable-link keeps the same Tailcat link each time\n"
+        "                                     the host starts; without it the link is new again\n"
+        "  tailremote stop                    Stop the running TailRemote host\n"
+        "  tailremote status                  Show host status, URL, displays, and diagnostics\n"
+        "  tailremote direct on [--port N]    Enable Direct Network (LAN / VPN) listener\n"
+        "  tailremote direct off              Disable Direct Network listener\n"
+        "  tailremote direct rotate-token     Replace the Direct Network token and Tailcat link\n"
+        "  tailremote direct port <N>         Set Direct Network listener port\n"
+        "  tailremote direct status           Show Direct Network status and share URLs\n"
+        "  tailremote direct token            Print the Direct Network access token\n"
+        "  tailremote update [--check]        Check for updates and install if available\n"
+        "  tailremote wake <peer|mac> [--broadcast <ip>]\n"
+        "                                     Send Wake-on-LAN packet to an offline peer or MAC\n"
+        "  tailremote panel [options]         Open the native Wayland / Omarchy Hub UI\n"
+        "  tailremote up [options]            Run the TailRemote host server in the foreground\n"
+        "  tailremote --version, -v           Print version\n"
+        "  tailremote --help, -h              Show this help\n\n"
         "Options for 'panel':\n"
-        "  --port <N>                  Local host HTTP port to query (default: 7442)\n"
-        "  --theme <colors.toml>       Override Omarchy theme palette file\n"
-        "  --render-preview <out.png>  Render headless 2x HiDPI PNG screenshot and exit\n"
-        "  --scale <1..4>              Scale factor for --render-preview (default: 2)\n\n"
-        "Options for 'start':\n"
-        "  --stable-link               Keep the same Tailcat link each time the host starts.\n"
-        "                              Without this option it is new again each time\n\n"
+        "  --port <N>                         Local host HTTP port to query (default: 7442)\n"
+        "  --theme <colors.toml>              Override Omarchy theme palette file\n"
+        "  --render-preview <out.png>         Render headless 2x HiDPI PNG screenshot and exit\n"
+        "  --scale <1..4>                     Scale factor for --render-preview (default: 2)\n\n"
         "Options for 'up':\n"
-        "  --port <N>                  Local HTTP listen port (default: 7442)\n"
-        "  --https-port <N>            Tailscale Serve HTTPS port (default: 7443)\n"
-        "  --web-dir <DIR>             Path to web/ static assets\n"
-        "  --headless                  Create a headless Hyprland output if no display exists\n"
-        "  --direct                    Direct Network mode (0.0.0.0 + session token auth)\n"
-        "  --token <TOKEN>             Custom token for --direct mode\n"
-        "  --no-serve                  Do not run 'tailscale serve --bg'\n"
-        "  --allow-local               Allow WebRTC offers from 127.0.0.1 (testing)\n"
-        "  --stable-link               Keep the same Tailcat link across restarts\n",
+        "  --port <N>                         Local HTTP listen port (default: 7442)\n"
+        "  --https-port <N>                   Tailscale Serve HTTPS port (default: 7443)\n"
+        "  --web-dir <DIR>                    Path to web/ static assets\n"
+        "  --headless                         Create a headless Hyprland output if no display exists\n"
+        "  --direct                           Direct Network mode (0.0.0.0 + session token auth)\n"
+        "  --token <TOKEN>                    Custom token for --direct mode\n"
+        "  --no-serve                         Do not run 'tailscale serve --bg'\n"
+        "  --allow-local                      Allow WebRTC offers from 127.0.0.1 (testing)\n"
+        "  --stable-link                      Keep the same Tailcat link across restarts\n\n"
+        "Troubleshooting & agent guide: https://tailremote.com/SKILL.md\n",
         TAILREMOTE_VERSION);
 }
 
@@ -372,13 +381,7 @@ static int cmd_status(int argc, char **argv) {
         printf("Direct:     disabled\n");
     }
 
-    const tr_jv_t *tailcat = tr_jv_get(root, "tailcat");
-    const char *tc_url = tr_jv_str(tr_jv_get(tailcat, "url"), "");
-    const char *tc_err = tr_jv_str(tr_jv_get(tailcat, "error"), "");
-    printf("Tailcat:    %s\n", !tailcat    ? "Restart the host to enable Tailcat"
-                              : tc_url[0] ? tc_url
-                              : tc_err[0] ? tc_err
-                                          : "Starting…");
+    tr_cli_print_tailcat(root);
 
     const tr_jv_t *displays = tr_jv_get(root, "displays");
     size_t disp_count = tr_jv_is_arr(displays) ? tr_jv_len(displays) : 0;
@@ -419,7 +422,7 @@ static int cmd_status(int argc, char **argv) {
             }
         }
     } else {
-        printf("Displays:   none, so viewers get no picture. Has systemd no WAYLAND_DISPLAY? See linux/README.md\n");
+        printf("Displays:   none\n");
     }
 
     const tr_jv_t *sessions = tr_jv_get(root, "sessions");
@@ -618,35 +621,6 @@ static int cmd_up(int argc, char **argv) {
     return 0;
 }
 
-static int cmd_start(int argc, char **argv) {
-    tr_link_t link = TR_LINK_NEW;
-    for (int i = 0; i < argc; ++i) {
-        if (strcmp(argv[i], "--stable-link") == 0) {
-            link = TR_LINK_STABLE;
-        } else {
-            fprintf(stderr, "Unknown option: %s\n", argv[i]);
-            return 1;
-        }
-    }
-    char err[512];
-    if (!tr_service_start(link, NULL, err, sizeof(err))) {
-        fprintf(stderr, "Error: %s\n", err);
-        return 1;
-    }
-    return cmd_status(0, NULL);
-}
-
-static int cmd_stop(void) {
-    char err[512];
-    int stopped = tr_service_stop(err, sizeof(err));
-    if (stopped < 0) {
-        fprintf(stderr, "Error: %s\n", err);
-        return 1;
-    }
-    puts(stopped ? "Stopped TailRemote." : "TailRemote is not running.");
-    return 0;
-}
-
 static int cmd_panel(int argc, char **argv) {
     tr_panel_config_t cfg;
     memset(&cfg, 0, sizeof(cfg));
@@ -729,18 +703,27 @@ int main(int argc, char **argv) {
         printf("tailremote %s (%s)\n", TAILREMOTE_VERSION, detect_platform_tag(NULL));
         return 0;
     }
-    if (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0) {
+    if (strcmp(argv[1], "help") == 0 || strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0) {
         print_help();
         return 0;
+    }
+    if (strcmp(argv[1], "start") == 0) {
+        return tr_cli_cmd_start(argc - 2, argv + 2);
+    }
+    if (strcmp(argv[1], "stop") == 0) {
+        return tr_cli_cmd_stop(argc - 2, argv + 2);
     }
     if (strcmp(argv[1], "status") == 0) {
         return cmd_status(argc - 2, argv + 2);
     }
-    if (strcmp(argv[1], "start") == 0) {
-        return cmd_start(argc - 2, argv + 2);
+    if (strcmp(argv[1], "direct") == 0) {
+        return tr_cli_cmd_direct(argc - 2, argv + 2);
     }
-    if (strcmp(argv[1], "stop") == 0) {
-        return cmd_stop();
+    if (strcmp(argv[1], "update") == 0) {
+        return tr_cli_cmd_update(argc - 2, argv + 2);
+    }
+    if (strcmp(argv[1], "wake") == 0) {
+        return tr_cli_cmd_wake(argc - 2, argv + 2);
     }
     if (strcmp(argv[1], "panel") == 0) {
         return cmd_panel(argc - 2, argv + 2);
@@ -751,7 +734,7 @@ int main(int argc, char **argv) {
     if (strcmp(argv[1], "up") == 0) {
         return cmd_up(argc - 2, argv + 2);
     }
-    fprintf(stderr, "Unknown command: %s\n\n", argv[1]);
+    fprintf(stderr, "Error: Unknown command: %s\n\n", argv[1]);
     print_help();
-    return 1;
+    return 2;
 }

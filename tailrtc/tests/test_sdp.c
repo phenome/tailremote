@@ -381,6 +381,11 @@ int main(void)
     CHECK(offer.has_video == 1 && strcmp(offer.video_mid, "0") == 0);
     CHECK(offer.has_application == 1 && strcmp(offer.app_mid, "1") == 0 && offer.sctp_port == 5000);
     CHECK(offer.has_audio == 1 && strcmp(offer.audio_mid, "2") == 0 && offer.audio_pt == 111 && offer.audio_stereo == 1);
+    CHECK(offer.relayed == 0);
+    char relayed_offer[4096];
+    snprintf(relayed_offer, sizeof(relayed_offer), "%sa=x-tailremote-relay\r\n", bundle_offer);
+    CHECK(tailrtc_sdp_parse_offer(relayed_offer, &offer) == 0 && offer.relayed == 1);
+    CHECK(tailrtc_sdp_parse_offer(bundle_offer, &offer) == 0 && offer.relayed == 0);
 
     ap.offer = &offer;
     ap.video_ssrc = 0x11112222u;
@@ -392,8 +397,9 @@ int main(void)
     CHECK(tailrtc_sdp_generate_answer(&ap, answer, sizeof(answer)) == 0);
     CHECK(strstr(answer, "o=- 4219847261 3 IN IP4 127.0.0.1\r\n") != NULL);
     CHECK(strstr(answer, "a=group:BUNDLE 0 1 2\r\n") != NULL);
-    CHECK(strstr(answer, "a=msid-semantic: WMS desktop-video desktop-audio\r\n") != NULL);
-    CHECK(strstr(answer, "a=msid:desktop-video ") != NULL && strstr(answer, "a=msid:desktop-audio ") != NULL);
+    CHECK(strstr(answer, "a=msid-semantic: WMS desktop-video\r\n") != NULL);
+    CHECK(strstr(answer, "a=msid:desktop-video screen\r\n") != NULL &&
+          strstr(answer, "a=msid:desktop-audio system-audio\r\n") != NULL);
     CHECK(strstr(answer, "m=application 40123 UDP/DTLS/SCTP webrtc-datachannel\r\n") != NULL);
     CHECK(strstr(answer, "a=sctp-port:5000\r\n") != NULL);
     CHECK(strstr(answer, "a=max-message-size:262144\r\n") != NULL);

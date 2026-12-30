@@ -135,6 +135,13 @@ final class TailcatTests: XCTestCase {
             let status = try await request("/api/status", secret: secret)
             XCTAssertEqual(status.status, 200)
             XCTAssertNil(status.json["tailcat"])
+            XCTAssertNil(status.json["deviceId"])
+            XCTAssertNil(status.json["url"] as? String)
+            XCTAssertNil(status.json["direct"])
+            XCTAssertEqual((status.json["lan"] as? [Any])?.count, 0)
+            let device = try await request("/api/device", secret: secret)
+            XCTAssertNotNil(device.json["name"])
+            XCTAssertNil(device.json["deviceId"])
             for (path, method) in [("/api/peers", "GET"), ("/api/wake", "POST"), ("/api/direct", "POST"), ("/api/tailcat", "POST"), ("/api/update/check", "POST")] {
                 let answer = try await request(path, method, secret: secret)
                 XCTAssertEqual(answer.status, 403, path)
@@ -145,6 +152,8 @@ final class TailcatTests: XCTestCase {
         let viewer = try await request("/api/status", secret: nil, port: lan, cookie: "A3K9M7")
         XCTAssertEqual(viewer.status, 200, "wrong guesses lock no LAN viewer out")
         XCTAssertNil(viewer.json["tailcat"])
+        XCTAssertNotNil(viewer.json["deviceId"])
+        XCTAssertNotNil(viewer.json["direct"])
         let status = await local("/api/status")
         XCTAssertEqual((status.json["tailcat"] as? [String: Any])?["url"] as? String, host.tailcat.url)
     }
@@ -174,14 +183,14 @@ final class TailcatTests: XCTestCase {
         try await server.configureDirect(config)
         _ = try await start()
         let pid = pid_t(try input()[3])!
-        await server.tailcatListener?.changed(.failed(.posix(.ENETDOWN)))
+        await server.tailcatListener?.changed(.failed(.posix(.ENETDOWN)), onListening: {})
         try await wait("reason") { host.tailcat.error?.hasPrefix("port: ") == true }
         XCTAssertNil(host.tailcat.url)
         try await wait("helper gone") { kill(pid, 0) != 0 }
         _ = await rotate()
         XCTAssertNotNil(host.tailcat.error, "not \"starting\"")
         XCTAssertNil(host.directError)
-        await server.directListener?.changed(.failed(.posix(.ENETDOWN)))
+        await server.directListener?.changed(.failed(.posix(.ENETDOWN)), onListening: {})
         try await wait("LAN reason") { host.directError != nil }
     }
 

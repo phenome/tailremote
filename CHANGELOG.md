@@ -9,6 +9,70 @@ Each release section is the single source of truth for GitHub Release notes (ext
 - **Several people with one link**: The page now says if someone else is connected to Tail Assist, if the session was ended on the computer, or if the link has expired.
 - **Languages**: The page now uses the first language of your browser which it has: English, Chinese, French, German, Italian, Japanese, Korean, Portuguese, Russian or Spanish. The viewer gets its language from the page too, not from upstream's server.
 
+## v2.5.1.1 (2026-12-30)
+
+> Upstream's TailRemote [v2.5.0](https://github.com/LewisOrton/tailremote/releases/tag/v2.5.0) and [v2.5.1](https://github.com/LewisOrton/tailremote/releases/tag/v2.5.1) in the [phenome/tailremote](https://github.com/phenome/tailremote) fork, which adds a Tailcat link: your desktop from any network with one link, without Tailscale on the viewing device. Links and settings of v2.4.0.1 stay as they are.
+
+### Highlights
+- **All of upstream's v2.5.0 and v2.5.1**: HDR10 video, chosen automatically in Maxxing mode, less load on Linux computers, a clearer access code card, and many fixes. Without a direct path, a Tailcat link still sends H.264 without HDR.
+- **More commands on Linux**: `tailremote direct`, `tailremote update` and `tailremote wake`, as on macOS and Windows. `tailremote direct rotate-token` replaces the LAN link and the Tailcat link, also while the host is off.
+- **`tailremote stop` on Linux** also ends a host that runs in a terminal.
+
+### Fixes
+- **Smoother over a slow relay**: Without a direct path, a busy picture no longer stops for up to a second when the relay carries less than it needs.
+- **Copy on a Linux computer, use it in the browser**: Text you copy there now reaches the browser's clipboard by itself, and the browser offers to download files you copy. After that, Ctrl+V in the browser pastes this text or these files, until you leave the page.
+- **Less about your computer in a Tailcat session**: The host no longer sends its network adapters' hardware addresses to viewers of a link, nor the permanent ID that upstream's v2.5.1 adds. Its status also leaves out a Mac's Tailscale and LAN addresses, and on Linux those of other viewers. Only the addresses which the direct video path needs are still sent.
+
+### Install
+- **Update from v2.4.0.1**: Use the button in the window or in the browser. An update restarts the host, so a Tailcat link that is not stable ends.
+- **macOS 13 or later, Apple Silicon**: Open `TailRemote-arm64.dmg` and drag TailRemote to Applications. The app is not signed with an Apple developer certificate and Apple has not checked it, so macOS warns and blocks the first start. Open it once and close the warning. Then open **System Settings > Privacy & Security**, scroll down and choose **Open Anyway**. After that, allow **Screen Recording** and **Accessibility**. After each update, macOS asks for both again: if TailRemote is already in the list, remove it there first.
+- **Arch Linux, Omarchy (x86_64)**: `sudo pacman -U tailremote-x86_64.pkg.tar.zst`, then `tailremote`.
+- **Ubuntu 24.04 or later, Debian 13 or later (amd64, arm64)**: `sudo apt install ./tailremote-amd64.deb` or `./tailremote-arm64.deb`, then `tailremote`.
+- `SHA256SUMS.txt` has the checksums of all files.
+
+### Not supported
+- **Windows**: This fork has no Windows version yet. Upstream's has no Tailcat link.
+- **Intel Macs, Arch on ARM, X11, Debian 12 and Ubuntu 22.04.**
+- **Firefox without a direct path**: It cannot use the relay yet, and the page says so. Safari is not tested.
+- **Upstream's native apps** for iPad, Android and Steam with a Tailcat link: not tested. Use a browser.
+
+## v2.5.1 (2026-12-27)
+
+> Native apps for iPad, Android, Desktop & Steam Deck: [tailremote.com/apps](https://tailremote.com/apps/) (feedback: [#179](https://github.com/LewisOrton/tailremote/issues/179)).
+
+### Highlights
+- **Automatic HDR10 in Maxxing mode**: HDR10 is now negotiated automatically when both host display and viewer browser support HEVC Main10, with a live `H.265 HDR` indicator in the Stats HUD (removing the manual HDR toggle).
+- **Smoother LAN audio and lower input latency**: Bounded LAN video keyframe bursts so Opus audio stays uninterrupted alongside 4K video, improved SCTP latency, and improved Windows timer precision.
+- **Cleaner controls**: Removed the Wake-on-LAN device list from the web stream settings panel, simplified desktop panel wake status to `Waking up...`, allowed dragging the Linux panel window from any empty background area, and kept the Diagnostics panel open when clicking the remote screen.
+
+### Fixes
+- **Windows Intel QSV hardware encoding**: Fixed async Media Foundation stream-change handling so Intel QSV hardware H.264 encoders no longer fail startup negotiation and fall back to software encoding (#377).
+- **iPhone paste reliability**: Read plain text directly from clipboard items before falling back so dismissing the iOS paste prompt reliably syncs text to the remote host (#376).
+- **Linux Wayland focus stealing**: Only poll the Wayland clipboard when shared data-control is available so active sessions no longer steal window focus on GNOME and KDE (#365).
+- **Linux GNOME lock screen and first frame**: Automatically wake the idle GNOME shield before starting capture, guide viewers when no desktop session is active, and replay the last cached frame on RTCP PLI/FIR requests (#354, #359).
+- **Linux VA-API compatibility**: Check `DRM_PRIME_2` support before DMA-BUF import to prevent hardware capture failures on unsupported GPU drivers (#353).
+- **macOS Korean input**: Toggle Korean and ASCII input sources properly on `HangulMode` key presses (#251).
+- **Host identity and macOS performance**: Added stable `deviceId` advertising over mDNS/LAN and cached macOS Tailscale executable signature checks.
+
+## v2.5.0 (2026-12-25)
+
+Merry Christmas! Here is v2.5.0, my Christmas gift release 🎄
+
+> Native apps for iPad, Android, Desktop & Steam Deck: [tailremote.com/apps](https://tailremote.com/apps/) (feedback: [#179](https://github.com/LewisOrton/tailremote/issues/179)).
+
+### Highlights
+- **3-OS 10-bit HDR10 & wide-gamut streaming**: Added 10-bit HEVC HDR10 streaming on macOS and Linux (PipeWire / VA-API / NVENC / Wayland) alongside Windows, with accurate CICP / VUI colorimetry and SDR/HDR capability negotiation (#255, #308).
+- **Linux GPU scaling & lower host CPU**: Offloaded Linux capture scaling and format conversion to GPU pipelines (VA-API / Vulkan / CUDA), significantly reducing host CPU usage during high-resolution sessions.
+- **Redesigned access code card, QR reveal & unified Tailscale install prompt**: Updated the Direct Network QR card with interactive tap/hover reveal, streamlined the 3-OS Hub panels with a unified inline Tailscale install link, and polished typography, hover bars, and light/dark mode contrast (#273, #277).
+- **Smoother mobile mouse, scroll & keyboard feel**: Refined iOS Safari mouse-dock drag precision, softened Android touch haptics, calibrated Linux Wayland/portal scroll sensitivity, and fixed Android Bluetooth keyboard input and Korean/CJK IME handling (#320).
+
+### Fixes
+- **Audio smoothness & RTP clock stability**: Fixed Windows WASAPI loopback and Linux PipeWire audio RTP timestamp jitter that caused muddy or doubled playback, and hardened macOS ScreenCaptureKit audio fallback and multi-channel audio mixing (#252, #253, #254, #288).
+- **macOS host, virtual display & input reliability**: Fixed virtual display lifecycle and resolution persistence across reconnects, prevented display sleep loops, hardened Screen Recording and privileged input daemon checks, and fixed modifier/keyboard edge cases (#223, #243, #246, #248, #249, #262, #264, #266, #284, #285, #303, #304, #306).
+- **Windows Remote Unlock, file transfer & installer fixes**: Fixed mapped network drive (`\\?\UNC\`) folder uploads (#343), hardened Session 0 tray bridge, virtual display recovery, and Wake-on-LAN subnet broadcast (#108, #235, #292, #296, #312).
+- **Linux Wayland, portal & packaging fixes**: Fixed portal/EIS duplicate key press suppression, PipeWire 1.0 header compatibility, GNOME/KDE portal reconnects, cursor theme sizing, and updated Arch `PKGBUILD` version metadata (#330).
+- **Web viewer, TailRTC & security polish**: Added safe `localStorage`/`sessionStorage` fallbacks for restricted browsers (#324), enforced RFC 9260 `SCTP_CHUNK_ABORT` verification-tag checks (#329), lowered idle top reveal-bar opacity, and fixed stale overlay/reconnect edge cases (#327).
+
 ## v2.4.0.1 (2026-12-29)
 
 > First release of the [phenome/tailremote](https://github.com/phenome/tailremote) fork: upstream's TailRemote v2.4.0 with a Tailcat link. The last number counts the fork's own releases. The fork looks for updates in its own releases.

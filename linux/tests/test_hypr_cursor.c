@@ -31,6 +31,7 @@ int tr_portal_virtual_ensure(int w, int h, int fps, float scale, char *out, size
     return -1;
 }
 int tr_portal_virtual_remove(const char *id) { (void)id; return -1; }
+int tr_portal_physical_displays(tr_display_t *out, int capacity) { (void)out; (void)capacity; return 0; }
 
 static char       g_mark[256], g_sock[108];
 static atomic_int g_invisible, g_writes, g_x, g_lua, g_refuse, g_hang;

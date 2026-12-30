@@ -472,9 +472,7 @@ static tailrtc_t *alloc_test_rtc(slab_cb_state_t *cb)
     tailrtc_t *rtc = (tailrtc_t *)calloc(1, sizeof(*rtc));
     CHECK(rtc != NULL);
     rtc->sock = TAILRTC_INVALID_SOCK;
-#if defined(_WIN32)
-    rtc->wake_sock = TAILRTC_INVALID_SOCK;
-#else
+#if !defined(_WIN32)
     rtc->wake_pipe[0] = -1;
     rtc->wake_pipe[1] = -1;
 #endif
@@ -643,6 +641,13 @@ static void test_stale_flush_sets_pending_and_retries(void)
     memset(slot, 0, 20u);
     tailrtc_slab_commit_write(&rtc->tx_slab, widx, 20u, (now > 400ULL) ? (now - 400ULL) : 1ULL);
 
+    /* Frames for a relay may wait longer. */
+    rtc->offer.relayed = 1;
+    CHECK(tailrtc_drain_tx_slab(rtc) == 3);
+    CHECK(tailrtc_slab_used(&rtc->tx_slab) == 1u);
+    CHECK(atomic_load(&rtc->slab_kf_pending) == 0);
+    rtc->offer.relayed = 0;
+
     CHECK(tailrtc_drain_tx_slab(rtc) == 0);
     CHECK(tailrtc_slab_used(&rtc->tx_slab) == 0u);
     CHECK(cb.kf_count == 0);
@@ -722,8 +727,11 @@ static void test_playout_delay_rtt_wire_extension(void)
     free(cap);
 }
 
+void test_media_clock_contract(void);
+
 int main(void)
 {
+    test_media_clock_contract();
     test_h264_and_h265_packetization();
     test_exact_packet_count_and_atomic_admission();
     test_oversized_frame_triggers_bitrate_stepdown();

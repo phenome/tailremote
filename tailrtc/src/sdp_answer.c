@@ -318,7 +318,7 @@ int tailrtc_sdp_generate_answer(const tailrtc_sdp_answer_params_t *params,
                    "t=0 0\r\n"
                    "a=group:BUNDLE %s\r\n"
                    "a=extmap-allow-mixed\r\n"
-                   "a=msid-semantic: WMS desktop-video desktop-audio\r\n",
+                   "a=msid-semantic: WMS desktop-video\r\n",
                    (unsigned)sdp_ver,
                    bundle_mids[0] ? bundle_mids : offer->video_mid) != 0) {
         return -1;
@@ -462,6 +462,7 @@ int tailrtc_sdp_generate_answer(const tailrtc_sdp_answer_params_t *params,
                 append_msection_transport(out_buf, out_cap, &pos, params,
                                           primary_addr_type, primary_ip, answer_port,
                                           setup_str, offer->audio_mid, 1) != 0 ||
+                /* Not upstream's desktop-video: in one stream, the browser holds the picture back for the sound. */
                 append_fmt(out_buf, out_cap, &pos,
                            "a=sendonly\r\n"
                            "a=msid:desktop-audio system-audio\r\n"

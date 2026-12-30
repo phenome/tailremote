@@ -61,16 +61,16 @@
 Ask your agent to install it:
 
 ```text
-Read https://tailremote.com/SKILL.md and install TailRemote on this machine.
+Read https://tailremote.com/SKILL.md and install TailRemote on this machine
 ```
 
 Or, if you prefer the traditional way:
 
-| Platform | Requirements | Direct Download |
-| :--- | :--- | :--- |
-| **macOS** | macOS 13.0+ (Apple Silicon) | [TailRemote-arm64.dmg](https://github.com/LewisOrton/tailremote/releases/latest/download/TailRemote-arm64.dmg) (0.57 MB) · [R2 Mirror](https://dl.tailremote.com/releases/latest/TailRemote-arm64.dmg) |
-| **Windows** | Windows 10 / 11 (x64) | [TailRemote-windows-x64-setup.exe](https://github.com/LewisOrton/tailremote/releases/latest/download/TailRemote-windows-x64-setup.exe) (0.53 MB) · [Portable .zip](https://github.com/LewisOrton/tailremote/releases/latest/download/TailRemote-windows-x64.zip) · [R2 Mirror](https://dl.tailremote.com/releases/latest/TailRemote-windows-x64-setup.exe) |
-| **Linux** | Wayland · Arch (x86_64) · Ubuntu / Debian (amd64 / arm64) | [Arch `.pkg.tar.zst` & Ubuntu/Debian `.deb`](https://github.com/LewisOrton/tailremote/releases/latest) (~0.30 MB) · [Support Matrix](linux/README.md) |
+| Platform | Download |
+| :--- | :--- |
+| **macOS** · 14.0+ (Apple Silicon) | [TailRemote-arm64.dmg](https://github.com/LewisOrton/tailremote/releases/latest/download/TailRemote-arm64.dmg) (0.50 MB) · [R2 Mirror](https://dl.tailremote.com/releases/latest/TailRemote-arm64.dmg) |
+| **Windows** · 10 / 11 (x64) | [TailRemote-windows-x64-setup.exe](https://github.com/LewisOrton/tailremote/releases/latest/download/TailRemote-windows-x64-setup.exe) (0.53 MB) · [Portable .zip](https://github.com/LewisOrton/tailremote/releases/latest/download/TailRemote-windows-x64.zip) · [R2 Mirror](https://dl.tailremote.com/releases/latest/TailRemote-windows-x64-setup.exe) |
+| **Linux** · Wayland ([Support Matrix](linux/README.md)) | [Arch `.pkg.tar.zst` & Ubuntu/Debian `.deb`](https://github.com/LewisOrton/tailremote/releases/latest) (~0.32 MB) |
 
 1. **Install the host** on the machine you want to control - on macOS, drag **TailRemote.app** to `/Applications` and grant **Screen Recording** & **Accessibility**; on Windows, run the single-file installer (see [windows/README.md](windows/README.md)); on Linux (Wayland), install the `.pkg.tar.zst` or `.deb` package and run `tailremote` (see [linux/README.md](linux/README.md) for the full support matrix).
 2. **Enable HTTPS Certificates** in your [Tailscale Admin Console](https://login.tailscale.com/admin/dns) - or switch TailRemote to **LAN / VPN** mode for local networks, Headscale, NetBird, ZeroTier, or custom WireGuard.
@@ -83,8 +83,8 @@ Or, if you prefer the traditional way:
 This fork adds one thing to TailRemote on Linux and macOS: a link which opens your desktop from any network, without Tailscale on the viewing device. It uses [Tailcat](https://github.com/tailscale/tailcat). The downloads above are upstream's and do not have it. Install the package for your system from [this fork's releases](https://github.com/phenome/tailremote/releases/latest), which also say how. On Linux, run `tailremote` and open the **Tailcat** tab. Without a desktop window, `tailremote start` prints the link and `tailremote stop` ends it. Closing the window leaves the host running. To start it with your session, switch on **Launch at Login** in the window.
 
 - **Size and relay:** the sizes and "no relay" elsewhere on this page are upstream's. This build's `tailremote` is 21 MB, and the package is a 7 MB download, because Tailcat is inside it. A viewer downloads 6 MB on its first visit. The page and the app's requests, such as file transfers, go through Tailcat's relay. Video, sound and input go directly between the two computers if their networks allow it.
-- **The link is the only key.** Anyone who has it controls this computer. It is new each time the host starts and never stored on it. The rotate button replaces it at once, together with the LAN link. The browser that opens a link keeps it in its history, where it works until the host restarts or you rotate it.
-- **Without a direct path, video, sound and input also go through the relay**, in Chrome and Edge. Safari should work too, but is not tested yet. Some strict NATs, firewalls and VPNs allow no direct path. The delay is then longer, the video gets at most 4 Mbit/s, which can use 1.8 GB an hour, and the Stream panel shows "DERP (Tailcat)". The app's advice for repairing Tailscale does not apply there, and the video always runs at 60 frames per second, whatever you choose. The page takes the relay after a few seconds and stays with it: reload it to try the direct path again. Firefox says that it cannot do this. The relay is public and free, and has no guarantee.
+- **The link is the only key.** Anyone who has it controls this computer. It is new each time the host starts and never stored on it. The rotate button and `tailremote direct rotate-token` replace it at once, together with the LAN link. The browser that opens a link keeps it in its history, where it works until the host restarts or you rotate it.
+- **Without a direct path, video, sound and input also go through the relay**, in Chrome and Edge. Safari should work too, but is not tested yet. Some strict NATs, firewalls and VPNs allow no direct path. The delay is then longer, the video gets at most 4 Mbit/s, which can use 1.8 GB an hour, and no HDR, and the Stream panel shows "DERP (Tailcat)". The app's advice for repairing Tailscale does not apply there, and the video always runs at 60 frames per second, whatever you choose. The page takes the relay after a few seconds and stays with it: reload it to try the direct path again. Firefox says that it cannot do this. The relay is public and free, and has no guarantee.
 - **Others involved:** Tailcat's relays and Cloudflare's STUN server see the IP addresses, but no content. The page at `phenome.github.io/tailremote` holds the link while its tab is open, so whoever controls that site controls its viewers.
 - **Only open links from people you trust.** A link runs the web app of the computer it leads to, on `phenome.github.io`. That code can see other links you open later in the same tab.
 
@@ -110,7 +110,7 @@ Tail Assist is part of this TailRemote fork: one file for helping someone, witho
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/compare-dark.svg" />
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/compare-light.svg" />
-  <img src="docs/assets/compare-dark.svg" width="800" alt="TailRemote feature comparison matrix against TeamViewer, RustDesk, Parsec, and Moonlight + Sunshine: 0.5 MB native host, any browser viewer without an app, no vendor account or paywall, 120fps hardware HEVC, built-in virtual display and screen match, remote unlock, agent-friendly CLI and SKILL.md, Linux Wayland host, and Windows HDR10" />
+  <img src="docs/assets/compare-dark.svg" width="800" alt="TailRemote feature comparison matrix against TeamViewer, RustDesk, Parsec, and Moonlight + Sunshine: 0.5 MB native host, any browser viewer without an app, no vendor account or paywall, 120fps hardware HEVC, built-in virtual display and screen match, remote unlock, agent-friendly CLI and SKILL.md, Linux Wayland host, and 3-OS HDR10" />
 </picture>
 </div>
 
@@ -127,10 +127,10 @@ Tail Assist is part of this TailRemote fork: one file for helping someone, witho
 | **Remote unlock (Lock / UAC)** | **Yes** | **Yes** | **Yes** | **Yes** | **Yes** |
 | **Agent-friendly** | **Yes** (CLI + `SKILL.md`) | No | No | No | No |
 | **Linux host** | **Yes** (Wayland · [matrix](linux/README.md)) | **Yes** | **Yes** | Client only | **Yes** |
-| **HDR10 streaming** | **Yes** (Windows) | No | No | No | **Yes** |
+| **HDR10 streaming** | **Yes** | No | No | No | **Yes** |
 | **Ad-hoc support (no VPN)** | No | **Yes** | **Yes** | Account | No |
-| **4:4:4 chroma** | No (4:2:0) | No | **Yes** | Paid (Warp) | **Yes** |
-| **Gamepad** | No | No | No | **Yes** | **Yes** |
+| **4:4:4 chroma** | Planned | No | **Yes** | Paid (Warp) | **Yes** |
+| **Gamepad** | Planned | No | No | **Yes** | **Yes** |
 
 </details>
 
@@ -160,10 +160,11 @@ Tail Assist is part of this TailRemote fork: one file for helping someone, witho
 
 <br />
 
-- **Custom pure-C WebRTC engine (`TailRTC`)** - Replaces Google's multi-megabyte `libwebrtc` with a small C11 stack ([`tailrtc/`](tailrtc/README.md)) supporting hardware HEVC/H.264 video (`VideoToolbox`, NVENC, AMF, QuickSync, VA-API), Opus audio (Apple `AudioToolbox` on macOS, in-tree `TailOpus` on Windows & Linux), congestion control, and data channels. Brings the signed macOS `.dmg` down to **`0.57 MB`**.
+- **Custom pure-C WebRTC engine (`TailRTC`)** - Replaces Google's multi-megabyte `libwebrtc` with a small C11 stack ([`tailrtc/`](tailrtc/README.md)) supporting hardware HEVC/H.264 video (`VideoToolbox`, NVENC, AMF, QuickSync, VA-API), Opus audio (Apple `AudioToolbox` on macOS, in-tree `TailOpus` on Windows & Linux), congestion control, and data channels. Brings the signed macOS `.dmg` down to **`0.50 MB`**.
 - **Zero-framework native hosts** - Written directly against OS APIs: pure AppKit and `Network.framework` on macOS, pure Win32/Direct2D and Winsock2 on Windows (`0.53 MB` installer), and pure C11 Wayland Hub UI, PipeWire audio, Wayland/portal capture & input, clipboard, automatic display wake & sleep inhibit, and Wake-on-LAN on Linux ([linux/README.md](linux/README.md)). No WebView, no FFmpeg, and no bundled runtime DLLs.
 - **Built for desktop and touch** - Opens as a frameless desktop app window on macOS and Windows, or a native Wayland Hub UI on Linux; on phones and tablets, adds a smooth local cursor, floating touch controls with one-handed hold-and-slide drag, OS-aware modifier keys (`⌘ ⌃ ⌥ ⇧` / `Ctrl Win Alt`), **`Maxxing`** / **`Data Saver`** stream modes, and drag-and-drop file transfer (**Downloads**, **Desktop**, **Clipboard**).
-- **Virtual displays & remote unlock** - Creates native HiDPI virtual displays on headless Macs, offers a 1-click signed virtual display driver on Windows, supports native virtual displays on Linux (Hyprland, Sway, GNOME, and KDE Plasma 6), and includes an optional local background helper so you can unlock the Lock Screen and answer UAC prompts remotely.
+- **Virtual displays & remote unlock** - Creates native HiDPI virtual displays on headless Macs, offers a 1-click signed virtual display driver on Windows, supports native virtual displays on Linux (Hyprland, Sway, GNOME, and KDE Plasma 6), and includes an optional local background helper so you can unlock the Lock Screen (Ctrl+Alt+Del), answer UAC prompts, and control elevated apps like Task Manager remotely.
+- **Built for real-world edge cases** - Bidirectional clipboard and streaming drag-and-drop file transfer directly over P2P with no cloud relay, mixed-DPI multi-monitor coordinate mapping, full CJK IME and cross-OS modifier/keymap support, automatic software H.264 fallback on legacy or GPU-less hosts, and TWCC congestion adaptation with automatic reconnection on lossy Wi-Fi and cellular networks.
 
 ### `TailRTC` vs. Google `libwebrtc` Benchmark
 
@@ -186,7 +187,6 @@ Measured on Apple M3 Pro (`macOS 27.2`, `swift test -c release`, commit `55cca6c
 | 1440p120 HEVC · Full p99 (351/351 vs 341/361 decoded) | **33.4 ms** | 159.8 ms | **-79%** |
 | 4K60 HEVC · Full p99 (60.0 fps, 0 vs 11 drops) | **23.9 ms** | 151.2 ms | **-84%** |
 | 1440p60 Step 20→4→15 Mbps · p95 (139 vs 2,930 drops) | **126 ms** | 1,723 ms | **-92%** |
-| 1440p60 H.264 Clean LAN (0 drops) | **60.0 fps** | 0.5 fps | **120×** |
 | 1440p60 · 3% Loss + 80 ms RTT (0 queue drops) | **39.6 fps** | 4.8 fps | **8.2×** |
 | 79.8 KiB DataChannel Ordered Delivery (SCTP) | **24.9 ms** | 27.0 ms | **-8%** |
 | Binary Footprint (compressed signed `.dmg` vs uncompressed arm64 `WebRTC.framework`) | **0.49 MB** | 12.1 MiB | **-96%** |

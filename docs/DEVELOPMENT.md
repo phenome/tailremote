@@ -44,8 +44,6 @@ GOOS=windows ./tailcat/build.sh <dir>
 
 The icon is drawn in `tailcat/page/assist/icon.svg`. After a change, `windows/assist/icon.sh` makes the others from it, and `tailcat/assist_windows_amd64.syso` with the name and icon of the helper. It needs `rsvg-convert`, `llvm-windres` and Python's Pillow.
 
-When merging upstream's v2.5.0: its `/api/offer` starts with an update check (`updaterMgr.checkIfStale`). Skip it if `state.busy` is set, as Assist has no updates and must not contact the update server.
-
 ### Omarchy / Arch Linux
 Requires CMake, Ninja, GCC, `wayland`, `wayland-protocols`, `libpipewire`, `wl-clipboard`, and `curl`, and Go for the Tailcat helper and page:
 
@@ -91,7 +89,7 @@ Output artifacts are written to `macos/dist/`.
 
 ## Publishing a Release of This Fork
 
-The version is upstream's with one more number, which counts the fork's releases: `2.4.0.1`, `2.4.0.2`, and `2.5.0.1` after merging upstream's v2.5.0. A suffix such as `-tailcat.2` does not work: the macOS updater ignores it.
+The version is upstream's with one more number, which counts the fork's releases: `2.4.0.1`, `2.4.0.2`, and `2.5.1.1` after merging upstream's v2.5.1. A suffix such as `-tailcat.2` does not work: the macOS updater ignores it.
 
 1. Name the section in `CHANGELOG.md` after the version, with the release's date. It becomes the release notes. Set the same version in `macos/Packaging/Info.plist`, `linux/CMakeLists.txt` and `linux/packaging/arch/PKGBUILD`, for builds from source.
 2. If `tailcat/` or `web/icon*` changed, run `./tailcat/build.sh <dir>` and publish everything in `<dir>/viewer/`, with `.nojekyll`, as `https://phenome.github.io/tailremote/`. Its folder `assist/` is the page of Tail Assist's links.

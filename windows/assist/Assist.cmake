@@ -26,7 +26,8 @@ if(TAILCAT_HELPER)
   target_link_libraries(TailRemote.Assist PRIVATE comctl32 dwmapi uxtheme delayimp)
   # Imports come only from System32. These would still bring others from the program's folder, so they wait for wWinMain.
   target_link_options(TailRemote.Assist PRIVATE /DEPENDENTLOADFLAG:0x800
-    /DELAYLOAD:d3d11.dll /DELAYLOAD:dxgi.dll /DELAYLOAD:mfplat.dll /DELAYLOAD:winhttp.dll /DELAYLOAD:wtsapi32.dll)
+    /DELAYLOAD:avrt.dll /DELAYLOAD:d3d11.dll /DELAYLOAD:dxgi.dll /DELAYLOAD:mfplat.dll
+    /DELAYLOAD:uiautomationcore.dll /DELAYLOAD:winhttp.dll /DELAYLOAD:wtsapi32.dll)
   set_target_properties(TailRemote.Assist PROPERTIES OUTPUT_NAME "Tail-Assist")
 endif()
 

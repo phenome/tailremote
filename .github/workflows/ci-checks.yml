@@ -11,9 +11,13 @@ on:
       - 'tests/*.test.mjs'
       - 'tests/web_smoke.py'
       - 'tests/e2e/smoke/*'
-      - 'tests/linux/test_tailhttp_contract.py'
-      - 'tests/macos/test_release_contract.py'
+      - 'tests/e2e/datachannel-recovery.test.mjs'
+      - 'tests/e2e/tailcat-page.test.mjs'
+      - 'tests/linux/**'
+      - 'tests/media/**'
+      - 'tests/macos/**'
       - 'tailrtc/**'
+      - 'tailcat/**'
       - 'linux/**'
       - 'macos/**'
       - 'shared/**'
@@ -37,6 +41,7 @@ jobs:
       tailrtc: ${{ steps.filter.outputs.tailrtc }}
       linux: ${{ steps.filter.outputs.linux }}
       macos: ${{ steps.filter.outputs.macos }}
+      tailcat: ${{ steps.filter.outputs.tailcat }}
     steps:
       - name: Checkout repository
         if: github.event_name != 'workflow_dispatch'
@@ -60,6 +65,7 @@ jobs:
               echo "tailrtc=true"
               echo "linux=true"
               echo "macos=true"
+              echo "tailcat=true"
             } >> "$GITHUB_OUTPUT"
             exit 0
           }
@@ -84,6 +90,7 @@ jobs:
           tailrtc=false
           linux=false
           macos=false
+          tailcat=false
 
           while IFS= read -r f; do
             [[ -z "$f" ]] && continue
@@ -96,7 +103,10 @@ jobs:
                 linux=true
                 macos=true
                 ;;
-              tests/*.test.mjs|tests/web_smoke.py|tests/e2e/smoke/*)
+              tailcat/*|tests/tailcat-relay.test.mjs|tests/e2e/tailcat-page.test.mjs)
+                tailcat=true
+                ;;
+              tests/*.test.mjs|tests/web_smoke.py|tests/e2e/smoke/*|tests/e2e/datachannel-recovery.test.mjs)
                 web=true
                 ;;
               tailrtc/*)
@@ -108,7 +118,7 @@ jobs:
                 linux=true
                 macos=true
                 ;;
-              linux/*|tests/linux/test_tailhttp_contract.py)
+              linux/*|tests/linux/*|tests/media/*)
                 linux=true
                 ;;
               macos/*|tests/macos/*|.github/workflows/release.yml)
@@ -122,6 +132,7 @@ jobs:
             echo "tailrtc=$tailrtc"
             echo "linux=$linux"
             echo "macos=$macos"
+            echo "tailcat=$tailcat"
           } >> "$GITHUB_OUTPUT"
 
   web-checks:
@@ -133,6 +144,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
+      - name: Install pinned web minifiers
+        run: npm install -g --ignore-scripts esbuild@0.28.2 terser@5.44.1
+
       - name: Check web minifier
         run: python3 scripts/minify-web.py --check
 
@@ -141,6 +155,38 @@ jobs:
 
       - name: Run headless Chromium web smoke test
         run: python3 tests/web_smoke.py
+
+      - name: Run Chromium DataChannel recovery E2E
+        env:
+          WEB_E2E_CHROME: /usr/bin/google-chrome
+        run: node --test tests/e2e/datachannel-recovery.test.mjs
+
+  tailcat-tests:
+    name: Tailcat Helper & Page Tests
+    needs: changes
+    if: needs.changes.outputs.tailcat == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: tailcat/go.mod
+          cache-dependency-path: tailcat/go.sum
+
+      - name: Check and test the helper
+        working-directory: tailcat
+        run: |
+          go vet .
+          GOOS=js GOARCH=wasm go vet ./wasm
+          go test -race .
+
+      - name: Test the page
+        env:
+          WEB_E2E_CHROME: /usr/bin/google-chrome
+        run: node --test tests/tailcat-relay.test.mjs tests/e2e/tailcat-page.test.mjs
 
   tailrtc-tests:
     name: TailRTC C Unit Tests (ASan/UBSan)
@@ -185,8 +231,8 @@ jobs:
       - name: Install Arch build dependencies
         run: |
           pacman -Syu --noconfirm --needed \
-            cmake ninja pkgconf wayland wayland-protocols libpipewire libei \
-            curl openssl bzip2 tar python x264 openh264
+            cmake ninja pkgconf libdrm wayland wayland-protocols libpipewire libei \
+            curl openssl bzip2 tar python x264 openh264 dbus
 
       - name: Build and test Linux host
         run: |
@@ -204,9 +250,9 @@ jobs:
             -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
             -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
           cmake --build build-linux-asan --parallel --target \
-            tailremote test_proc test_tailhttp_guards test_wol test_input_xkb test_update_check test_local_auth test_serve_error_log test_tailscale test_tailscale_proxy_peer test_transfer_sanitize test_vaapi_hevc_geom test_encoder_sw test_portal_pipewire test_sway_displays test_hypr_cursor test_peers_auth test_mdns
+            tailremote test_proc test_tailhttp_guards test_wol test_input_xkb test_update_check test_tray test_local_auth test_serve_error_log test_tailscale test_tailscale_proxy_peer test_transfer_sanitize test_vaapi_hevc_geom test_vaapi_dmabuf_import test_encoder_sw test_portal_pipewire test_direct_token_persistence test_sway_displays test_hypr_cursor test_peers_auth test_mdns test_media_clock test_cursor_hash test_host_media_wire test_stylus_wire test_transfer_export test_cli_subcommands
           ctest --test-dir build-linux-asan --output-on-failure \
-            -R "^(test_proc|test_tailhttp_guards|test_wol|test_input_xkb|test_update_check|test_local_auth|test_serve_error_log|test_tailscale|test_tailscale_proxy_peer|test_transfer_sanitize|test_vaapi_hevc_geom|test_encoder_sw|test_portal_pipewire|test_sway_displays|test_hypr_cursor|test_peers_auth|test_mdns)$"
+            -R "^(test_proc|test_tailhttp_guards|test_wol|test_input_xkb|test_update_check|test_tray|test_local_auth|test_serve_error_log|test_tailscale|test_tailscale_proxy_peer|test_transfer_sanitize|test_vaapi_hevc_geom|test_vaapi_dmabuf_import|test_encoder_sw|test_portal_pipewire|test_portal_gnome|test_direct_token_persistence|test_sway_displays|test_hypr_cursor|test_peers_auth|test_mdns|test_media_clock|test_cursor_hash|test_host_media_wire|test_stylus_wire|test_transfer_export|test_cli_subcommands)$"
 
   build-linux-deb:
     name: Linux Host Build, Tests & .deb (${{ matrix.arch }})
@@ -230,8 +276,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             cmake ninja-build pkg-config \
-            libwayland-dev wayland-protocols libpipewire-0.3-dev \
-            libssl-dev libsystemd-dev libei-dev libx264-dev libopenh264-7 \
+            libwayland-dev libdrm-dev wayland-protocols libpipewire-0.3-dev \
+            libssl-dev libpam0g-dev libsystemd-dev libei-dev libx264-dev libopenh264-7 \
             libxkbcommon0 python3 dpkg-dev binutils
 
       - name: Build and test Linux host
@@ -258,7 +304,7 @@ jobs:
     if: >-
       needs.changes.outputs.macos == 'true' &&
       (github.repository != 'LewisOrton/tailremote-dev' || github.event_name == 'workflow_dispatch')
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -273,9 +319,7 @@ jobs:
         run: ./tailrtc/scripts/build_mbedtls_min.sh
 
       - name: Run macOS HostHTTPServerTests
-        env:
-          TAILREMOTE_SKIP_WEBRTC: '1'
-        run: swift test --package-path macos --disable-automatic-resolution --filter HostHTTPServerTests
+        run: swift test --package-path macos --filter HostHTTPServerTests
 
       - name: Run macOS release contract tests
         run: python3 -m unittest -v tests/macos/test_release_contract.py

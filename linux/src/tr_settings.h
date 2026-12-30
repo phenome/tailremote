@@ -53,6 +53,9 @@ bool tr_settings_save_direct(const tr_direct_settings_t *cfg);
 tr_share_tab_t tr_settings_load_share_tab(void);
 bool tr_settings_save_share_tab(tr_share_tab_t tab);
 
+bool tr_settings_is_valid_device_id(const char *s);
+bool tr_settings_load_or_create_device_id(char *out, size_t cap);
+
 #ifdef __cplusplus
 }
 #endif

@@ -171,6 +171,9 @@ func TestRelay(t *testing.T) {
 			DisplayID string
 		}
 		json.NewDecoder(r.Body).Decode(&o)
+		if !strings.HasSuffix(o.SDP, "\r\n"+relayed) {
+			t.Error("the host does not know that the viewer is behind a relay")
+		}
 		if more { // the viewer has turned the sound on
 			host.AddTrack(audio)
 		} else if o.Audio || o.DisplayID != "d" || strings.Contains(o.SDP, "m=audio") || !strings.Contains(o.SDP, "a=candidate") {
@@ -261,6 +264,24 @@ func TestRelay(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	t.Error("the relay still runs")
+}
+
+func TestArrival(t *testing.T) {
+	var s stream
+	start := time.Now()
+	for i, x := range []struct{ sent, now, want int }{ // milliseconds
+		{0, 30, 30},
+		{16, 46, 46},
+		{32, 182, 112}, // 120 ms late
+		{48, 183, 178},
+		{64, 184, 184}, // the whole delay is reported
+		{1064, 1094, 1094},
+	} {
+		ms := func(n int) time.Time { return start.Add(time.Duration(n) * time.Millisecond) }
+		if got := s.arrival(ms(x.sent), ms(x.now)); !got.Equal(ms(x.want)) {
+			t.Errorf("frame %d: %v, not %d ms", i, got.Sub(start), x.want)
+		}
+	}
 }
 
 func TestRelayRefuses(t *testing.T) {

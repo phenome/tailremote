@@ -47,6 +47,9 @@ const (
 	maxMessage = 1 << 20
 	silence    = 10 * time.Second // the page pings every 2 seconds
 	maxLag     = 2 * time.Second
+	// The host takes 65 ms of sudden extra delay for a change of the network, and
+	// then does not slow down for half a second. A relay delays like that all the time.
+	maxJump = 50 * time.Millisecond
 )
 
 var sessions = make(chan struct{}, maxRelays)
@@ -63,6 +66,7 @@ type stream struct {
 	unshown  []frame // on their way to the browser
 	feedback *twcc.Recorder
 	ssrc     uint32
+	last     struct{ sent, arrived time.Time } // of the last frame which was shown
 }
 
 type frame struct {
@@ -100,10 +104,21 @@ func (s *stream) shown() {
 	if len(s.unshown) == 0 {
 		return
 	}
+	at := s.arrival(s.unshown[0].sent, time.Now())
 	for _, p := range s.unshown[0].packets {
-		s.feedback.Record(s.ssrc, p, time.Now().UnixMicro())
+		s.feedback.Record(s.ssrc, p, at.UnixMicro())
 	}
 	s.unshown = s.unshown[1:]
+}
+
+// arrival returns when to report a frame as received: now, but a sudden delay
+// is spread over several frames.
+func (s *stream) arrival(sent, now time.Time) time.Time {
+	if limit := s.last.arrived.Add(sent.Sub(s.last.sent) + maxJump); !s.last.sent.IsZero() && now.After(limit) {
+		now = limit
+	}
+	s.last.sent, s.last.arrived = sent, now
+	return now
 }
 
 var videoCodec = regexp.MustCompile(`(?m)^a=rtpmap:(\d+) H264/90000`)
@@ -132,6 +147,9 @@ func newViewer(browser string) (*webrtc.PeerConnection, error) {
 	none := &interceptor.Registry{} // Pion would send its own feedback
 	return webrtc.NewAPI(webrtc.WithMediaEngine(m), webrtc.WithSettingEngine(s), webrtc.WithInterceptorRegistry(none)).NewPeerConnection(webrtc.Configuration{})
 }
+
+// relayed tells the host's bandwidth control that the viewer is behind a relay.
+const relayed = "a=x-tailremote-relay\r\n"
 
 var errAnswered = errors.New("answered")
 
@@ -176,7 +194,7 @@ func relay(w http.ResponseWriter, r *http.Request, host httputil.ReverseProxy) {
 		return
 	}
 
-	request["sdp"] = pc.LocalDescription().SDP
+	request["sdp"] = pc.LocalDescription().SDP + relayed
 	reply := ask(w, r, host, "/api/offer", request)
 	var answer struct{ SDP, SessionID string }
 	if json.Unmarshal(reply, &answer) != nil {
@@ -244,7 +262,7 @@ func relay(w http.ResponseWriter, r *http.Request, host httputil.ReverseProxy) {
 				if err == nil {
 					err = pc.SetLocalDescription(offer)
 				}
-				b := ask(w, r, host, "/api/sessions/"+answer.SessionID+"/audio", map[string]any{"sdp": offer.SDP})
+				b := ask(w, r, host, "/api/sessions/"+answer.SessionID+"/audio", map[string]any{"sdp": offer.SDP + relayed})
 				if err != nil || json.Unmarshal(b, &answer) != nil || pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer.SDP}) != nil {
 					conn.Close() // the app connects again, then with sound
 				}
