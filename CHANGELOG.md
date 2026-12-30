@@ -14,7 +14,7 @@ Each release section is the single source of truth for GitHub Release notes (ext
 
 ### Fixes
 - **Copy on a Linux computer, use it in the browser**: Text you copy there now reaches the browser's clipboard by itself, and the browser offers to download files you copy. After that, Ctrl+V in the browser pastes this text or these files, until you leave the page.
-- **Less about your computer in a Tailcat session**: The host no longer sends its network adapters' hardware addresses to viewers of a link, nor the permanent ID that upstream's v2.5.1 adds. On macOS it also leaves out its Tailscale and LAN addresses, and on Linux those of other viewers.
+- **Less about your computer in a Tailcat session**: The host no longer sends its network adapters' hardware addresses to viewers of a link, nor the permanent ID that upstream's v2.5.1 adds. Its status also leaves out a Mac's Tailscale and LAN addresses, and on Linux those of other viewers. Only the addresses which the direct video path needs are still sent.
 
 ### Install
 - **Update from v2.4.0.1**: Use the button in the window or in the browser. An update restarts the host, so a Tailcat link that is not stable ends.
