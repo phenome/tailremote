@@ -101,7 +101,7 @@ static void cleanup_all(void) {
     if (g_clean.tmpdir[0]) {
         static const char *const k_files[] = {
             "cfg/settings.json", "cfg/settings.json.lock", "cfg/local.key", "cfg/local.key.lock",
-            "wol-cache.json", "systemctl.log", "sd.pid", "up", "web/index.html",
+            "cfg/service.env", "cfg/tailcat.key", "wol-cache.json", "systemctl.log", "sd.pid", "up", "web/index.html",
             "bin/systemctl", "bin/curl", "bin_nosd/curl"
         };
         char p[384];
@@ -372,9 +372,19 @@ static void test_direct_offline(const char *bin, const char *settings_path, cons
     assert_settings_0600(settings_path, true, 7545, tok_after_port);
     CHECK(strcmp(tok_after_port, tok1) == 0);
 
+    /* Both links are replaced, or none */
+    char key_file[320];
+    snprintf(key_file, sizeof(key_file), "%s/cfg/tailcat.key", g_clean.tmpdir);
     const char *a_rot[] = { "direct", "rotate-token", NULL };
+    CHECK(mkdir(key_file, 0700) == 0);
     run_cli(bin, a_rot, env, &r);
-    CHECK(r.exit_code == 0);
+    CHECK(r.exit_code == 1 && strstr(r.err, "Could not remove tailcat.key.") != NULL);
+    assert_settings_0600(settings_path, true, 7545, tok_after_port);
+    CHECK(strcmp(tok_after_port, tok1) == 0);
+    CHECK(rmdir(key_file) == 0);
+    write_file(key_file, "key", 0600);
+    run_cli(bin, a_rot, env, &r);
+    CHECK(r.exit_code == 0 && access(key_file, F_OK) != 0);
     char tok2[65] = {0};
     assert_settings_0600(settings_path, true, 7545, tok2);
     CHECK(is_valid_crockford_6(tok2));
@@ -571,15 +581,17 @@ static void test_start_stop_systemd(const char *bin, const char *settings_path,
     snprintf(sd_log, sizeof(sd_log), "%s/systemctl.log", g_clean.tmpdir);
     snprintf(sd_pid, sizeof(sd_pid), "%s/sd.pid", g_clean.tmpdir);
 
-    char script[2048];
+    char script[2560];
     snprintf(script, sizeof(script),
              "#!/bin/sh\n"
              "printf '%%s\\n' \"$*\" >> '%s'\n"
              "case \"$2\" in\n"
+             "  restart) \"$0\" --user stop; exec \"$0\" --user start;;\n"
              "  start)\n"
+             "    [ ! -f '%s/cfg/service.env' ] || . '%s/cfg/service.env'\n"
              "    if [ ! -f '%s' ] || ! kill -0 \"$(cat '%s')\" 2>/dev/null; then\n"
              "      TAILREMOTE_SETTINGS_PATH='%s' XDG_RUNTIME_DIR='%s' "
-             "'%s' up --port '%u' --no-serve --web-dir '%s' </dev/null >/dev/null 2>&1 &\n"
+             "'%s' up --port '%u' --no-serve --web-dir '%s' $TAILREMOTE_LINK </dev/null >/dev/null 2>&1 &\n"
              "      echo $! > '%s'\n"
              "    fi\n"
              "    exit 0\n"
@@ -606,7 +618,7 @@ static void test_start_stop_systemd(const char *bin, const char *settings_path,
              "    ;;\n"
              "esac\n"
              "exit 1\n",
-             sd_log, sd_pid, sd_pid, settings_path, g_clean.tmpdir, bin,
+             sd_log, g_clean.tmpdir, g_clean.tmpdir, sd_pid, sd_pid, settings_path, g_clean.tmpdir, bin,
              (unsigned)host_port, web_dir, sd_pid, sd_pid, sd_pid, sd_pid, sd_pid, sd_pid);
     write_file(sd_path, script, 0755);
 
@@ -631,6 +643,20 @@ static void test_start_stop_systemd(const char *bin, const char *settings_path,
     CHECK(r.exit_code == 0 && strstr(r.out, "Status:     Running") != NULL && strstr(r.out, "URL:") != NULL);
     run_cli(bin, a_start, env, &r);
     CHECK(r.exit_code == 0 && strstr(r.out, "Status:     Running") != NULL);
+
+    /* The link choice is kept in service.env, and a plain start ends a stable link */
+    char env_file[320], key_file[320];
+    snprintf(env_file, sizeof(env_file), "%s/cfg/service.env", g_clean.tmpdir);
+    snprintf(key_file, sizeof(key_file), "%s/cfg/tailcat.key", g_clean.tmpdir);
+    const char *a_stable[] = { "start", "--stable-link", NULL };
+    run_cli(bin, a_stable, env, &r);
+    CHECK(r.exit_code == 0 && strstr(r.out, "Tailcat:") != NULL);
+    CHECK(access(env_file, F_OK) == 0);
+    write_file(key_file, "key", 0600);
+    run_cli(bin, a_stable, env, &r);
+    CHECK(r.exit_code == 0 && access(key_file, F_OK) == 0);
+    run_cli(bin, a_start, env, &r);
+    CHECK(r.exit_code == 0 && access(env_file, F_OK) != 0 && access(key_file, F_OK) != 0);
 
     const char *a_stop[] = { "stop", NULL };
     run_cli(bin, a_stop, env, &r);
