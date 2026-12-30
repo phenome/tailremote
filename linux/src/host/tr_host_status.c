@@ -56,7 +56,8 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
 
     bool launch_at_login = tr_panel_autostart_is_enabled();
     char device_id[64] = {0};
-    bool has_device_id = !host->cfg.direct_mode &&
+    /* A replaced link must not show that it is the same computer. */
+    bool has_device_id = !host->cfg.direct_mode && !tailcat &&
                          tr_settings_load_or_create_device_id(device_id, sizeof(device_id));
     tr_jb_t jb;
     tr_jb_init(&jb, 2048);
@@ -192,7 +193,7 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     pthread_mutex_unlock(&host->mu);
 
     tr_lan_iface_t lans[16];
-    size_t lan_n = tr_wol_active_lan_interfaces(lans, 16);
+    size_t lan_n = tailcat ? 0 : tr_wol_active_lan_interfaces(lans, 16);
     tr_jb_kv_arr_begin(&jb, "lan");
     for (size_t i = 0; i < lan_n; ++i) {
         tr_jb_obj_begin(&jb);
@@ -488,7 +489,8 @@ void tr_host_handle_device(tr_host_t *host, tailhttp_conn_t *conn,
     tr_jb_obj_begin(&jb);
     char device_id[64] = {0};
     tr_jb_kv_str(&jb, "service", "tailremote");
-    if (!host->cfg.direct_mode && tr_settings_load_or_create_device_id(device_id, sizeof(device_id))) {
+    if (!host->cfg.direct_mode && !tr_host_is_tailcat_request(host, req, NULL) &&
+        tr_settings_load_or_create_device_id(device_id, sizeof(device_id))) {
         tr_jb_kv_str(&jb, "deviceId", device_id);
     }
     tr_jb_kv_str(&jb, "name", hostname);

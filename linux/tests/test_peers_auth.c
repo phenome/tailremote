@@ -227,11 +227,15 @@ static bool has_text(const char *path, const char *text) {
     return n == strlen(text) && strcmp(buf, text) == 0;
 }
 
-static int get_with(uint16_t port, const char *path, const char *header, const char *value) {
+static http_reply_t reply_with(uint16_t port, const char *path, const char *header, const char *value) {
     char req[512];
     snprintf(req, sizeof(req), "GET %s HTTP/1.1\r\nHost: 127.0.0.1:%u\r\n%s: %s\r\nConnection: close\r\n\r\n",
              path, (unsigned)port, header, value);
-    return send_http(port, req).status;
+    return send_http(port, req);
+}
+
+static int get_with(uint16_t port, const char *path, const char *header, const char *value) {
+    return reply_with(port, path, header, value).status;
 }
 
 static int rotate_link(tr_host_t *host, uint16_t port) {
@@ -329,7 +333,13 @@ static void test_tailcat(tr_host_t *host, const char *dir, uint16_t main_port) {
     assert(get_with(lan, "/api/status", "Cookie", "tr_auth=A3K9M7") == 429);
     assert(get_with(port, "/api/status", "X-TailRemote-Tailcat", secret) == 200);
     assert(get_with(port, "/api/peers", "X-TailRemote-Tailcat", secret) == 403);
+    assert(strstr(reply_with(port, "/api/status", "X-TailRemote-Tailcat", secret).body, "\"lan\":[]") != NULL);
+    for (int i = 0; i < 2; ++i) {
+        http_reply_t r = reply_with(port, i ? "/api/status" : "/api/device", "X-TailRemote-Tailcat", secret);
+        assert(r.status == 200 && strstr(r.body, "\"name\"") != NULL && strstr(r.body, "deviceId") == NULL);
+    }
     memset(host->auth_fails, 0, sizeof(host->auth_fails));
+    assert(strstr(reply_with(lan, "/api/status", "Cookie", "tr_auth=A3K9M7").body, "deviceId") != NULL);
 
     /* The link outlives a helper which dies, but not a rotation or a new host */
     FILE *f = fopen(pid, "r");

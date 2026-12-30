@@ -28,7 +28,7 @@ extension HostController {
                 "deviceType": Self.localDeviceType,
                 "viewing": media.hasViewer(address: req.clientIP),
             ]
-            if let deviceId = Self.localDeviceID {
+            if req.tailcatSecret == nil, let deviceId = Self.localDeviceID {
                 devicePayload["deviceId"] = deviceId
             }
             if !req.direct {
@@ -83,9 +83,10 @@ extension HostController {
             "codecs": media.supportedCodecs, "localSettings": req.local,
             "update": AppUpdater.shared.remoteStatusPayload(),
             "direct": directStatusPayload(includeToken: req.local),
-            "lan": localLANs.map(\.dictionary)
+            "lan": (req.tailcatSecret == nil ? localLANs : []).map(\.dictionary)
         ]
-        if let deviceId = Self.localDeviceID {
+        // A replaced link must not show that it is the same computer.
+        if req.tailcatSecret == nil, let deviceId = Self.localDeviceID {
             status["deviceId"] = deviceId
         }
         // A LAN viewer must not learn the Internet link.
