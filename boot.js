@@ -257,7 +257,7 @@ async function boot() {
   const NativeChannel = window.BroadcastChannel;
   window.BroadcastChannel = class extends NativeChannel { constructor(name) { super(name + link); } };
   const display = (path) => {
-    if (path?.startsWith('/display/')) localStorage.setItem('tailremote.lastDisplay', decodeURIComponent(path.slice(9)));
+    if (path?.startsWith('/display/')) localStorage.setItem('tailremote.lastDisplay', decodeURIComponent(path.slice(9).split('?')[0]));
   };
   for (const name of ['pushState', 'replaceState']) {
     const native = history[name];

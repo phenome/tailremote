@@ -17,10 +17,11 @@ const swapCode = URL.createObjectURL(await swap.blob());
 export const supported = () => !!window.RTCRtpScriptTransform && 'requestFrame' in (window.CanvasCaptureMediaStreamTrack?.prototype || {}) && RTCRtpSender.getCapabilities('video').codecs.some(isH264);
 
 // Not every browser can encode H.265, and Chrome takes over a second to start.
-// So the app finds H.264 only.
+// The app reads the browser's codecs when it starts (before 2.5: at each
+// connection), so what it asks for is limited here.
 export function onlyH264() {
-  const { codecs, ...rest } = RTCRtpReceiver.getCapabilities('video'), all = RTCRtpReceiver.getCapabilities.bind(RTCRtpReceiver);
-  RTCRtpReceiver.getCapabilities = (kind) => (kind === 'video' ? { ...rest, codecs: codecs.filter(isH264) } : all(kind));
+  const native = RTCRtpTransceiver.prototype.setCodecPreferences;
+  RTCRtpTransceiver.prototype.setCodecPreferences = function (codecs) { native.call(this, codecs.filter(isH264)); };
 }
 
 // The relay is shared and free. A low frame rate would make each frame late there.
@@ -68,7 +69,7 @@ async function describe(pc) {
 export async function offer(app, body, request, NativePC) {
   const copies = 'createEncodedStreams' in RTCRtpSender.prototype; // a script transform drops copies
   const pc = new NativePC({ encodedInsertableStreams: copies }), wanted = JSON.parse(body), channels = {}, early = [], ports = {}, tracks = [];
-  wanted.codec = 'H264'; // also if the user chose another
+  Object.assign(wanted, { codec: 'H264', hdr: false }); // also if the user chose another
   let send = () => {}, answered, got = 0, gotAt, shown = 0, idle = 0, asked = 0;
   const answer = new Promise((resolve) => { answered = resolve; });
 
