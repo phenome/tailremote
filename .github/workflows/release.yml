@@ -210,7 +210,14 @@ jobs:
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           MACOS_SIGNING: ${{ inputs.macos_signing }}
-        run: ./macos/release.sh
+        run: |
+          set -o pipefail
+          ./macos/release.sh | tee "$RUNNER_TEMP/release.log"
+          # A repacked image uses xz's ARM64 filter, which macOS 13 cannot read.
+          if ! grep -q '^Kept the DMG of hdiutil' "$RUNNER_TEMP/release.log"; then
+            echo "::error::repack-dmg.py has repacked the DMG, so macOS 13 cannot open it. Do not publish it."
+            exit 1
+          fi
 
       - name: macOS Release smoke gate
         run: |
