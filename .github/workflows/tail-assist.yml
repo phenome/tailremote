@@ -96,7 +96,9 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           tag="tail-assist-v$VERSION"
-          if gh release view "$tag" >/dev/null 2>&1 || gh api "repos/$GH_REPO/git/ref/tags/$tag" >/dev/null 2>&1; then
+          releases=$(gh api --paginate "repos/$GH_REPO/releases" --jq '.[].tag_name')
+          tags=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" --jq '.[].ref | ltrimstr("refs/tags/")')
+          if grep -qxF "$tag" <<<"$releases"$'\n'"$tags"; then
             echo "::error::$tag exists already. Delete the draft first."
             exit 1
           fi
