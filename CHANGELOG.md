@@ -10,7 +10,7 @@ Each release section is the single source of truth for GitHub Release notes (ext
 ### Highlights
 - **All of upstream's v2.5.0 and v2.5.1**: HDR10 video, chosen automatically in Maxxing mode, less load on Linux computers, a clearer access code card, and many fixes. Without a direct path, a Tailcat link still sends H.264 without HDR.
 - **More commands on Linux**: `tailremote direct`, `tailremote update` and `tailremote wake`, as on macOS and Windows. `tailremote direct rotate-token` replaces the LAN link and the Tailcat link, also while the host is off.
-- **`tailremote start` and `tailremote stop` on Linux are now upstream's**, with `--stable-link` added. **`tailremote stop` on Linux** also ends a host that runs in a terminal.
+- **`tailremote stop` on Linux** also ends a host that runs in a terminal.
 
 ### Fixes
 - **Copy on a Linux computer, use it in the browser**: Text you copy there now reaches the browser's clipboard by itself, and the browser offers to download files you copy. After that, Ctrl+V in the browser pastes this text or these files, until you leave the page.
