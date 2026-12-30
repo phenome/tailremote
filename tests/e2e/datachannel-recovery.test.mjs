@@ -162,7 +162,7 @@ test('real DataChannel loss recovers input while RTP stays connected', { timeout
   const chrome = findChrome();
   const server = await startServer();
   const profile = await mkdtemp(path.join(tmpdir(), 'tailremote-dc-'));
-  const proc = spawn(chrome, ['--headless=new', '--disable-gpu', '--no-first-run',
+  const proc = spawn(chrome, ['--headless=new', '--disable-extensions', '--disable-gpu', '--no-first-run',
     '--no-default-browser-check', '--autoplay-policy=no-user-gesture-required',
     '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   let cdp;
