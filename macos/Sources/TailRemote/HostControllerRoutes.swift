@@ -28,6 +28,9 @@ extension HostController {
                 "deviceType": Self.localDeviceType,
                 "viewing": media.hasViewer(address: req.clientIP),
             ]
+            if let deviceId = Self.localDeviceID {
+                devicePayload["deviceId"] = deviceId
+            }
             if !req.direct {
                 devicePayload["lan"] = WakeOnLAN.activeLANInterfaces().map(\.dictionary)
             }
@@ -73,6 +76,7 @@ extension HostController {
             "networkError": networkError as Any, "displayError": displayError as Any,
             "screenRecording": system.screenRecording,
             "accessibility": AXIsProcessTrusted(),
+            "stylus": true,
             "launchAtLogin": system.launchAtLogin,
             "connections": media.sessionCount, "sessions": sessions,
             "displays": displays.list(),
@@ -81,6 +85,9 @@ extension HostController {
             "direct": directStatusPayload(includeToken: req.local),
             "lan": localLANs.map(\.dictionary)
         ]
+        if let deviceId = Self.localDeviceID {
+            status["deviceId"] = deviceId
+        }
         // A LAN viewer must not learn the Internet link.
         if req.local {
             status["tailcat"] = ["url": tailcat.url ?? "", "error": tailcat.error ?? "", "stable": tailcat.stable] as [String: Any]
@@ -157,6 +164,7 @@ extension HostController {
         let showCursor: Bool
         let codec: String?
         let preferredCodec: String?
+        let hdr: Bool
         let hevcLevel: Int?
         let maxCaptureSize: (width: Int, height: Int)?
         let trace: Bool
@@ -184,6 +192,7 @@ extension HostController {
         let showCursor = try JSONObject.optBool(o, "showCursor") == true
         let codec = try JSONObject.optString(o, "codec")
         let preferredCodec = try JSONObject.optString(o, "preferredCodec")
+        let hdr = try JSONObject.optBool(o, "hdr") == true
         let hevcLevel = try JSONObject.optInt(o, "hevcLevel")
             .flatMap { $0 >= CaptureLimits.minHEVCLevel ? $0 : nil }
         let rawMaxWidth = try JSONObject.optInt(o, "maxWidth")
@@ -201,7 +210,7 @@ extension HostController {
         return ParsedOffer(
             sdp: sdp, display: display, fps: fps, audio: audio,
             maxBitrateMbps: maxBitrateMbps, showCursor: showCursor,
-            codec: codec, preferredCodec: preferredCodec, hevcLevel: hevcLevel,
+            codec: codec, preferredCodec: preferredCodec, hdr: hdr, hevcLevel: hevcLevel,
             maxCaptureSize: maxCaptureSize, trace: trace, switchDirection: switchDirection,
             clientID: clientID
         )
@@ -242,7 +251,7 @@ extension HostController {
             let result = try await media.answer(
                 sdp: parsed.sdp, displayID: parsed.display, fps: parsed.fps,
                 maxBitrateMbps: parsed.maxBitrateMbps, showCursor: parsed.showCursor,
-                codec: parsed.codec, preferredCodec: parsed.preferredCodec, hevcLevel: parsed.hevcLevel,
+                codec: parsed.codec, preferredCodec: parsed.preferredCodec, hdr: parsed.hdr, hevcLevel: parsed.hevcLevel,
                 maxCaptureSize: parsed.maxCaptureSize, audio: parsed.audio,
                 hostIPs: hostIPs, viewer: viewer, direct: req.direct,
                 ownerClientIP: Self.normalizeClientIP(req.clientIP),
@@ -292,6 +301,13 @@ extension HostController {
             if let fps, !Self.supportedFrameRates.contains(fps) {
                 throw PlatformError("Unsupported frame rate.", status: 400)
             }
+            let updateMaxSize = try JSONObject.optBool(body, "updateMaxSize") == true
+            let maxWidth = try JSONObject.optInt(body, "maxWidth") ?? 0
+            let maxHeight = try JSONObject.optInt(body, "maxHeight") ?? 0
+            if updateMaxSize && !((maxWidth == 0 && maxHeight == 0) ||
+                (320...16384).contains(maxWidth) && (320...16384).contains(maxHeight)) {
+                throw PlatformError("Invalid capture size.", status: 400)
+            }
             let ok: Bool
             if let targetDisplay {
                 ok = try await media.switchDisplay(
@@ -302,11 +318,12 @@ extension HostController {
             } else {
                 ok = try await media.updateStream(
                     sessionID: sessionID, maxBitrateMbps: maxBitrateMbps,
-                    updateBitrate: updateBitrate, fps: fps, showCursor: showCursor
+                    updateBitrate: updateBitrate, fps: fps, showCursor: showCursor,
+                    updateMaxSize: updateMaxSize, maxSize: maxWidth > 0 ? (maxWidth, maxHeight) : nil
                 )
             }
             guard ok else { throw PlatformError("Session closed.", status: 404) }
-            return [:] as [String: String]
+            return updateMaxSize && targetDisplay == nil ? ["maxSizeApplied": true] : [:]
         }
         throw PlatformError("Unknown endpoint.", status: 404)
     }

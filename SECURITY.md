@@ -17,14 +17,14 @@ The following are intentional design boundaries and are not treated as security 
 - **Direct Mode transport and short codes**: Direct Mode is for trusted LAN/VPN networks only (plain HTTP signaling with a 6-character code and per-source exponential backoff).
 - **Authorized viewer actions**: Once a viewer is authorized to control the remote desktop, normal desktop actions (such as file uploads, clipboard sync, or triggering a host update) are expected behavior, not privilege escalation.
 - **Personal file transfers**: Files transferred between your own devices intentionally omit forced Mark-of-the-Web or quarantine attributes.
-- **Update checks and unsigned test builds**: Periodic update checks contact `https://updates.tailremote.com/latest.json`, or `https://github.com/phenome/tailremote/releases/latest/download/latest.json` on Linux and macOS in this fork (no analytics or user tracking). Self-built or unsigned development builds intentionally skip release signature pinning.
+- **Update checks, locale packs, and unsigned test builds**: Periodic update checks contact `https://updates.tailremote.com/latest.json`, or `https://github.com/phenome/tailremote/releases/latest/download/latest.json` on Linux and macOS in this fork, and non-English web UI locale packs are fetched on demand from `https://dl.tailremote.com` and cached locally (no analytics or user tracking). Self-built or unsigned development builds intentionally skip release signature pinning.
 - **Unverified static/automated scans**: Reports must include a concrete, reproducible proof of concept against a running current release rather than unverified static-analysis or automated checklist output.
 
 ## Release Integrity & Privacy
 
 - Official published releases on `github.com/LewisOrton/tailremote/releases` are built directly from public source on GitHub-hosted Actions runners and ship with SHA-256 checksums (`SHA256SUMS.txt`), GitHub build provenance attestations, and OS code signatures (Apple Developer ID signing and notarization on macOS; Authenticode EV on Windows when signing is configured; unsigned CI builds are for testing only).
 - This fork's releases on `github.com/phenome/tailremote/releases` are built the same way, with the same checksums and attestations for the packages. The macOS app is only signed ad hoc, and the Linux packages are not signed. `latest.json`, which tells installed hosts about an update and its checksum, is in the same release and has no attestation. The checksum therefore finds a broken download, but does not protect against someone who can publish releases there: updates rest on HTTPS and that GitHub account.
-- TailRemote collects zero telemetry, analytics, or user data (aside from standard HTTPS requests to the addresses above when checking for updates). All video, audio, and input stays peer-to-peer on your own network, except in Tailcat mode, where it crosses the Internet, directly between both ends or encrypted through Tailcat's relay.
+- TailRemote collects zero telemetry, analytics, or user data (aside from standard HTTPS requests to the addresses above for update checks and language packs). All video, audio, and input stays peer-to-peer on your own network, except in Tailcat mode, where it crosses the Internet, directly between both ends or encrypted through Tailcat's relay.
 
 ## Supported Versions
 

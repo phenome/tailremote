@@ -174,14 +174,14 @@ final class TailcatTests: XCTestCase {
         try await server.configureDirect(config)
         _ = try await start()
         let pid = pid_t(try input()[3])!
-        await server.tailcatListener?.changed(.failed(.posix(.ENETDOWN)))
+        await server.tailcatListener?.changed(.failed(.posix(.ENETDOWN)), onListening: {})
         try await wait("reason") { host.tailcat.error?.hasPrefix("port: ") == true }
         XCTAssertNil(host.tailcat.url)
         try await wait("helper gone") { kill(pid, 0) != 0 }
         _ = await rotate()
         XCTAssertNotNil(host.tailcat.error, "not \"starting\"")
         XCTAssertNil(host.directError)
-        await server.directListener?.changed(.failed(.posix(.ENETDOWN)))
+        await server.directListener?.changed(.failed(.posix(.ENETDOWN)), onListening: {})
         try await wait("LAN reason") { host.directError != nil }
     }
 

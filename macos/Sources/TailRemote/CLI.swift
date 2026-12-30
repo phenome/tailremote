@@ -8,12 +8,14 @@ enum TailRemoteCLI {
 
     static func shouldHandle(_ args: [String]) -> Bool {
         guard args.count >= 2 else { return false }
-        switch args[1] {
-        case "start", "stop", "url", "status", "update", "display", "direct", "wake", "help", "--help", "-h":
-            return true
-        default:
+        let first = args[1]
+        if ["--headless", "--daemon", "--ui-smoke", "--ui-fuzz"].contains(first) {
             return false
         }
+        if first.hasPrefix("-psn_") || first.hasPrefix("-Apple") || first.hasPrefix("-NS") {
+            return false
+        }
+        return true
     }
 
     static func activateExistingIfRunning() {
@@ -28,6 +30,9 @@ enum TailRemoteCLI {
 
         let code: Int32
         switch cmd {
+        case "--version":
+            print(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev")
+            code = 0
         case "help", "--help", "-h":
             printHelp()
             code = 0
