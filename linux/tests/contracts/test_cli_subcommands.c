@@ -666,7 +666,7 @@ static void test_start_stop_systemd(const char *bin, const char *settings_path,
 
     FILE *lf = fopen(sd_log, "r");
     CHECK(lf != NULL);
-    char log_buf[1024] = {0};
+    char log_buf[8192] = {0};
     size_t ln = fread(log_buf, 1, sizeof(log_buf) - 1, lf);
     fclose(lf);
     log_buf[ln] = '\0';

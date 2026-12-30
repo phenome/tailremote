@@ -435,6 +435,8 @@ if(BUILD_TESTING)
   )
   target_link_libraries(test_cli_subcommands PRIVATE pthread)
   add_test(NAME test_cli_subcommands COMMAND test_cli_subcommands $<TARGET_FILE:tailremote>)
+  # These start the host. Its Tailcat helper must not use the public relays.
+  set_tests_properties(test_cli_subcommands test_update_check PROPERTIES ENVIRONMENT "HTTPS_PROXY=http://127.0.0.1:1")
 
   add_executable(test_vaapi_hevc_geom
     tests/test_vaapi_hevc_geom.c
