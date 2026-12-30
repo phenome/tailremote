@@ -24,6 +24,7 @@
 static const char *const k_service_name = "tailremote-host.service";
 
 static bool systemd_service_is_active(void);
+static int wait_for_host(uint16_t port, bool stable);
 
 static void sleep_ms(int ms) {
     struct timespec ts = { ms / 1000, (long)(ms % 1000) * 1000000L };
@@ -76,7 +77,10 @@ static bool status_is_ready(const tr_jv_t *status) {
 
 static int finish_start(const tr_jv_t *status, bool stable) {
     tr_cli_print_status_summary(status);
-    if (link_is_stable(status) == stable) return 0;
+    if (link_is_stable(status) == stable) {
+        if (!stable || tr_jv_str(tr_jv_get(tr_jv_get(status, "tailcat"), "url"), "")[0]) return 0;
+        return tr_cli_fail("TailRemote runs, but has no stable link yet.");
+    }
     return tr_cli_fail("TailRemote runs with the other link choice. Repeat the command. If that does not help, "
                        "undo your changes to the service with: systemctl --user revert tailremote-host.service");
 }
@@ -98,15 +102,20 @@ int tr_cli_cmd_start(int argc, char **argv) {
         return tr_cli_fail(msg);
     }
 
-    tr_jv_t *existing = tr_cli_fetch_status(port, NULL);
+    tr_cli_http_err_t err;
+    tr_jv_t *existing = tr_cli_fetch_status(port, &err);
     bool restart = existing != NULL;
+    if (!existing && err != TR_CLI_HTTP_NOT_RUNNING) { /* it may have a stable link */
+        return tr_cli_fail("TailRemote or another program uses the port, but does not give its status. "
+                           "If it is TailRemote, run `tailremote stop` first.");
+    }
     if (existing) {
         bool done = link_is_stable(existing) == stable;
-        if (done) tr_cli_print_status_summary(existing);
         tr_json_free(existing);
-        if (done) return 0;
+        if (done) return wait_for_host(port, stable);
         if (!systemd_service_is_active()) {
-            return tr_cli_fail("TailRemote runs in a terminal with the other link choice. Run `tailremote stop` first.");
+            return tr_cli_fail("TailRemote runs with the other link choice, and systemd does not say that it is the service. "
+                               "Run `tailremote stop` first.");
         }
     }
 
@@ -133,7 +142,10 @@ int tr_cli_cmd_start(int argc, char **argv) {
         return tr_cli_fail(msg);
     }
     free(sd_out);
+    return wait_for_host(port, stable);
+}
 
+static int wait_for_host(uint16_t port, bool stable) {
     tr_jv_t *last_status = NULL;
     for (int i = 0; i < 60; ++i) {
         tr_jv_t *st = tr_cli_fetch_status(port, NULL);

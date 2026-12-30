@@ -40,6 +40,7 @@ typedef struct {
 typedef struct {
     int srv_fd;
     atomic_bool stop;
+    const char *status; /* "200 OK" if NULL */
     const char *body;
 } http_stub_t;
 
@@ -274,9 +275,9 @@ static void *http_stub_thread(void *arg) {
         const char *body = st->body ? st->body : "{}";
         char resp[1024];
         int n = snprintf(resp, sizeof(resp),
-                         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                         "HTTP/1.1 %s\r\nContent-Type: application/json\r\n"
                          "Content-Length: %zu\r\nConnection: close\r\n\r\n%s",
-                         strlen(body), body);
+                         st->status ? st->status : "200 OK", strlen(body), body);
         if (n > 0) (void)send(cfd, resp, (size_t)n, 0);
         close(cfd);
     }
@@ -372,13 +373,13 @@ static void test_direct_offline(const char *bin, const char *settings_path, cons
     assert_settings_0600(settings_path, true, 7545, tok_after_port);
     CHECK(strcmp(tok_after_port, tok1) == 0);
 
-    /* Both links are replaced, or none */
+    /* If the stable link cannot be replaced, the LAN link is not either */
     char key_file[320];
     snprintf(key_file, sizeof(key_file), "%s/cfg/tailcat.key", g_clean.tmpdir);
     const char *a_rot[] = { "direct", "rotate-token", NULL };
     CHECK(mkdir(key_file, 0700) == 0);
     run_cli(bin, a_rot, env, &r);
-    CHECK(r.exit_code == 1 && strstr(r.err, "Could not remove tailcat.key.") != NULL);
+    CHECK(r.exit_code == 1 && strstr(r.err, "Could not remove tailcat.key: ") != NULL);
     assert_settings_0600(settings_path, true, 7545, tok_after_port);
     CHECK(strcmp(tok_after_port, tok1) == 0);
     CHECK(rmdir(key_file) == 0);
@@ -649,12 +650,13 @@ static void test_start_stop_systemd(const char *bin, const char *settings_path,
     snprintf(env_file, sizeof(env_file), "%s/cfg/service.env", g_clean.tmpdir);
     snprintf(key_file, sizeof(key_file), "%s/cfg/tailcat.key", g_clean.tmpdir);
     const char *a_stable[] = { "start", "--stable-link", NULL };
+    /* No relay, so no link */
     run_cli(bin, a_stable, env, &r);
-    CHECK(r.exit_code == 0 && strstr(r.out, "Tailcat:") != NULL);
+    CHECK(r.exit_code == 1 && strstr(r.out, "Tailcat:") != NULL && strstr(r.err, "no stable link yet") != NULL);
     CHECK(access(env_file, F_OK) == 0);
     write_file(key_file, "key", 0600);
     run_cli(bin, a_stable, env, &r);
-    CHECK(r.exit_code == 0 && access(key_file, F_OK) == 0);
+    CHECK(r.exit_code == 1 && strstr(r.err, "no stable link yet") != NULL && access(key_file, F_OK) == 0);
     run_cli(bin, a_start, env, &r);
     CHECK(r.exit_code == 0 && access(env_file, F_OK) != 0 && access(key_file, F_OK) != 0);
 
@@ -672,6 +674,89 @@ static void test_start_stop_systemd(const char *bin, const char *settings_path,
     log_buf[ln] = '\0';
     CHECK(strstr(log_buf, "--user start tailremote-host.service") != NULL);
     CHECK(strstr(log_buf, "--user stop tailremote-host.service") != NULL);
+}
+
+/* A plain start deletes the key of a stable link, so only when it may */
+static void test_start_link_choice(const char *bin, const char *settings_path, const char *bin_dir) {
+    static const char stable[] = "{\"url\":\"https://h\",\"tailcat\":{\"stable\":true,\"url\":\"https://l\"}}";
+    static const char no_link[] = "{\"url\":\"https://h\",\"tailcat\":{\"stable\":true,\"error\":\"no relay\"}}";
+    static const char not_stable[] = "{\"url\":\"https://h\",\"tailcat\":{\"stable\":false,\"url\":\"https://l\"}}";
+    static const char idle[] = "#!/bin/sh\n[ \"$2\" != is-active ] || { echo inactive; exit 3; }\n";
+    static const char ignores[] = "#!/bin/sh\n[ \"$2\" != is-active ] || echo active\n";
+    static const char *const plain[] = { "start", NULL }, *const with_stable[] = { "start", "--stable-link", NULL };
+    const struct {
+        const char *const *args;
+        const char *status, *body, *systemctl;
+        bool env_blocked;
+        const char *err; /* NULL: succeeds */
+    } cases[] = {
+        { plain, "401 Unauthorized", "{}", ignores, false, "does not give its status" },
+        { plain, NULL, "not JSON", ignores, false, "does not give its status" },
+        { plain, NULL, NULL, ignores, false, "does not give its status" }, /* no answer */
+        { with_stable, "401 Unauthorized", "{}", ignores, false, "does not give its status" },
+        { plain, NULL, stable, idle, false, "Run `tailremote stop` first" },
+        { with_stable, NULL, not_stable, idle, false, "Run `tailremote stop` first" },
+        { with_stable, NULL, stable, idle, false, NULL },
+        { with_stable, NULL, no_link, idle, false, "no stable link yet" },
+        { with_stable, NULL, not_stable, ignores, false, "runs with the other link choice. Repeat" },
+        { with_stable, NULL, not_stable, ignores, true, "Could not save the link choice: " },
+        { plain, NULL, stable, ignores, true, "Could not save the link choice: " }, /* may delete the key */
+    };
+    char sd_path[320], key_file[320], env_file[320], blocker[340], env_settings[360], env_port[64], env_path[320];
+    snprintf(sd_path, sizeof(sd_path), "%s/systemctl", bin_dir);
+    snprintf(key_file, sizeof(key_file), "%s/cfg/tailcat.key", g_clean.tmpdir);
+    snprintf(env_file, sizeof(env_file), "%s/cfg/service.env", g_clean.tmpdir);
+    snprintf(blocker, sizeof(blocker), "%s/x", env_file);
+    snprintf(env_settings, sizeof(env_settings), "TAILREMOTE_SETTINGS_PATH=%s", settings_path);
+    snprintf(env_path, sizeof(env_path), "PATH=%s:/usr/bin:/bin", bin_dir);
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        int srv = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        CHECK(srv >= 0);
+        struct sockaddr_in addr = { .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
+        socklen_t alen = sizeof(addr);
+        CHECK(bind(srv, (struct sockaddr *)&addr, sizeof(addr)) == 0 && listen(srv, 4) == 0);
+        CHECK(getsockname(srv, (struct sockaddr *)&addr, &alen) == 0);
+        snprintf(env_port, sizeof(env_port), "TAILREMOTE_HOST_PORT=%u", (unsigned)ntohs(addr.sin_port));
+        const char *env[] = { env_settings, env_port, env_path, NULL };
+        g_clean.stub.srv_fd = srv;
+        g_clean.stub.status = cases[i].status;
+        g_clean.stub.body = cases[i].body;
+        atomic_store(&g_clean.stub.stop, false);
+        if (cases[i].body) {
+            CHECK(pthread_create(&g_clean.stub_th, NULL, http_stub_thread, &g_clean.stub) == 0);
+            g_clean.stub_started = true;
+        }
+        write_file(sd_path, cases[i].systemctl, 0755);
+        write_file(key_file, "key", 0600);
+        if (cases[i].env_blocked) {
+            CHECK(mkdir(env_file, 0700) == 0);
+            write_file(blocker, "", 0600);
+        } else {
+            write_file(env_file, "TAILREMOTE_LINK=--stable-link\n", 0600);
+        }
+
+        cmd_result_t r;
+        run_cli(bin, cases[i].args, env, &r);
+        if (cases[i].err ? r.exit_code != 1 || !strstr(r.err, cases[i].err) : r.exit_code != 0) {
+            fprintf(stderr, "FAIL start case %zu: exit %d, %s\n", i, r.exit_code, r.err);
+            exit(1);
+        }
+        CHECK(!cases[i].err || !strstr(strstr(r.err, "Error: ") + 1, "Error: ")); /* it stops there */
+        CHECK(access(env_file, F_OK) == 0);
+        CHECK(access(key_file, F_OK) == 0 || (cases[i].env_blocked && cases[i].args == plain));
+
+        if (g_clean.stub_started) {
+            atomic_store(&g_clean.stub.stop, true);
+            CHECK(pthread_join(g_clean.stub_th, NULL) == 0);
+            g_clean.stub_started = false;
+        }
+        close(srv);
+        g_clean.stub.srv_fd = -1;
+        g_clean.stub.status = NULL;
+        (void)unlink(key_file);
+        if (cases[i].env_blocked) CHECK(unlink(blocker) == 0 && rmdir(env_file) == 0);
+        else CHECK(unlink(env_file) == 0);
+    }
 }
 
 static void test_wake_validation(const char *bin, const char *path_nosd) {
@@ -814,6 +899,7 @@ int main(int argc, char **argv) {
     test_direct_offline(bin, settings_path, bin_nosd);
     test_direct_live_and_stop_up(bin, settings_path, web_dir, bin_nosd);
     test_start_stop_systemd(bin, settings_path, web_dir, bin_dir);
+    test_start_link_choice(bin, settings_path, bin_dir);
     test_wake_validation(bin, bin_nosd);
     test_update_check(bin, bin_nosd);
 

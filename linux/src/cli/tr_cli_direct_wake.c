@@ -186,9 +186,11 @@ int tr_cli_cmd_direct(int argc, char **argv) {
             }
         }
         char key[PATH_MAX]; /* a stable link must be new as well */
-        if (rotate_token && (!tr_settings_key_path("tailcat.key", key, sizeof(key)) ||
-                             (unlink(key) != 0 && errno != ENOENT))) {
-            return tr_cli_fail("Could not remove tailcat.key.");
+        if (rotate_token && tr_settings_key_path("tailcat.key", key, sizeof(key)) &&
+            unlink(key) != 0 && errno != ENOENT) {
+            char msg[160];
+            snprintf(msg, sizeof(msg), "Could not remove tailcat.key: %s", strerror(errno));
+            return tr_cli_fail(msg);
         }
         if (!tr_settings_save_direct(&cfg)) {
             return tr_cli_fail("Could not save Direct Network settings.");
