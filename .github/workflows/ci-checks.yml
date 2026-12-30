@@ -12,10 +12,12 @@ on:
       - 'tests/web_smoke.py'
       - 'tests/e2e/smoke/*'
       - 'tests/e2e/datachannel-recovery.test.mjs'
+      - 'tests/e2e/tailcat-page.test.mjs'
       - 'tests/linux/**'
       - 'tests/media/**'
       - 'tests/macos/**'
       - 'tailrtc/**'
+      - 'tailcat/**'
       - 'linux/**'
       - 'macos/**'
       - 'shared/**'
@@ -39,6 +41,7 @@ jobs:
       tailrtc: ${{ steps.filter.outputs.tailrtc }}
       linux: ${{ steps.filter.outputs.linux }}
       macos: ${{ steps.filter.outputs.macos }}
+      tailcat: ${{ steps.filter.outputs.tailcat }}
     steps:
       - name: Checkout repository
         if: github.event_name != 'workflow_dispatch'
@@ -62,6 +65,7 @@ jobs:
               echo "tailrtc=true"
               echo "linux=true"
               echo "macos=true"
+              echo "tailcat=true"
             } >> "$GITHUB_OUTPUT"
             exit 0
           }
@@ -86,6 +90,7 @@ jobs:
           tailrtc=false
           linux=false
           macos=false
+          tailcat=false
 
           while IFS= read -r f; do
             [[ -z "$f" ]] && continue
@@ -97,6 +102,9 @@ jobs:
                 web=true
                 linux=true
                 macos=true
+                ;;
+              tailcat/*|tests/tailcat-relay.test.mjs|tests/e2e/tailcat-page.test.mjs)
+                tailcat=true
                 ;;
               tests/*.test.mjs|tests/web_smoke.py|tests/e2e/smoke/*|tests/e2e/datachannel-recovery.test.mjs)
                 web=true
@@ -124,6 +132,7 @@ jobs:
             echo "tailrtc=$tailrtc"
             echo "linux=$linux"
             echo "macos=$macos"
+            echo "tailcat=$tailcat"
           } >> "$GITHUB_OUTPUT"
 
   web-checks:
@@ -151,6 +160,33 @@ jobs:
         env:
           WEB_E2E_CHROME: /usr/bin/google-chrome
         run: node --test tests/e2e/datachannel-recovery.test.mjs
+
+  tailcat-tests:
+    name: Tailcat Helper & Page Tests
+    needs: changes
+    if: needs.changes.outputs.tailcat == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: tailcat/go.mod
+          cache-dependency-path: tailcat/go.sum
+
+      - name: Check and test the helper
+        working-directory: tailcat
+        run: |
+          go vet .
+          GOOS=js GOARCH=wasm go vet ./wasm
+          go test -race .
+
+      - name: Test the page
+        env:
+          WEB_E2E_CHROME: /usr/bin/google-chrome
+        run: node --test tests/tailcat-relay.test.mjs tests/e2e/tailcat-page.test.mjs
 
   tailrtc-tests:
     name: TailRTC C Unit Tests (ASan/UBSan)
