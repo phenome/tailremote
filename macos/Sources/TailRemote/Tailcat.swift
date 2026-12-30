@@ -132,6 +132,7 @@ final class Tailcat {
             try child.run()
         } catch {
             stdout.fileHandleForReading.readabilityHandler = nil
+            stop() // the handler may already have seen the end of the pipe, which must not replace this reason
             return retry("Could not start Tailcat: " + error.localizedDescription)
         }
         process = child

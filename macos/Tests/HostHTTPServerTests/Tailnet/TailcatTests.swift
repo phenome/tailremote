@@ -438,9 +438,15 @@ final class TailcatTests: XCTestCase {
             host.tailcat.start(port: port)
             try await Task.sleep(nanoseconds: 200_000_000)
             let before = descriptors()
-            try await Task.sleep(nanoseconds: 1_000_000_000)
+            // Look at every reason, not only the last one: a late event of a try must not replace it.
+            var reasons = Set<String>()
+            let end = Date() + 1
+            while Date() < end {
+                reasons.insert(host.tailcat.error ?? "-")
+                await Task.yield()
+            }
             XCTAssertLessThan(descriptors(), before + 10, message)
-            XCTAssertTrue(host.tailcat.error?.hasPrefix(message) == true, host.tailcat.error ?? "-")
+            XCTAssertTrue(reasons.allSatisfy { $0.hasPrefix(message) }, "\(reasons)")
         }
     }
 
