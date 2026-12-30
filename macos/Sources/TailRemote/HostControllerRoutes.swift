@@ -71,7 +71,7 @@ extension HostController {
         var status: [String: Any] = [
             "name": deviceName,
             "platform": "macos",
-            "url": access?.url.absoluteString as Any,
+            "url": (req.tailcatSecret == nil ? access?.url.absoluteString : nil) as Any,
             "sameDevice": isSameDeviceRequest(req),
             "networkError": networkError as Any, "displayError": displayError as Any,
             "screenRecording": system.screenRecording,
@@ -82,12 +82,12 @@ extension HostController {
             "displays": displays.list(),
             "codecs": media.supportedCodecs, "localSettings": req.local,
             "update": AppUpdater.shared.remoteStatusPayload(),
-            "direct": directStatusPayload(includeToken: req.local),
             "lan": (req.tailcatSecret == nil ? localLANs : []).map(\.dictionary)
         ]
-        // A replaced link must not show that it is the same computer.
-        if req.tailcatSecret == nil, let deviceId = Self.localDeviceID {
-            status["deviceId"] = deviceId
+        // A replaced link must not show that it is the same computer, nor its addresses.
+        if req.tailcatSecret == nil {
+            status["direct"] = directStatusPayload(includeToken: req.local)
+            if let deviceId = Self.localDeviceID { status["deviceId"] = deviceId }
         }
         // A LAN viewer must not learn the Internet link.
         if req.local {

@@ -123,7 +123,7 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
 
         tr_jb_obj_begin(&jb);
         tr_jb_kv_str(&jb, "id", s->id);
-        if (s->owner[0]) tr_jb_kv_str(&jb, "clientIp", s->owner);
+        if (s->owner[0] && !tailcat) tr_jb_kv_str(&jb, "clientIp", s->owner);
         tr_jb_kv_bool(&jb, "direct", s->direct);
         tr_jb_kv_str(&jb, "connectionState", rstats.connected ? "connected" : "connecting");
         tr_jb_kv_str(&jb, "iceState", rstats.ice_connected ? "connected" : "checking");

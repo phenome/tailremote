@@ -136,6 +136,8 @@ final class TailcatTests: XCTestCase {
             XCTAssertEqual(status.status, 200)
             XCTAssertNil(status.json["tailcat"])
             XCTAssertNil(status.json["deviceId"])
+            XCTAssertNil(status.json["url"] as? String)
+            XCTAssertNil(status.json["direct"])
             XCTAssertEqual((status.json["lan"] as? [Any])?.count, 0)
             let device = try await request("/api/device", secret: secret)
             XCTAssertNotNil(device.json["name"])
@@ -151,6 +153,7 @@ final class TailcatTests: XCTestCase {
         XCTAssertEqual(viewer.status, 200, "wrong guesses lock no LAN viewer out")
         XCTAssertNil(viewer.json["tailcat"])
         XCTAssertNotNil(viewer.json["deviceId"])
+        XCTAssertNotNil(viewer.json["direct"])
         let status = await local("/api/status")
         XCTAssertEqual((status.json["tailcat"] as? [String: Any])?["url"] as? String, host.tailcat.url)
     }

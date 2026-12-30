@@ -340,6 +340,11 @@ static void test_tailcat(tr_host_t *host, const char *dir, uint16_t main_port) {
     }
     memset(host->auth_fails, 0, sizeof(host->auth_fails));
     assert(strstr(reply_with(lan, "/api/status", "Cookie", "tr_auth=A3K9M7").body, "deviceId") != NULL);
+    tr_session_t other_viewer = { .owner = "198.51.100.9" };
+    host->sessions[0] = &other_viewer;
+    assert(strstr(reply_with(lan, "/api/status", "Cookie", "tr_auth=A3K9M7").body, "198.51.100.9") != NULL);
+    assert(strstr(reply_with(port, "/api/status", "X-TailRemote-Tailcat", secret).body, "198.51.100.9") == NULL);
+    host->sessions[0] = NULL;
 
     /* The link outlives a helper which dies, but not a rotation or a new host */
     FILE *f = fopen(pid, "r");
