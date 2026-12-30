@@ -17,6 +17,11 @@ permissions:
 env:
   VERSION: ${{ inputs.version }}
 
+# A second run waits, and then finds the release of the first.
+concurrency:
+  group: tail-assist
+  cancel-in-progress: false
+
 jobs:
   helper:
     if: github.repository == 'phenome/tailremote'
