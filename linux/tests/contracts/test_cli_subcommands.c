@@ -103,7 +103,7 @@ static void cleanup_all(void) {
         static const char *const k_files[] = {
             "cfg/settings.json", "cfg/settings.json.lock", "cfg/local.key", "cfg/local.key.lock",
             "cfg/service.env", "cfg/tailcat.key", "wol-cache.json", "systemctl.log", "sd.pid", "up", "web/index.html",
-            "bin/systemctl", "bin/curl", "bin_nosd/curl"
+            "bin/systemctl", "bin/journalctl", "bin/curl", "bin_nosd/curl"
         };
         char p[384];
         for (size_t i = 0; i < sizeof(k_files) / sizeof(k_files[0]); ++i) {
@@ -759,6 +759,41 @@ static void test_start_link_choice(const char *bin, const char *settings_path, c
     }
 }
 
+/* If the host ends at once, start says why instead of waiting */
+static void test_start_failure(const char *bin, const char *settings_path, const char *bin_dir) {
+    static const struct { const char *state, *result, *journal, *err; } cases[] = {
+        { "auto-restart", "exit-code", "Port 7442 is taken\n", "Error: TailRemote exited: Port 7442 is taken\n" },
+        { "failed", "exit-code", "", "Error: TailRemote exited: exit-code\n" },
+        { "failed", "signal", "not this", "Error: TailRemote exited: signal\n" },
+        { "dead", "success", "not this", "Error: TailRemote was stopped\n" },
+    };
+    char sd_path[320], log_path[320], calls[320], script[1024], env_settings[360], env_port[64], env_path[320];
+    snprintf(sd_path, sizeof(sd_path), "%s/systemctl", bin_dir);
+    snprintf(log_path, sizeof(log_path), "%s/journalctl", bin_dir);
+    snprintf(calls, sizeof(calls), "%s/systemctl.log", g_clean.tmpdir);
+    snprintf(env_settings, sizeof(env_settings), "TAILREMOTE_SETTINGS_PATH=%s", settings_path);
+    snprintf(env_port, sizeof(env_port), "TAILREMOTE_HOST_PORT=%u", (unsigned)pick_unused_port());
+    snprintf(env_path, sizeof(env_path), "PATH=%s:/usr/bin:/bin", bin_dir);
+    const char *env[] = { env_settings, env_port, env_path, NULL }, *args[] = { "start", NULL };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        (void)unlink(calls);
+        snprintf(script, sizeof(script), "#!/bin/sh\necho \"$2\" >>'%s'\n[ \"$2\" != show ] || "
+                 "printf 'Result=%s\\nInvocationID=abc\\nSubState=%s\\n'\n", calls, cases[i].result, cases[i].state);
+        write_file(sd_path, script, 0755);
+        snprintf(script, sizeof(script), "#!/bin/sh\ncase \"$*\" in *_SYSTEMD_INVOCATION_ID=abc) printf '%s';; esac\n", cases[i].journal);
+        write_file(log_path, script, 0755);
+        cmd_result_t r;
+        run_cli(bin, args, env, &r);
+        CHECK(r.exit_code == 1 && strcmp(r.err, cases[i].err) == 0);
+        char log[256] = "";
+        FILE *f = fopen(calls, "r");
+        CHECK(f != NULL);
+        log[fread(log, 1, sizeof(log) - 1, f)] = '\0';
+        fclose(f);
+        CHECK(strcmp(log, "reset-failed\ndaemon-reload\nstart\nshow\n") == 0);
+    }
+}
+
 static void test_wake_validation(const char *bin, const char *path_nosd) {
     char cache_path[320], env_cache[360], env_path[320];
     snprintf(cache_path, sizeof(cache_path), "%s/wol-cache.json", g_clean.tmpdir);
@@ -900,6 +935,7 @@ int main(int argc, char **argv) {
     test_direct_live_and_stop_up(bin, settings_path, web_dir, bin_nosd);
     test_start_stop_systemd(bin, settings_path, web_dir, bin_dir);
     test_start_link_choice(bin, settings_path, bin_dir);
+    test_start_failure(bin, settings_path, bin_dir);
     test_wake_validation(bin, bin_nosd);
     test_update_check(bin, bin_nosd);
 

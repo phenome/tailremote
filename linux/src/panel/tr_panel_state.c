@@ -144,6 +144,7 @@ static bool autostart_sd_run(const char *action, const char *unit) {
 
 bool tr_panel_start_service(void) {
     (void)autostart_sd_run("daemon-reload", NULL); /* after an upgrade */
+    (void)autostart_sd_run("reset-failed", k_systemd_service_name); /* after many crashes */
     return autostart_sd_run("start", k_systemd_service_name);
 }
 

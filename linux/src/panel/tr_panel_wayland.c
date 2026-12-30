@@ -224,14 +224,15 @@ static void *refresh_worker_main(void *arg) {
             tr_cli_http_err_t err;
             tr_json_free(tr_cli_fetch_status(job->host_port, &err)); /* or it is only slow */
             bool start = err == TR_CLI_HTTP_NOT_RUNNING, started = start && tr_panel_start_service();
+            char why[sizeof(p->start_error)] = "Could not start the host. Run `tailremote up` in a terminal to see why";
             for (int i = 0; started && err == TR_CLI_HTTP_NOT_RUNNING && i < 60 && !atomic_load(&p->start_cancel); ++i) {
                 usleep(250000);
                 tr_json_free(tr_cli_fetch_status(job->host_port, &err));
+                if (err == TR_CLI_HTTP_NOT_RUNNING && tr_cli_service_exited(why, sizeof(why))) break;
             }
             tr_panel_refresh_live_state(snap, job->host_port, job->fuzz_mode);
             if (start && err == TR_CLI_HTTP_NOT_RUNNING && !atomic_load(&p->start_cancel)) {
-                snprintf(p->start_error, sizeof(p->start_error),
-                         "Could not start the host. Run `tailremote up` in a terminal to see why");
+                memcpy(p->start_error, why, sizeof(why));
             }
         }
         p->start_host = false;

@@ -61,6 +61,45 @@ static bool save_link_choice(bool stable) {
     return false;
 }
 
+static void copy_property(const char *props, const char *name, char *out, size_t cap) {
+    const char *p = strstr(props, name);
+    if (p) p += strlen(name);
+    snprintf(out, cap, "%.*s", p ? (int)strcspn(p, "\n") : 0, p ? p : "");
+}
+
+bool tr_cli_service_exited(char *why, size_t cap) {
+    const char *show_argv[] = { "systemctl", "--user", "show", "-p", "SubState,Result,InvocationID", k_service_name, NULL };
+    char *out = NULL, state[32], result[32], id[40], match[80];
+    int rc = -1;
+    if (tr_proc_capture(show_argv, 3000, 1024, false, &out, NULL, &rc) != 0 || rc != 0 || !out) {
+        free(out);
+        return false;
+    }
+    copy_property(out, "SubState=", state, sizeof(state));
+    copy_property(out, "Result=", result, sizeof(result));
+    copy_property(out, "InvocationID=", id, sizeof(id));
+    free(out);
+    if (strncmp(state, "auto-restart", 12) != 0 && strcmp(state, "failed") != 0 && strcmp(state, "dead") != 0) return false;
+    if (strcmp(result, "success") == 0) {
+        snprintf(why, cap, "TailRemote was stopped");
+        return true;
+    }
+    /* The host's own last words. The journal can be a moment late. */
+    out = NULL;
+    snprintf(match, sizeof(match), "_SYSTEMD_INVOCATION_ID=%s", id);
+    const char *log_argv[] = { "journalctl", "--user", "-q", "-o", "cat", "-n", "1", match, NULL };
+    for (int i = 0; i < 5 && strcmp(result, "exit-code") == 0 && id[0] && !(out && out[0]); ++i) {
+        if (i) sleep_ms(200);
+        free(out);
+        out = NULL;
+        (void)tr_proc_capture(log_argv, 3000, 4096, false, &out, NULL, NULL);
+    }
+    if (out) out[strcspn(out, "\n")] = '\0';
+    snprintf(why, cap, "TailRemote exited: %s", out && out[0] ? out : result);
+    free(out);
+    return true;
+}
+
 static bool status_is_ready(const tr_jv_t *status) {
     if (!status) return false;
     const tr_jv_t *tailcat = tr_jv_get(status, "tailcat");
@@ -124,6 +163,8 @@ int tr_cli_cmd_start(int argc, char **argv) {
     }
 
     if (!save_link_choice(stable)) return 1;
+    const char *reset_argv[] = { "systemctl", "--user", "reset-failed", k_service_name, NULL }; /* after many crashes */
+    (void)tr_proc_capture(reset_argv, 3000, 4096, true, NULL, NULL, NULL);
     const char *reload_argv[] = { "systemctl", "--user", "daemon-reload", NULL }; /* after an upgrade */
     (void)tr_proc_capture(reload_argv, 10000, 4096, true, NULL, NULL, NULL);
     const char *sd_argv[] = { "systemctl", "--user", restart ? "restart" : "start", k_service_name, NULL };
@@ -148,7 +189,13 @@ int tr_cli_cmd_start(int argc, char **argv) {
 static int wait_for_host(uint16_t port, bool stable) {
     tr_jv_t *last_status = NULL;
     for (int i = 0; i < 60; ++i) {
-        tr_jv_t *st = tr_cli_fetch_status(port, NULL);
+        tr_cli_http_err_t err;
+        char why[384];
+        tr_jv_t *st = tr_cli_fetch_status(port, &err);
+        if (err == TR_CLI_HTTP_NOT_RUNNING && tr_cli_service_exited(why, sizeof(why))) {
+            tr_json_free(last_status);
+            return tr_cli_fail(why);
+        }
         if (st) {
             tr_json_free(last_status);
             last_status = st;
