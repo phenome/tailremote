@@ -541,7 +541,7 @@ static void test_direct_live_and_stop_up(const char *bin, const char *settings_p
     CHECK(waitpid(spoof, &wst, 0) == spoof);
     g_clean.child_pid = 0;
 
-    if (!tcp_port_open(7442)) {
+    for (int hung = 0; hung < 2 && !tcp_port_open(7442); ++hung) {
         pid_t noarg = fork();
         CHECK(noarg >= 0);
         if (noarg == 0) {
@@ -563,13 +563,14 @@ static void test_direct_live_and_stop_up(const char *bin, const char *settings_p
             nap_ms(25);
         }
         CHECK(noarg_up);
+        if (hung) CHECK(kill(noarg, SIGSTOP) == 0); /* it does not react to SIGTERM */
         const char *env_def[] = { env_settings, "TAILREMOTE_HOST_PORT", env_path, NULL };
         run_cli(bin, a_stop, env_def, &r);
         CHECK(r.exit_code == 0);
         CHECK(strstr(r.out, "Stopped TailRemote.") != NULL);
         CHECK(waitpid(noarg, &wst, 0) == noarg);
         g_clean.child_pid = 0;
-        CHECK(WIFEXITED(wst) && WEXITSTATUS(wst) == 0);
+        CHECK(hung ? WIFSIGNALED(wst) && WTERMSIG(wst) == SIGKILL : WIFEXITED(wst) && WEXITSTATUS(wst) == 0);
         CHECK(!tcp_port_open(7442));
     }
 }
