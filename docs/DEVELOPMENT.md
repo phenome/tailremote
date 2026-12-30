@@ -102,7 +102,14 @@ The macOS app is signed ad hoc. For a signed one, join the Apple Developer Progr
 
 The normal Windows app is switched off until it has Tailcat. The comment above `build-windows` in the workflow says what to change then.
 
-Tail Assist is not in the workflow. It is built by hand, as above, and is not signed. Push the commit it was built from first, as its window links to the source, and publish the page (step 2), as its links open there. Then publish the program with its SHA-256 checksum. Check every build with Microsoft Defender on a real Windows before: unsigned programs are sometimes taken for malware.
+Tail Assist has the workflow of the same name, and tags such as `tail-assist-v2.5.1.1`:
+
+1. Publish the page first (step 2 above), as its links open there.
+2. Run the workflow with only the version. It builds and tests the program, and publishes nothing. Its page on GitHub has the program as an artifact.
+3. Run it again with `release`. This also creates a draft pre-release with the program and `SHA256SUMS.txt`, and attests both. An attestation is a public entry which stays forever.
+4. Check the draft's program with Microsoft Defender on Windows: unsigned programs are sometimes taken for malware. Write the notes, and publish it as a pre-release, never as the latest release, where installed hosts look for updates.
+
+The same commit does not give the same program again if GitHub has a newer Visual Studio by then, so test the draft's file, not the first run's.
 
 ---
 

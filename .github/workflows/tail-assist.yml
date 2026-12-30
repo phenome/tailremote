@@ -1,0 +1,112 @@
+name: Tail Assist
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version with four numbers (e.g. 2.5.1.1)'
+        required: true
+      release:
+        description: 'Create a draft release and attest it. The attestation is public and cannot be deleted'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  helper:
+    if: github.repository == 'phenome/tailremote'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check the version
+        run: '[[ "$VERSION" =~ ^[0-9]+(\.[0-9]+){3}$ ]]'
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: tailcat/go.mod
+          cache: false
+
+      - name: Build the helper
+        run: GOOS=windows ./tailcat/build.sh "$PWD/helper"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: helper
+          if-no-files-found: error
+          path: |
+            helper/tailremote-tailcat.exe
+            helper/viewer/THIRD_PARTY_LICENSES.md
+
+  build:
+    needs: helper
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: helper
+          path: helper
+
+      - name: Build and test Tail Assist
+        shell: pwsh
+        run: |
+          $exe = ./windows/build-assist.ps1 -Helper helper/tailremote-tailcat.exe -Version $env:VERSION -Tests | Select-Object -Last 1
+          foreach ($test in 'test_assist_policy', 'test_assist_host') {
+            & (Join-Path (Split-Path $exe) "$test.exe")
+            if ($LASTEXITCODE) { throw "$test failed" }
+          }
+          $found = (Get-Item $exe).VersionInfo.FileVersion
+          if ($found -ne $env:VERSION) { throw "The program says that it is version $found" }
+          Copy-Item $exe .
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: Tail-Assist
+          if-no-files-found: error
+          path: Tail-Assist.exe
+
+  release:
+    if: inputs.release
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: Tail-Assist
+
+      # Never the latest release: there, installed hosts of TailRemote look for updates.
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="tail-assist-v$VERSION"
+          if gh release view "$tag" >/dev/null 2>&1 || gh api "repos/$GH_REPO/git/ref/tags/$tag" >/dev/null 2>&1; then
+            echo "::error::$tag exists already. Delete the draft first."
+            exit 1
+          fi
+          sha256sum Tail-Assist.exe | tee SHA256SUMS.txt
+          gh release create "$tag" Tail-Assist.exe SHA256SUMS.txt --draft --prerelease --latest=false \
+            --target "$GITHUB_SHA" --title "Tail Assist $VERSION for Windows" --notes ''
+
+      # Last, as this is the only step which cannot be undone.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            Tail-Assist.exe
+            SHA256SUMS.txt
