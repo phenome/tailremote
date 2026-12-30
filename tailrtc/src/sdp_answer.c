@@ -462,14 +462,15 @@ int tailrtc_sdp_generate_answer(const tailrtc_sdp_answer_params_t *params,
                 append_msection_transport(out_buf, out_cap, &pos, params,
                                           primary_addr_type, primary_ip, answer_port,
                                           setup_str, offer->audio_mid, 1) != 0 ||
+                /* Not upstream's desktop-video: in one stream, the browser holds the picture back for the sound. */
                 append_fmt(out_buf, out_cap, &pos,
                            "a=sendonly\r\n"
-                           "a=msid:desktop-video system-audio\r\n"
+                           "a=msid:desktop-audio system-audio\r\n"
                            "a=rtcp-mux\r\n"
                            "a=rtpmap:%u opus/48000/2\r\n"
                            "a=fmtp:%u %s\r\n"
                            "a=ssrc:%u cname:tailrtc\r\n"
-                           "a=ssrc:%u msid:desktop-video system-audio\r\n",
+                           "a=ssrc:%u msid:desktop-audio system-audio\r\n",
                            (unsigned)offer->audio_pt,
                            (unsigned)offer->audio_pt,
                            afmtp,

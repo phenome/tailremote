@@ -394,7 +394,7 @@ int main(void)
     CHECK(strstr(answer, "a=group:BUNDLE 0 1 2\r\n") != NULL);
     CHECK(strstr(answer, "a=msid-semantic: WMS desktop-video\r\n") != NULL);
     CHECK(strstr(answer, "a=msid:desktop-video screen\r\n") != NULL &&
-          strstr(answer, "a=msid:desktop-video system-audio\r\n") != NULL);
+          strstr(answer, "a=msid:desktop-audio system-audio\r\n") != NULL);
     CHECK(strstr(answer, "m=application 40123 UDP/DTLS/SCTP webrtc-datachannel\r\n") != NULL);
     CHECK(strstr(answer, "a=sctp-port:5000\r\n") != NULL);
     CHECK(strstr(answer, "a=max-message-size:262144\r\n") != NULL);
