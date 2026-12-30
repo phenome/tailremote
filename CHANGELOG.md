@@ -3,27 +3,21 @@
 All notable changes to TailRemote are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
-## v2.4.0.1 (2026-12-29)
+## v2.5.1.1 (2026-12-30)
 
-> First release of the [phenome/tailremote](https://github.com/phenome/tailremote) fork: upstream's TailRemote v2.4.0 with a Tailcat link. The last number counts the fork's own releases. The fork looks for updates in its own releases.
+> Upstream's TailRemote [v2.5.0](https://github.com/LewisOrton/tailremote/releases/tag/v2.5.0) and [v2.5.1](https://github.com/LewisOrton/tailremote/releases/tag/v2.5.1) in the [phenome/tailremote](https://github.com/phenome/tailremote) fork, which adds a Tailcat link: your desktop from any network with one link, without Tailscale on the viewing device. Links and settings of v2.4.0.1 stay as they are.
 
 ### Highlights
-- **Tailcat links on Linux and macOS**: Open your desktop from any network with one link, without Tailscale on the viewing device. The window has a Tailcat tab, `tailremote status` shows the link, and `tailremote start --stable-link` keeps it across restarts. Whoever has the link controls the computer. A new one is made on every start, unless you ask to keep it.
-- **Tailcat without a direct path**: If the two networks allow no direct connection, the session goes through Tailcat's relay by itself, at up to 4 Mbit/s, which can use 1.8 GB an hour. The Stream panel shows it. Reload the page to try the direct path again.
-- **`tailremote start` and `tailremote stop` on Linux**: They run the host in the background. Opening the window starts it too.
-- **Tray icon on Linux**: Shows that the host is running and whether someone is connected, opens the window, and quits the host.
-- **Own app on macOS**: It has its own ID, settings and update address, so it does not replace upstream's app. Do not run both at once.
+- **All of upstream's v2.5.0 and v2.5.1**: HDR10 video, chosen automatically in Maxxing mode, less load on Linux computers, a clearer access code card, and many fixes. Without a direct path, a Tailcat link still sends H.264 without HDR.
+- **More commands on Linux**: `tailremote direct`, `tailremote update` and `tailremote wake`, as on macOS and Windows. `tailremote direct rotate-token` replaces the LAN link and the Tailcat link, also while the host is off.
+- **`tailremote start` and `tailremote stop` on Linux are now upstream's**, with `--stable-link` added. `stop` also ends a host that runs in a terminal.
 
 ### Fixes
-- **More connections work without a relay**: The host offers every public address of a network with two Internet providers, keeps the browser's address that answered, and says why a connection failed.
-- **Relayed video**: The picture no longer freezes for good when the browser's video encoder stops. A browser whose encoder does not work at all now says that it cannot use the relay.
-- **Mouse cursor on Hyprland**: Viewing a virtual display no longer hides the cursor on the physical monitors.
-- **Updates from the browser on Linux**: The update no longer stops at `sudo` when the host runs in the background. Over Tailcat, an update ends the link unless it is a stable one.
-- **Update check on Linux**: The window no longer says "Up to date" when the check failed or has not run yet.
-- **Files copied on a Mac**: A browser on a Tailcat link can now download them, up to 512 MB each. If that fails, the page says why.
-- **Licences**: The files now include the licences of xxhash and Snappy, which the Tailcat helper and the page contain.
+- **Download files from a Linux host**: The browser can now save files that you copied on the computer.
+- **Less about your computer in a Tailcat session**: The host no longer sends its network adapters' hardware addresses to viewers of a link, nor the permanent ID that upstream's v2.5.1 adds.
 
 ### Install
+- **Update from v2.4.0.1**: Use the button in the window or in the browser. An update restarts the host, so a Tailcat link that is not stable ends.
 - **macOS 13 or later, Apple Silicon**: Open `TailRemote-arm64.dmg` and drag TailRemote to Applications. The app is not signed with an Apple developer certificate and Apple has not checked it, so macOS warns and blocks the first start. Open it once and close the warning. Then open **System Settings > Privacy & Security**, scroll down and choose **Open Anyway**. After that, allow **Screen Recording** and **Accessibility**. After each update, macOS asks for both again: if TailRemote is already in the list, remove it there first.
 - **Arch Linux, Omarchy (x86_64)**: `sudo pacman -U tailremote-x86_64.pkg.tar.zst`, then `tailremote`.
 - **Ubuntu 24.04 or later, Debian 13 or later (amd64, arm64)**: `sudo apt install ./tailremote-amd64.deb` or `./tailremote-arm64.deb`, then `tailremote`.
@@ -71,6 +65,38 @@ Merry Christmas! Here is v2.5.0, my Christmas gift release 🎄
 - **Windows Remote Unlock, file transfer & installer fixes**: Fixed mapped network drive (`\\?\UNC\`) folder uploads (#343), hardened Session 0 tray bridge, virtual display recovery, and Wake-on-LAN subnet broadcast (#108, #235, #292, #296, #312).
 - **Linux Wayland, portal & packaging fixes**: Fixed portal/EIS duplicate key press suppression, PipeWire 1.0 header compatibility, GNOME/KDE portal reconnects, cursor theme sizing, and updated Arch `PKGBUILD` version metadata (#330).
 - **Web viewer, TailRTC & security polish**: Added safe `localStorage`/`sessionStorage` fallbacks for restricted browsers (#324), enforced RFC 9260 `SCTP_CHUNK_ABORT` verification-tag checks (#329), lowered idle top reveal-bar opacity, and fixed stale overlay/reconnect edge cases (#327).
+
+## v2.4.0.1 (2026-12-29)
+
+> First release of the [phenome/tailremote](https://github.com/phenome/tailremote) fork: upstream's TailRemote v2.4.0 with a Tailcat link. The last number counts the fork's own releases. The fork looks for updates in its own releases.
+
+### Highlights
+- **Tailcat links on Linux and macOS**: Open your desktop from any network with one link, without Tailscale on the viewing device. The window has a Tailcat tab, `tailremote status` shows the link, and `tailremote start --stable-link` keeps it across restarts. Whoever has the link controls the computer. A new one is made on every start, unless you ask to keep it.
+- **Tailcat without a direct path**: If the two networks allow no direct connection, the session goes through Tailcat's relay by itself, at up to 4 Mbit/s, which can use 1.8 GB an hour. The Stream panel shows it. Reload the page to try the direct path again.
+- **`tailremote start` and `tailremote stop` on Linux**: They run the host in the background. Opening the window starts it too.
+- **Tray icon on Linux**: Shows that the host is running and whether someone is connected, opens the window, and quits the host.
+- **Own app on macOS**: It has its own ID, settings and update address, so it does not replace upstream's app. Do not run both at once.
+
+### Fixes
+- **More connections work without a relay**: The host offers every public address of a network with two Internet providers, keeps the browser's address that answered, and says why a connection failed.
+- **Relayed video**: The picture no longer freezes for good when the browser's video encoder stops. A browser whose encoder does not work at all now says that it cannot use the relay.
+- **Mouse cursor on Hyprland**: Viewing a virtual display no longer hides the cursor on the physical monitors.
+- **Updates from the browser on Linux**: The update no longer stops at `sudo` when the host runs in the background. Over Tailcat, an update ends the link unless it is a stable one.
+- **Update check on Linux**: The window no longer says "Up to date" when the check failed or has not run yet.
+- **Files copied on a Mac**: A browser on a Tailcat link can now download them, up to 512 MB each. If that fails, the page says why.
+- **Licences**: The files now include the licences of xxhash and Snappy, which the Tailcat helper and the page contain.
+
+### Install
+- **macOS 13 or later, Apple Silicon**: Open `TailRemote-arm64.dmg` and drag TailRemote to Applications. The app is not signed with an Apple developer certificate and Apple has not checked it, so macOS warns and blocks the first start. Open it once and close the warning. Then open **System Settings > Privacy & Security**, scroll down and choose **Open Anyway**. After that, allow **Screen Recording** and **Accessibility**. After each update, macOS asks for both again: if TailRemote is already in the list, remove it there first.
+- **Arch Linux, Omarchy (x86_64)**: `sudo pacman -U tailremote-x86_64.pkg.tar.zst`, then `tailremote`.
+- **Ubuntu 24.04 or later, Debian 13 or later (amd64, arm64)**: `sudo apt install ./tailremote-amd64.deb` or `./tailremote-arm64.deb`, then `tailremote`.
+- `SHA256SUMS.txt` has the checksums of all files.
+
+### Not supported
+- **Windows**: This fork has no Windows version yet. Upstream's has no Tailcat link.
+- **Intel Macs, Arch on ARM, X11, Debian 12 and Ubuntu 22.04.**
+- **Firefox without a direct path**: It cannot use the relay yet, and the page says so. Safari is not tested.
+- **Upstream's native apps** for iPad, Android and Steam with a Tailcat link: not tested. Use a browser.
 
 ## v2.4.0 (2026-12-21)
 

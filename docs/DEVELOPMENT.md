@@ -75,7 +75,7 @@ Output artifacts are written to `macos/dist/`.
 
 ## Publishing a Release of This Fork
 
-The version is upstream's with one more number, which counts the fork's releases: `2.4.0.1`, `2.4.0.2`, and `2.5.0.1` after merging upstream's v2.5.0. A suffix such as `-tailcat.2` does not work: the macOS updater ignores it.
+The version is upstream's with one more number, which counts the fork's releases: `2.4.0.1`, `2.4.0.2`, and `2.5.1.1` after merging upstream's v2.5.1. A suffix such as `-tailcat.2` does not work: the macOS updater ignores it.
 
 1. Name the section in `CHANGELOG.md` after the version, with the release's date. It becomes the release notes. Set the same version in `macos/Packaging/Info.plist`, `linux/CMakeLists.txt` and `linux/packaging/arch/PKGBUILD`, for builds from source.
 2. If `tailcat/` or `web/icon*` changed, run `./tailcat/build.sh <dir>` and publish all files in `<dir>/viewer/`, with `.nojekyll`, as `https://phenome.github.io/tailremote/`.
