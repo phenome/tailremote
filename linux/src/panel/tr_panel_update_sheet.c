@@ -171,9 +171,9 @@ void tr_panel_draw_icon_update_arrow(const tr_gfx_t *g, cairo_t *cr,
     g->restore(cr);
 }
 
-static void draw_wrapped_text(const tr_gfx_t *g, cairo_t *cr, const char *text,
-                              double x, double y, double w, double h,
-                              const tr_text_style_t *st, tr_rgba_t color) {
+void tr_panel_draw_wrapped_text(const tr_gfx_t *g, cairo_t *cr, const char *text,
+                                double x, double y, double w, double h,
+                                const tr_text_style_t *st, tr_rgba_t color) {
     if (!text || !text[0] || w <= 4.0 || h <= 4.0) return;
 
     g->save(cr);
@@ -263,7 +263,7 @@ void tr_panel_draw_update_sheet(const tr_gfx_t *g, cairo_t *cr,
                             : "A new version of TailRemote is ready to install.";
     double notes_y = div_y + 10.0;
     double notes_h = l->update_sheet_now_btn.y - notes_y - 12.0;
-    draw_wrapped_text(g, cr, notes, card.x + pad, notes_y, card.w - 2.0 * pad, notes_h,
+    tr_panel_draw_wrapped_text(g, cr, notes, card.x + pad, notes_y, card.w - 2.0 * pad, notes_h,
                       &f_notes, pal->fg_secondary);
 
     bool later_hot = (hovered.kind == TR_HIT_UPDATE_SHEET_LATER);

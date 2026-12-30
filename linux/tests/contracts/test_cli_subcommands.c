@@ -691,10 +691,10 @@ static void test_start_link_choice(const char *bin, const char *settings_path, c
         bool env_blocked;
         const char *err; /* NULL: succeeds */
     } cases[] = {
-        { plain, "401 Unauthorized", "{}", ignores, false, "does not give its status" },
-        { plain, NULL, "not JSON", ignores, false, "does not give its status" },
-        { plain, NULL, NULL, ignores, false, "does not give its status" }, /* no answer */
-        { with_stable, "401 Unauthorized", "{}", ignores, false, "does not give its status" },
+        { plain, "401 Unauthorized", "{}", ignores, false, "is in use, but does not give TailRemote's status" },
+        { plain, NULL, "not JSON", ignores, false, "is in use, but does not give TailRemote's status" },
+        { plain, NULL, NULL, ignores, false, "is in use, but does not give TailRemote's status" }, /* no answer */
+        { with_stable, "401 Unauthorized", "{}", ignores, false, "is in use, but does not give TailRemote's status" },
         { plain, NULL, stable, idle, false, "Run `tailremote stop` first" },
         { with_stable, NULL, not_stable, idle, false, "Run `tailremote stop` first" },
         { with_stable, NULL, stable, idle, false, NULL },
@@ -742,6 +742,7 @@ static void test_start_link_choice(const char *bin, const char *settings_path, c
             fprintf(stderr, "FAIL start case %zu: exit %d, %s\n", i, r.exit_code, r.err);
             exit(1);
         }
+        if (strstr(r.err, "is in use")) CHECK(strstr(r.err, strrchr(env_port, '=') + 1) != NULL);
         CHECK(!cases[i].err || !strstr(strstr(r.err, "Error: ") + 1, "Error: ")); /* it stops there */
         CHECK(access(env_file, F_OK) == 0);
         CHECK(access(key_file, F_OK) == 0 || (cases[i].env_blocked && cases[i].args == plain));

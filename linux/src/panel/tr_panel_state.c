@@ -390,7 +390,7 @@ static bool fetch_local_status_port(uint16_t port, tr_panel_state_t *st) {
             snprintf(st->tailcat_error, sizeof(st->tailcat_error), "%s",
                      status == 401                ? "Not shown while running with --direct"
                      : err == TR_CLI_HTTP_TIMEOUT ? "The TailRemote host did not answer"
-                                                  : "The TailRemote host sent an invalid status");
+                                                  : "The program on TailRemote's port gives no status");
         }
         return false;
     }

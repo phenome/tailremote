@@ -100,6 +100,11 @@ bool tr_cli_service_exited(char *why, size_t cap) {
     return true;
 }
 
+void tr_cli_port_taken(uint16_t port, char *msg, size_t cap) {
+    snprintf(msg, cap, "Port %u is in use, but does not give TailRemote's status. If it is TailRemote, "
+             "run `tailremote stop`. If not, close the other program.", (unsigned)port);
+}
+
 static bool status_is_ready(const tr_jv_t *status) {
     if (!status) return false;
     const tr_jv_t *tailcat = tr_jv_get(status, "tailcat");
@@ -145,8 +150,9 @@ int tr_cli_cmd_start(int argc, char **argv) {
     tr_jv_t *existing = tr_cli_fetch_status(port, &err);
     bool restart = existing != NULL;
     if (!existing && err != TR_CLI_HTTP_NOT_RUNNING) { /* it may have a stable link */
-        return tr_cli_fail("TailRemote or another program uses the port, but does not give its status. "
-                           "If it is TailRemote, run `tailremote stop` first.");
+        char msg[192];
+        tr_cli_port_taken(port, msg, sizeof(msg));
+        return tr_cli_fail(msg);
     }
     if (existing) {
         bool done = link_is_stable(existing) == stable;

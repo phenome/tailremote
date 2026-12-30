@@ -106,7 +106,7 @@ typedef struct {
     char update_check[8]; /* "none", "failed" or "ok"; empty from an older host */
 
     int64_t copied_until_ms;
-    char toast_text[128];
+    char toast_text[256];
     int64_t toast_until_ms;
 } tr_panel_state_t;
 

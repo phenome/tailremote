@@ -32,6 +32,7 @@ void tr_cli_print_status_summary(const tr_jv_t *status);
 
 /* Whether the service has ended after a start, and why. */
 bool tr_cli_service_exited(char *why, size_t cap);
+void tr_cli_port_taken(uint16_t port, char *msg, size_t cap);
 
 int tr_cli_cmd_start(int argc, char **argv);
 int tr_cli_cmd_stop(int argc, char **argv);

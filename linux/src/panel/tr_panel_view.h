@@ -329,6 +329,9 @@ void tr_panel_measure_text(const tr_gfx_t *g, cairo_t *cr, const char *text,
 void tr_panel_draw_text_box(const tr_gfx_t *g, cairo_t *cr, const char *text,
                             double x, double y, double w, double h,
                             const tr_text_style_t *st, tr_rgba_t color);
+void tr_panel_draw_wrapped_text(const tr_gfx_t *g, cairo_t *cr, const char *text,
+                                double x, double y, double w, double h,
+                                const tr_text_style_t *st, tr_rgba_t color);
 void tr_panel_draw_icon_close(const tr_gfx_t *g, cairo_t *cr,
                               double cx, double cy, tr_rgba_t col);
 void tr_panel_draw_icon_network(const tr_gfx_t *g, cairo_t *cr,
