@@ -110,7 +110,7 @@ typedef struct {
     int64_t toast_until_ms;
 } tr_panel_state_t;
 
-/* Only the host checks for updates. */
+/* The host looks for updates, the Hub only again before it installs one. */
 static inline const char *tr_panel_update_text(const tr_panel_state_t *st) {
     if (!st->host_running) return "Start the host to check for updates";
     if (strcmp(st->update_check, "ok") == 0) return "Up to date";

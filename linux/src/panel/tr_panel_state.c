@@ -1,4 +1,5 @@
 #include "tr_panel_state.h"
+#include "cli/tr_cli.h"
 #include "host/tr_update.h"
 #include "tr_capture.h"
 #include "tr_json.h"
@@ -142,6 +143,7 @@ static bool autostart_sd_run(const char *action, const char *unit) {
 }
 
 bool tr_panel_start_service(void) {
+    (void)autostart_sd_run("daemon-reload", NULL); /* after an upgrade */
     return autostart_sd_run("start", k_systemd_service_name);
 }
 
@@ -303,14 +305,12 @@ bool tr_panel_local_http_request(uint16_t port, const char *method, const char *
     struct pollfd pfd = { .fd = fd, .events = POLLOUT };
     if (poll(&pfd, 1, 300) <= 0) {
         close(fd);
-        errno = ETIMEDOUT;
         return false;
     }
     int so_err = 0;
     socklen_t so_len = sizeof(so_err);
     if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &so_len) != 0 || so_err != 0) {
         close(fd);
-        errno = so_err;
         return false;
     }
 
@@ -348,22 +348,17 @@ bool tr_panel_local_http_request(uint16_t port, const char *method, const char *
     }
 
     size_t total = 0;
-    int err = 0;
     int64_t deadline = tr_panel_monotonic_ms() + timeout_ms;
     while (total + 1 < resp_cap) {
         int64_t rem = deadline - tr_panel_monotonic_ms();
+        if (rem <= 0) break;
         pfd.events = POLLIN;
-        if (rem <= 0 || poll(&pfd, 1, (int)rem) <= 0) {
-            err = ETIMEDOUT;
-            break;
-        }
+        if (poll(&pfd, 1, (int)rem) <= 0) break;
         ssize_t n = recv(fd, resp_buf + total, resp_cap - 1 - total, 0);
-        if (n < 0) err = errno;
         if (n <= 0) break;
         total += (size_t)n;
     }
     close(fd);
-    errno = err;
     resp_buf[total] = '\0';
 
     int status = 0;
@@ -382,24 +377,19 @@ bool tr_panel_local_http_request(uint16_t port, const char *method, const char *
 }
 
 static bool fetch_local_status_port(uint16_t port, tr_panel_state_t *st) {
-    char buf[32768];
-    const char *body = NULL;
+    char *body = NULL;
     size_t blen = 0;
     int status = 0;
-    if (!tr_panel_local_http_request(port, "GET", "/api/status", NULL, 350,
-                                     buf, sizeof(buf), &body, &blen, &status) ||
-        status != 200) {
-        blen = 0;
-    }
-    int err = errno;
-    tr_jv_t *root = tr_json_parse(blen ? body : "", blen);
+    tr_cli_http_err_t err = tr_cli_local_http(port, "GET", "/api/status", NULL, 350, &status, &body, &blen);
+    tr_jv_t *root = status == 200 && body ? tr_json_parse(body, blen) : NULL;
+    free(body);
     if (!root || !tr_jv_is_obj(root)) {
         tr_json_free(root);
-        if (err != ECONNREFUSED) {
+        if (err != TR_CLI_HTTP_NOT_RUNNING) {
             snprintf(st->tailcat_error, sizeof(st->tailcat_error), "%s",
-                     status == 401 ? "Not shown while running with --direct"
-                     : err         ? "The TailRemote host did not answer"
-                                   : "The TailRemote host sent an invalid status");
+                     status == 401                ? "Not shown while running with --direct"
+                     : err == TR_CLI_HTTP_TIMEOUT ? "The TailRemote host did not answer"
+                                                  : "The TailRemote host sent an invalid status");
         }
         return false;
     }
