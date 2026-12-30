@@ -97,7 +97,8 @@ def repack(path, executable):
     a, b = entries[first], entries[second]
     end = b[2] + b[3]
     if a[2] + a[3] != b[2] or not a[2] < boundary < end:
-        raise ValueError('Expected two adjacent main payloads containing the instruction boundary')
+        # The Tailcat helper is larger than the app's program, so the largest blocks are the helper's.
+        return print('Kept the DMG of hdiutil: the app is not in its two largest blocks')
     a[3] = boundary - a[2]
     b[2], b[3] = boundary, end - boundary
     replacements = {
