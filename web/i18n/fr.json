@@ -155,5 +155,18 @@
   "update.reconnectingTitle": "Mise à jour de l’hôte vers v{version}…",
   "update.reconnectingSub": "Reconnexion automatique dès le redémarrage de l’hôte.",
   "update.completedToast": "Hôte mis à jour vers v{version}",
-  "update.failed": "Échec de la mise à jour de l’hôte."
+  "update.failed": "Échec de la mise à jour de l’hôte.",
+  "panel.codec": "Codec",
+  "panel.hdr": "HDR",
+  "panel.automatic": "Automatique",
+  "panel.automaticCodec": "Automatique ({codec})",
+  "wol.section": "Appareils hors ligne sur ce réseau local",
+  "wol.offline": "Hors ligne",
+  "wol.wake": "Réveiller",
+  "time.justNow": "à l’instant",
+  "time.minAgo": "il y a {n} min",
+  "time.hourAgo": "il y a {n} h",
+  "time.dayAgo": "il y a {n} j",
+  "wol.sentVia": "Signal de réveil envoyé via {host}",
+  "wol.failed": "Impossible de réveiller l’appareil"
 }

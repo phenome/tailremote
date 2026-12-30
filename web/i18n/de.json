@@ -155,5 +155,18 @@
   "update.reconnectingTitle": "Host wird auf v{version} aktualisiert…",
   "update.reconnectingSub": "Verbindung wird nach dem Neustart automatisch wiederhergestellt.",
   "update.completedToast": "Host auf v{version} aktualisiert",
-  "update.failed": "Host-Update fehlgeschlagen."
+  "update.failed": "Host-Update fehlgeschlagen.",
+  "panel.codec": "Codec",
+  "panel.hdr": "HDR",
+  "panel.automatic": "Automatisch",
+  "panel.automaticCodec": "Automatisch ({codec})",
+  "wol.section": "Offline-Geräte im selben LAN",
+  "wol.offline": "Offline",
+  "wol.wake": "Aufwecken",
+  "time.justNow": "gerade eben",
+  "time.minAgo": "vor {n} Min.",
+  "time.hourAgo": "vor {n} Std.",
+  "time.dayAgo": "vor {n} T.",
+  "wol.sentVia": "Wecksignal über {host} gesendet",
+  "wol.failed": "Gerät konnte nicht aufgeweckt werden"
 }

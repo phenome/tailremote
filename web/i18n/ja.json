@@ -155,5 +155,18 @@
   "update.reconnectingTitle": "ホストを v{version} に更新中…",
   "update.reconnectingSub": "ホストの再起動後、自動的に再接続します。",
   "update.completedToast": "ホストを v{version} に更新しました",
-  "update.failed": "ホストの更新に失敗しました。"
+  "update.failed": "ホストの更新に失敗しました。",
+  "panel.codec": "コーデック",
+  "panel.hdr": "HDR",
+  "panel.automatic": "自動",
+  "panel.automaticCodec": "自動 ({codec})",
+  "wol.section": "同じ LAN 上のオフラインデバイス",
+  "wol.offline": "オフライン",
+  "wol.wake": "スリープ解除",
+  "time.justNow": "たった今",
+  "time.minAgo": "{n}分前",
+  "time.hourAgo": "{n}時間前",
+  "time.dayAgo": "{n}日前",
+  "wol.sentVia": "{host} 経由で起動パケットを送信しました",
+  "wol.failed": "デバイスのスリープ解除に失敗しました"
 }

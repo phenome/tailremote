@@ -155,5 +155,18 @@
   "update.reconnectingTitle": "Actualizando host a v{version}…",
   "update.reconnectingSub": "Se reconectará automáticamente cuando el host se reinicie.",
   "update.completedToast": "Host actualizado a v{version}",
-  "update.failed": "Error al actualizar el host."
+  "update.failed": "Error al actualizar el host.",
+  "panel.codec": "Códec",
+  "panel.hdr": "HDR",
+  "panel.automatic": "Automático",
+  "panel.automaticCodec": "Automático ({codec})",
+  "wol.section": "Dispositivos sin conexión en esta LAN",
+  "wol.offline": "Sin conexión",
+  "wol.wake": "Despertar",
+  "time.justNow": "ahora mismo",
+  "time.minAgo": "hace {n} min",
+  "time.hourAgo": "hace {n} h",
+  "time.dayAgo": "hace {n} d",
+  "wol.sentVia": "Paquete de activación enviado vía {host}",
+  "wol.failed": "No se pudo despertar el dispositivo"
 }

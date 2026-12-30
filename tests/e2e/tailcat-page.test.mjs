@@ -30,7 +30,7 @@ async function said(link, missing) {
     if (name === 'said') {
       let body = '';
       for await (const part of req) body += part;
-      if (body && !body.startsWith('Connecting')) heard(body);
+      if (body.trim() && !body.startsWith('Connecting')) heard(body);
       return res.end();
     }
     const body = name === missing ? null : files[name] || await readFile(new URL(name, page)).catch(() => null);

@@ -155,5 +155,18 @@
   "update.reconnectingTitle": "正在將主機更新至 v{version}…",
   "update.reconnectingSub": "主機重新啟動完成後將自動重新連線。",
   "update.completedToast": "主機已更新至 v{version}",
-  "update.failed": "主機更新失敗。"
+  "update.failed": "主機更新失敗。",
+  "panel.codec": "編碼器",
+  "panel.hdr": "HDR",
+  "panel.automatic": "自動",
+  "panel.automaticCodec": "自動 ({codec})",
+  "wol.section": "同區域網路離線裝置",
+  "wol.offline": "離線",
+  "wol.wake": "喚醒",
+  "time.justNow": "剛剛",
+  "time.minAgo": "{n} 分鐘前",
+  "time.hourAgo": "{n} 小時前",
+  "time.dayAgo": "{n} 天前",
+  "wol.sentVia": "已透過 {host} 傳送喚醒封包",
+  "wol.failed": "無法喚醒裝置"
 }

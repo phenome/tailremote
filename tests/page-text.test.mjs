@@ -34,12 +34,14 @@ test('the page has every text in every language of the app', () => {
   assert.equal(fs.readdirSync(new URL('../tailcat/page/text', import.meta.url)).length, app.SUPPORTED_LOCALES.length - 1);
 });
 
-test('the app has every text in every language', async () => {
+test('the app has every text in every language, also those which only hosts before 2.5 show', async () => {
   const english = Object.fromEntries([...read('web/i18n.js').split('const packs')[0].matchAll(/^  "([^"]+)": (".*"),$/gm)].map(([, key, text]) => [key, JSON.parse(text)]));
-  for (const language of ['it', 'ru']) {
+  const older = ['panel.codec', 'panel.hdr', 'panel.automatic', 'panel.automaticCodec', 'wol.section', 'wol.offline', 'wol.wake', 'wol.sentVia', 'wol.failed', 'time.justNow', 'time.minAgo', 'time.hourAgo', 'time.dayAgo'];
+  const expected = { 'panel.automaticCodec': '{codec}', 'wol.sentVia': '{host}', 'time.minAgo': '{n}', 'time.hourAgo': '{n}', 'time.dayAgo': '{n}' };
+  for (const language of app.SUPPORTED_LOCALES.filter((l) => l !== 'en')) {
     const texts = JSON.parse(read(`web/i18n/${language}.json`));
-    assert.deepEqual(Object.keys(texts).sort(), Object.keys(english).sort(), language);
-    for (const key in english) assert.equal(placeholders(texts[key]), placeholders(english[key]), `${language} ${key}`);
+    assert.deepEqual(Object.keys(texts).sort(), [...Object.keys(english), ...older].sort(), language);
+    for (const key in texts) assert.equal(placeholders(texts[key]), english[key] ? placeholders(english[key]) : expected[key] || '', `${language} ${key}`);
   }
 });
 

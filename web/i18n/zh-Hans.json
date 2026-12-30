@@ -155,5 +155,18 @@
   "update.reconnectingTitle": "正在将主机更新至 v{version}…",
   "update.reconnectingSub": "主机重启完成后将自动重连。",
   "update.completedToast": "主机已更新至 v{version}",
-  "update.failed": "主机更新失败。"
+  "update.failed": "主机更新失败。",
+  "panel.codec": "编码器",
+  "panel.hdr": "HDR",
+  "panel.automatic": "自动",
+  "panel.automaticCodec": "自动 ({codec})",
+  "wol.section": "同局域网离线设备",
+  "wol.offline": "离线",
+  "wol.wake": "唤醒",
+  "time.justNow": "刚刚",
+  "time.minAgo": "{n} 分钟前",
+  "time.hourAgo": "{n} 小时前",
+  "time.dayAgo": "{n} 天前",
+  "wol.sentVia": "已通过 {host} 发送唤醒包",
+  "wol.failed": "无法唤醒设备"
 }
