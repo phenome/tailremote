@@ -288,7 +288,8 @@ void AssistHost::registerStatus() {
         codecs.push("H264");
         auto rows = out.addArr("displays");
         for (const auto& display : screens) modes::writeRow(rows.pushObj(), display);
-        out.set("displayModes", false)
+        out.set("ctrlAltDel", false)
+           .set("displayModes", false)
            .set("virtualDisplays", false);
         std::lock_guard lock(state_.mutex);
         out.set("connections", uint64_t(state_.sessions.size()));

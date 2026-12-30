@@ -93,7 +93,7 @@ export function renderStreamPanel({
       refreshHud();
     },
   );
-  if (getHost()?.platform === 'windows') {
+  if (getHost()?.platform === 'windows' && getHost().ctrlAltDel !== false) {
     const cadBtn = el('button', t('panel.sendCad'), 'panelActionBtn');
     cadBtn.type = 'button';
     cadBtn.onclick = () => {

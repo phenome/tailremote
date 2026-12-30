@@ -119,6 +119,7 @@ static std::string testStatus(const Link& link) {
     CHECK(status.status == 200);
     for (const char* absent : {"\"lan\"", "\"direct\"", "\"update\"", "\"url\"", "\"sessions\"", "\"mac\""})
         CHECK(status.body.find(absent) == std::string::npos);
+    CHECK(status.body.find("\"ctrlAltDel\":false") != std::string::npos);
     CHECK(status.body.find("\"displayModes\":false") != std::string::npos);
     const std::string display = field(status.body.substr(status.body.find("\"displays\"")), "id");
     CHECK(!display.empty());

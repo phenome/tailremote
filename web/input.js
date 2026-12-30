@@ -486,7 +486,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     if (!code) return;
     const rawMods = rawEventModifiers(event);
     const mods = swapEnabled() ? swapModBits(rawMods) : rawMods;
-    if (down && getHost?.()?.platform === 'windows' &&
+    if (down && getHost?.()?.platform === 'windows' && getHost().ctrlAltDel !== false &&
         (mods & 2) && (mods & 4) && !(mods & 8) &&
         (code === 'End' || code === 'Delete')) {
       event.preventDefault();
