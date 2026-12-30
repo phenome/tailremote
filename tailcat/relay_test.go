@@ -171,6 +171,9 @@ func TestRelay(t *testing.T) {
 			DisplayID string
 		}
 		json.NewDecoder(r.Body).Decode(&o)
+		if !strings.HasSuffix(o.SDP, "\r\n"+relayed) {
+			t.Error("the host does not know that the viewer is behind a relay")
+		}
 		if more { // the viewer has turned the sound on
 			host.AddTrack(audio)
 		} else if o.Audio || o.DisplayID != "d" || strings.Contains(o.SDP, "m=audio") || !strings.Contains(o.SDP, "a=candidate") {

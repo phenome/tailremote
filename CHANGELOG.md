@@ -13,6 +13,7 @@ Each release section is the single source of truth for GitHub Release notes (ext
 - **`tailremote stop` on Linux** also ends a host that runs in a terminal.
 
 ### Fixes
+- **Smoother over a slow relay**: Without a direct path, a busy picture no longer stops for up to a second when the relay carries less than it needs.
 - **Copy on a Linux computer, use it in the browser**: Text you copy there now reaches the browser's clipboard by itself, and the browser offers to download files you copy. After that, Ctrl+V in the browser pastes this text or these files, until you leave the page.
 - **Less about your computer in a Tailcat session**: The host no longer sends its network adapters' hardware addresses to viewers of a link, nor the permanent ID that upstream's v2.5.1 adds. Its status also leaves out a Mac's Tailscale and LAN addresses, and on Linux those of other viewers. Only the addresses which the direct video path needs are still sent.
 

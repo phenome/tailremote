@@ -147,6 +147,9 @@ func newViewer(browser string) (*webrtc.PeerConnection, error) {
 	return webrtc.NewAPI(webrtc.WithMediaEngine(m), webrtc.WithSettingEngine(s), webrtc.WithInterceptorRegistry(none)).NewPeerConnection(webrtc.Configuration{})
 }
 
+// relayed tells the host's bandwidth control that the viewer is behind a relay.
+const relayed = "a=x-tailremote-relay\r\n"
+
 var errAnswered = errors.New("answered")
 
 func relay(w http.ResponseWriter, r *http.Request, host httputil.ReverseProxy) {
@@ -190,7 +193,7 @@ func relay(w http.ResponseWriter, r *http.Request, host httputil.ReverseProxy) {
 		return
 	}
 
-	request["sdp"] = pc.LocalDescription().SDP
+	request["sdp"] = pc.LocalDescription().SDP + relayed
 	reply := ask(w, r, host, "/api/offer", request)
 	var answer struct{ SDP, SessionID string }
 	if json.Unmarshal(reply, &answer) != nil {
@@ -257,7 +260,7 @@ func relay(w http.ResponseWriter, r *http.Request, host httputil.ReverseProxy) {
 				if err == nil {
 					err = pc.SetLocalDescription(offer)
 				}
-				b := ask(w, r, host, "/api/sessions/"+answer.SessionID+"/audio", map[string]any{"sdp": offer.SDP})
+				b := ask(w, r, host, "/api/sessions/"+answer.SessionID+"/audio", map[string]any{"sdp": offer.SDP + relayed})
 				if err != nil || json.Unmarshal(b, &answer) != nil || pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer.SDP}) != nil {
 					conn.Close() // the app connects again, then with sound
 				}

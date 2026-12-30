@@ -570,7 +570,8 @@ int tailrtc_drain_tx_slab(tailrtc_t *rtc)
             }
             if (!rtc->tx_mid_frame) {
                 uint64_t now_ms = tailrtc_now_ms();
-                const uint64_t stale_ms = in_overuse ? 180ULL : 250ULL;
+                /* A relay is slower: the key frame after a flush would stop the picture for longer than waiting does. */
+                const uint64_t stale_ms = rtc->offer.relayed ? 600ULL : in_overuse ? 180ULL : 250ULL;
                 if (now_ms > slot->enqueue_ms && (now_ms - slot->enqueue_ms) > stale_ms) {
                     uint64_t dropped = 0;
                     do {

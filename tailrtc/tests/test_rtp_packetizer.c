@@ -641,6 +641,13 @@ static void test_stale_flush_sets_pending_and_retries(void)
     memset(slot, 0, 20u);
     tailrtc_slab_commit_write(&rtc->tx_slab, widx, 20u, (now > 400ULL) ? (now - 400ULL) : 1ULL);
 
+    /* Frames for a relay may wait longer. */
+    rtc->offer.relayed = 1;
+    CHECK(tailrtc_drain_tx_slab(rtc) == 3);
+    CHECK(tailrtc_slab_used(&rtc->tx_slab) == 1u);
+    CHECK(atomic_load(&rtc->slab_kf_pending) == 0);
+    rtc->offer.relayed = 0;
+
     CHECK(tailrtc_drain_tx_slab(rtc) == 0);
     CHECK(tailrtc_slab_used(&rtc->tx_slab) == 0u);
     CHECK(cb.kf_count == 0);

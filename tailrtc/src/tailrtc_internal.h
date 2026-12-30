@@ -125,6 +125,7 @@ typedef struct tailrtc_sdp_offer_s {
     int h265_profile_id;
     char video_fmtp[128]; /* raw fmtp for H.265 (or H.264) */
 
+    int relayed; /* the Tailcat helper receives it, for a viewer over a relay */
     int rtcp_mux;
     int fb_nack;
     int fb_nack_pli;

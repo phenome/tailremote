@@ -508,6 +508,8 @@ int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tai
             }
         } else if (str_starts_with(line, "a=candidate:")) {
             parse_candidate_line(line + 12, out);
+        } else if (strcmp(line, "a=x-tailremote-relay") == 0) {
+            out->relayed = 1;
         } else if (in_audio) {
             if (str_starts_with(line, "a=rtpmap:")) {
                 unsigned int pt = 0;
