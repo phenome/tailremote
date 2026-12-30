@@ -13,7 +13,7 @@ Each release section is the single source of truth for GitHub Release notes (ext
 - **`tailremote start` and `tailremote stop` on Linux are now upstream's**, with `--stable-link` added. `stop` also ends a host that runs in a terminal.
 
 ### Fixes
-- **Download files from a Linux host**: The browser can now save files that you copied on the computer.
+- **Copy on a Linux computer, use it in the browser**: Text you copy there now reaches the browser's clipboard by itself, and the browser offers to download files you copy.
 - **Less about your computer in a Tailcat session**: The host no longer sends its network adapters' hardware addresses to viewers of a link, nor the permanent ID that upstream's v2.5.1 adds.
 
 ### Install
