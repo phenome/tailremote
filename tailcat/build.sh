@@ -7,8 +7,8 @@ go mod download github.com/tailscale/tailcat
 tags=$(cat "$(go list -m -f '{{.Dir}}' github.com/tailscale/tailcat)/build-tags.txt"),ts_omit_ssh,ts_omit_dbus,nethttpomithttp2
 page_tags=$tags,ts_omit_nattraversal,ts_omit_udptransport # browsers have no UDP
 go test -tags "$tags" .
-go build -trimpath -tags "$tags" -ldflags="-s -w" -o "$1/tailremote-tailcat" .
-GOOS=js GOARCH=wasm go build -trimpath -tags "$page_tags" -ldflags="-s -w" -o "$1/viewer/tailcat.wasm" ./wasm
+go build -trimpath -buildvcs=false -tags "$tags" -ldflags="-s -w" -o "$1/tailremote-tailcat" .
+GOOS=js GOARCH=wasm go build -trimpath -buildvcs=false -tags "$page_tags" -ldflags="-s -w" -o "$1/viewer/tailcat.wasm" ./wasm
 cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" page/* ../web/icon.svg ../web/icon-180.png ../LICENSE "$1/viewer/"
 touch "$1/viewer/.nojekyll" # GitHub Pages publishes the files as they are
 
