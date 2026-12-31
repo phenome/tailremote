@@ -745,12 +745,19 @@ bool tr_capture_open_wayland(tr_capture_t *cap) {
     }
 
     cap->target_output = select_target_output(cap);
+    cap->wayland_initialized = true;
+    /* Connecting again while no monitor is there, for example during wake-up: the listeners
+     * select one as soon as it comes back. */
+    for (int i = 0; i < 100 && !cap->target_output && cap->target_output_name[0] &&
+                    !atomic_load(&cap->stop_req); i++) {
+        usleep(50000);
+        if (wl_display_roundtrip(cap->dpy) < 0) break;
+    }
     if (!cap->target_output) {
         fprintf(stderr, "[capture] no Wayland outputs available\n");
         tr_capture_close_wayland(cap);
         return false;
     }
-    cap->wayland_initialized = true;
 
     if (cap->compositor && cap->idle_inhibit_mgr) {
         cap->idle_surface = wl_compositor_create_surface(cap->compositor);

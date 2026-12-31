@@ -162,8 +162,6 @@ static bool capture_until_disconnect(tr_capture_t *cap, int *tries) {
 
     cap->capture_idx     = 0;
     cap->use_damage_next = false;
-    cap->frame_done      = false;
-    cap->frame_failed    = false;
 
     tr_capture_start_frame(cap);
 

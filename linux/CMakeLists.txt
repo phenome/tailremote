@@ -691,9 +691,16 @@ if(BUILD_TESTING)
 
   add_executable(test_capture_reconnect
     tests/test_capture_reconnect.c
+    src/capture/tr_capture_wayland.c
+    src/capture/tr_capture_wayland_dmabuf.c
+    "${CMAKE_CURRENT_BINARY_DIR}/idle-inhibit-unstable-v1-protocol.c"
+    "${CMAKE_CURRENT_BINARY_DIR}/idle-inhibit-unstable-v1-client-protocol.h"
+    "${CMAKE_CURRENT_BINARY_DIR}/linux-dmabuf-unstable-v1-protocol.c"
+    "${CMAKE_CURRENT_BINARY_DIR}/linux-dmabuf-unstable-v1-client-protocol.h"
     "${CMAKE_CURRENT_BINARY_DIR}/wlr-screencopy-unstable-v1-protocol.c"
     "${CMAKE_CURRENT_BINARY_DIR}/wlr-screencopy-unstable-v1-client-protocol.h"
     "${CMAKE_CURRENT_BINARY_DIR}/xdg-output-unstable-v1-protocol.c"
+    "${CMAKE_CURRENT_BINARY_DIR}/xdg-output-unstable-v1-client-protocol.h"
   )
   target_include_directories(test_capture_reconnect PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
@@ -705,7 +712,7 @@ if(BUILD_TESTING)
     -Wall -Wextra -Werror
     $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
   )
-  target_link_libraries(test_capture_reconnect PRIVATE PkgConfig::WAYLAND_CLIENT pthread)
+  target_link_libraries(test_capture_reconnect PRIVATE PkgConfig::WAYLAND_CLIENT ${CMAKE_DL_LIBS} pthread)
   add_test(NAME test_capture_reconnect COMMAND test_capture_reconnect)
 
   add_executable(test_peers_auth
