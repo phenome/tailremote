@@ -751,7 +751,7 @@ bool tr_capture_open_wayland(tr_capture_t *cap) {
     for (int i = 0; i < 100 && !cap->target_output && cap->target_output_name[0] &&
                     !atomic_load(&cap->stop_req); i++) {
         usleep(50000);
-        if (wl_display_roundtrip(cap->dpy) < 0) break;
+        if (wl_display_roundtrip(cap->dpy) < 0) return true; /* lost again: the caller reconnects */
     }
     if (!cap->target_output) {
         fprintf(stderr, "[capture] no Wayland outputs available\n");

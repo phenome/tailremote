@@ -128,6 +128,7 @@ static void stop_encode_worker(tr_capture_t *cap) {
 
 /* Captures over one connection until stop_req. Returns true if the compositor ended it instead. */
 static bool capture_until_disconnect(tr_capture_t *cap, int *tries) {
+    cap->capture_idx = 0; /* before opening, which can already ask for a frame */
     if (!tr_capture_open_wayland(cap)) {
         return false;
     }
@@ -160,7 +161,6 @@ static bool capture_until_disconnect(tr_capture_t *cap, int *tries) {
     int     settle_remaining  = 0;
     bool    has_any_frame     = false;
 
-    cap->capture_idx     = 0;
     cap->use_damage_next = false;
 
     tr_capture_start_frame(cap);
