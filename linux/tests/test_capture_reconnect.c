@@ -18,7 +18,7 @@ static int g_server = -1;
 
 static void send_event(int fd, uint32_t object, uint32_t opcode, const void *args, size_t len) {
     uint32_t msg[32] = {object, (uint32_t)(8 + len) << 16 | opcode};
-    memcpy(msg + 2, args, len);
+    if (len) memcpy(msg + 2, args, len);
     (void)!send(fd, msg, 8 + len, MSG_NOSIGNAL);
 }
 
