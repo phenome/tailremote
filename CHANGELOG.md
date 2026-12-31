@@ -3,7 +3,7 @@
 All notable changes to TailRemote are documented in this file.
 Each release section is the single source of truth for GitHub Release notes (extracted via `python3 scripts/extract-changelog.py <version>`).
 
-## v2.5.1.1 (2026-12-30)
+## v2.5.1.1 (2026-12-31)
 
 > Upstream's TailRemote [v2.5.0](https://github.com/LewisOrton/tailremote/releases/tag/v2.5.0) and [v2.5.1](https://github.com/LewisOrton/tailremote/releases/tag/v2.5.1) in the [phenome/tailremote](https://github.com/phenome/tailremote) fork, which adds a Tailcat link: your desktop from any network with one link, without Tailscale on the viewing device. Links and settings of v2.4.0.1 stay as they are.
 
