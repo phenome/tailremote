@@ -185,7 +185,7 @@ async function boot() {
         this.status = res.status;
         this.responseText = new TextDecoder().decode(res.body);
         this.onload?.();
-      } catch (e) { this.fail(messages[e.message]); }
+      } catch (e) { this.fail({ ...messages, host: undefined }[e.message]); } // after a while, 'host' may also be a lost line
     }
     end(status, error) { Object.assign(this, { status, responseText: JSON.stringify({ error }) }).onload?.(); }
     fail(text) {
@@ -203,7 +203,7 @@ async function boot() {
         Object.assign(document.createElement('a'), { href, download: name }).click();
         setTimeout(() => URL.revokeObjectURL(href), 60000);
         this.end(200);
-      } catch (e) { this.fail(messages[e.message] || messages.interrupted); }
+      } catch (e) { this.fail({ ...messages, host: undefined }[e.message] || messages.interrupted); }
     }
   };
 
