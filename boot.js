@@ -27,10 +27,10 @@ const messages = {
   path: 'Could not open a direct connection for the video, and this browser cannot use the relay instead. Use a current Chrome, Edge or Safari, or try another network.',
   old: `Could not open a direct connection for the video, and ${product} on the computer is too old to use the relay instead. Update it there, or try another network.`,
   both: 'Could not open a direct connection for the video, and the connection over the relay failed too. Try again, or try another network.',
-  gone: '"{name}" is no longer available. Copy it again on the computer.',
-  refused: `"{name}" could not be downloaded: ${product} on the computer answered with error {status}.`,
-  large: '"{name}" is too large. This page can download files of up to 512 MB, if the browser has enough memory.',
-  interrupted: 'The connection was interrupted while downloading "{name}". Copy it again on the computer.',
+  gone: 'No longer available. Copy it again on the computer.',
+  refused: `${product} on the computer answered with error {status}.`,
+  large: 'Too large. This page can download files of up to 512 MB, if the browser has enough memory.',
+  interrupted: 'The connection was interrupted. Copy it again on the computer.',
 };
 let translated;
 async function translate() {
@@ -93,7 +93,7 @@ async function boot() {
     relay = module;
     await controlled;
   } catch (e) { return fail({ start: 'start', SecurityError: 'browser' }[e.name] || 'load'); }
-  // request(method, path, headers, bodySize, nextBodyChunk, signal, onmessage)
+  // request(method, path, headers, bodySize, nextBodyChunk, signal, onmessage, onprogress)
   const tunnel = tailcatOpen(link);
   if (!tunnel) return fail('link');
   // A restarted helper or relay is back within seconds, a replaced link never.
@@ -173,6 +173,7 @@ async function boot() {
     setRequestHeader(...header) { this.headers.push(header); }
     abort() { this.abortion.abort(); }
     async send(file) {
+      if (file?.path) return this.download(file);
       let at = 0;
       const total = file?.size || 0;
       const next = async () => {
@@ -184,7 +185,25 @@ async function boot() {
         this.status = res.status;
         this.responseText = new TextDecoder().decode(res.body);
         this.onload?.();
-      } catch { this.abortion.signal.aborted ? this.onabort?.() : this.onerror?.(); }
+      } catch (e) { this.fail({ ...messages, host: undefined }[e.message]); } // after a while, 'host' may also be a lost line
+    }
+    end(status, error) { Object.assign(this, { status, responseText: JSON.stringify({ error }) }).onload?.(); }
+    fail(text) {
+      if (this.abortion.signal.aborted) this.onabort?.();
+      else if (text) this.end(500, text); // the app's list shows it beside the file's name
+      else this.onerror?.();
+    }
+    async download({ name, path, size }) { // see save()
+      try {
+        const res = await request('GET', path, [], 0, null, this.abortion.signal, undefined, (loaded) => this.upload.onprogress({ loaded, total: size, lengthComputable: true })); // fetch would hold the file twice
+        if (res.status === 404) return this.end(404, messages.gone);
+        if (res.status === 502) return this.end(502, messages.host);
+        if (res.status !== 200) return this.end(res.status, messages.refused.replace('{status}', res.status));
+        const href = URL.createObjectURL(new Blob([res.body]));
+        Object.assign(document.createElement('a'), { href, download: name }).click();
+        setTimeout(() => URL.revokeObjectURL(href), 60000);
+        this.end(200);
+      } catch (e) { this.fail({ ...messages, host: undefined }[e.message] || messages.interrupted); }
     }
   };
 
@@ -192,6 +211,7 @@ async function boot() {
   // address and put it in the offer, as the app sends no candidates later.
   // If no path opens, tell the app that it failed. Its next try uses the relay.
   const NativePC = window.RTCPeerConnection;
+  let offer;
   window.RTCPeerConnection = class extends NativePC {
     constructor(config) {
       super(relayed ? config : { ...config, iceServers: [{ urls: 'stun:stun.cloudflare.com:3478' }] });
@@ -236,6 +256,7 @@ async function boot() {
       channel.addEventListener('message', ({ data }) => {
         if (data === 'link-ended' || data === 'link-expired') leave(data.slice(5));
         if (data === 'screen-protected') showProtected();
+        if (data instanceof ArrayBuffer && new Uint8Array(data)[0] === 0x13) offer = data; // the files which the app offers to download
         if (data !== 'link-replaced') return;
         replaced = true;
         setTimeout(() => { if (this.connectionState === 'connected') replaced = false; }, 15000); // the rotation failed
@@ -275,19 +296,13 @@ async function boot() {
   window.addEventListener('error', ({ target }) => target.type === 'module' && leave(reason), true); // the app cannot start, nor say so
   window.addEventListener('hashchange', () => location.reload());
   window.addEventListener('popstate', () => display(history.state));
-  // The browser would ask this page's own server for a file from the host.
-  const save = async ({ download, pathname, search }) => {
-    const say = (code, status) => alert(messages[code].replace('{status}', status).replace('{name}', () => download));
-    try {
-      const res = await request('GET', pathname + search, []); // fetch would hold the file twice
-      if (res.status === 404) return say('gone');
-      if (res.status !== 200) return say('refused', res.status);
-      const href = URL.createObjectURL(new Blob([res.body]));
-      Object.assign(document.createElement('a'), { href, download }).click();
-      setTimeout(() => URL.revokeObjectURL(href), 60000);
-    } catch (e) {
-      say(e.message === 'large' ? 'large' : 'interrupted');
-    }
+  // The browser would ask this page's own server for a file from the host. So
+  // drop it on the app, whose list of transfers then hands it to the request above.
+  const save = ({ download: name, pathname, search }) => {
+    const at = offer ? new TextDecoder('latin1').decode(offer).indexOf(new URLSearchParams(search).get('token')) : -1;
+    const size = at < 0 ? 0 : Number(new DataView(offer).getBigUint64(at - 10, true)); // before the token and its length
+    const dataTransfer = { types: ['Files'], files: [{ name, size, path: pathname + search }] };
+    document.querySelector('.dropZone[data-dest="downloads"]').dispatchEvent(Object.assign(new Event('drop', { bubbles: true }), { dataTransfer }));
   };
   // Middle click is an auxclick.
   for (const type of ['click', 'auxclick']) window.addEventListener(type, (event) => {
