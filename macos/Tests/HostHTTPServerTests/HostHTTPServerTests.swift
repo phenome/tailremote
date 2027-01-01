@@ -723,6 +723,18 @@ final class HostHTTPServerTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertEqual(openTransfers(), 0)
+        // One in eight used to stay open until the timeout of 5 minutes.
+        for _ in 0..<80 {
+            let client = try TCPClient(port: port)
+            try client.write("GET /api/files/download?token=known HTTP/1.1\r\nHost: \(authority)\r\n\(LocalKeyStore.headerName): \(server.localKey)\r\n\r\n")
+            XCTAssertEqual(try client.response(head: true).status, 200)
+            client.close(reset: true)
+        }
+        for _ in 0..<500 {
+            if openTransfers() == 0 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(openTransfers(), 0, "dropped downloads stay open")
         XCTAssertEqual(try request("/api/status").status, 200)
     }
 

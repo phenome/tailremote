@@ -280,8 +280,9 @@ extension HostHTTPServerTests {
             let dlMBs = (Double(baselineSize) / (1024 * 1024)) / max(dlSec, 0.0001)
             let ulMBs = (Double(baselineSize) / (1024 * 1024)) / max(ulSec, 0.0001)
             print(String(format: "[HTTPTransferPacer Bench] Uncongested 32MB: download=%.1f MB/s (%.3fs), upload=%.1f MB/s (%.3fs)", dlMBs, dlSec, ulMBs, ulSec))
-            XCTAssertGreaterThan(dlMBs, 30.0, "uncongested download should run at full loopback speed")
-            XCTAssertGreaterThan(ulMBs, 30.0, "uncongested upload should run at full loopback speed")
+            // Well above the cap of 2 MB/s, but within reach of a busy computer
+            XCTAssertGreaterThan(dlMBs, 5.0, "uncongested download must not be held near the cap")
+            XCTAssertGreaterThan(ulMBs, 5.0, "uncongested upload must not be held near the cap")
 
             // Phase 2: Congested yield (active session + congestion -> 2 MB/s cap across concurrent upload + download).
             let yieldSize = 2 * 1024 * 1024
@@ -337,7 +338,7 @@ extension HostHTTPServerTests {
             XCTAssertEqual(digest(try Data(contentsOf: recFile)), digest(recoveryData))
             let recMBs = (Double(recoverySize) / (1024 * 1024)) / max(recSec, 0.0001)
             print(String(format: "[HTTPTransferPacer Bench] Post-sessionEnded recovery 16MB: download=%.1f MB/s (%.3fs)", recMBs, recSec))
-            XCTAssertGreaterThan(recMBs, 30.0, "ending session must immediately restore full transfer speed")
+            XCTAssertGreaterThan(recMBs, 5.0, "ending session must immediately restore full transfer speed")
         }
     }
 

@@ -52,6 +52,7 @@ package() {
         "${pkgdir}/usr/share/applications/tailremote.desktop"
     install -dm755 "${pkgdir}/usr/share/tailremote/web"
     cp -a "${root}/web/." "${pkgdir}/usr/share/tailremote/web/"
+    chmod -R u=rwX,go=rX "${pkgdir}/usr/share/tailremote/web" # the source may be group-writable
     python3 "${root}/scripts/minify-web.py" "${pkgdir}/usr/share/tailremote/web"
     install -dm755 "${pkgdir}/usr/share/icons/hicolor/scalable/apps"
     ln -s /usr/share/tailremote/web/icon.svg \

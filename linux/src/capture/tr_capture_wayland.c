@@ -17,6 +17,7 @@
 
 static struct wl_output *select_target_output(tr_capture_t *cap);
 static void try_rebind_target_output(tr_capture_t *cap);
+static void handle_output_ready(wl_output_entry_t *entry);
 
 static uint32_t wl_shm_to_drm_format(uint32_t wl_fmt) {
     switch (wl_fmt) {
@@ -140,7 +141,7 @@ static void output_handle_done(void *data, struct wl_output *o) {
         snprintf(entry->name, sizeof(entry->name), "wl_output-%u", entry->global_name);
     }
     if (entry->name[0] != '\0') {
-        try_rebind_target_output(entry->cap);
+        handle_output_ready(entry);
     }
 }
 static void output_handle_scale(void *data, struct wl_output *o, int32_t factor) {
@@ -189,7 +190,7 @@ static void xdg_output_handle_done(void *data, struct zxdg_output_v1 *xo) {
     if (entry->name[0] == '\0') {
         snprintf(entry->name, sizeof(entry->name), "wl_output-%u", entry->global_name);
     }
-    try_rebind_target_output(entry->cap);
+    handle_output_ready(entry);
 }
 static void xdg_output_handle_name(void *data, struct zxdg_output_v1 *xo, const char *name) {
     (void)xo;
@@ -332,6 +333,28 @@ static void registry_handle_global(void *data, struct wl_registry *reg,
     }
 }
 
+static void drop_target_output(tr_capture_t *cap) {
+    cap->target_output = NULL;
+    cap->monitor_hz = 0;
+    if (cap->active_frame) {
+        zwlr_screencopy_frame_v1_destroy(cap->active_frame);
+        cap->active_frame = NULL;
+    }
+    cap->frame_done = false;
+    cap->frame_failed = false;
+    cap->use_damage_next = false;
+}
+
+static void handle_output_ready(wl_output_entry_t *entry) {
+    tr_capture_t *cap = entry->cap;
+    /* The chosen display is back, for example after sleep: stop showing the one which stood in. */
+    if (cap->target_output && cap->target_output != entry->output &&
+        strcmp(entry->name, cap->display_id) == 0) {
+        drop_target_output(cap);
+    }
+    try_rebind_target_output(cap);
+}
+
 static void registry_handle_global_remove(void *data, struct wl_registry *reg, uint32_t name) {
     (void)reg;
     tr_capture_t *cap = (tr_capture_t *)data;
@@ -358,15 +381,7 @@ static void registry_handle_global_remove(void *data, struct wl_registry *reg, u
             cap->output_count--;
         }
         if (was_target) {
-            cap->target_output = NULL;
-            cap->monitor_hz = 0;
-            if (cap->active_frame) {
-                zwlr_screencopy_frame_v1_destroy(cap->active_frame);
-                cap->active_frame = NULL;
-            }
-            cap->frame_done = false;
-            cap->frame_failed = false;
-            cap->use_damage_next = false;
+            drop_target_output(cap);
             try_rebind_target_output(cap);
         }
         break;
@@ -730,12 +745,19 @@ bool tr_capture_open_wayland(tr_capture_t *cap) {
     }
 
     cap->target_output = select_target_output(cap);
+    cap->wayland_initialized = true;
+    /* Connecting again while no monitor is there, for example during wake-up: the listeners
+     * select one as soon as it comes back. */
+    for (int i = 0; i < 100 && !cap->target_output && cap->target_output_name[0] &&
+                    !atomic_load(&cap->stop_req); i++) {
+        usleep(50000);
+        if (wl_display_roundtrip(cap->dpy) < 0) return true; /* lost again: the caller reconnects */
+    }
     if (!cap->target_output) {
         fprintf(stderr, "[capture] no Wayland outputs available\n");
         tr_capture_close_wayland(cap);
         return false;
     }
-    cap->wayland_initialized = true;
 
     if (cap->compositor && cap->idle_inhibit_mgr) {
         cap->idle_surface = wl_compositor_create_surface(cap->compositor);

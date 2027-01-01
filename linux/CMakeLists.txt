@@ -664,6 +664,57 @@ if(BUILD_TESTING)
   target_link_libraries(test_hypr_cursor PRIVATE PkgConfig::WAYLAND_CLIENT pthread m)
   add_test(NAME test_hypr_cursor COMMAND test_hypr_cursor)
 
+  add_executable(test_capture_outputs
+    tests/test_capture_outputs.c
+    src/capture/tr_capture_wayland_dmabuf.c
+    "${CMAKE_CURRENT_BINARY_DIR}/idle-inhibit-unstable-v1-protocol.c"
+    "${CMAKE_CURRENT_BINARY_DIR}/idle-inhibit-unstable-v1-client-protocol.h"
+    "${CMAKE_CURRENT_BINARY_DIR}/linux-dmabuf-unstable-v1-protocol.c"
+    "${CMAKE_CURRENT_BINARY_DIR}/linux-dmabuf-unstable-v1-client-protocol.h"
+    "${CMAKE_CURRENT_BINARY_DIR}/wlr-screencopy-unstable-v1-protocol.c"
+    "${CMAKE_CURRENT_BINARY_DIR}/wlr-screencopy-unstable-v1-client-protocol.h"
+    "${CMAKE_CURRENT_BINARY_DIR}/xdg-output-unstable-v1-protocol.c"
+    "${CMAKE_CURRENT_BINARY_DIR}/xdg-output-unstable-v1-client-protocol.h"
+  )
+  target_include_directories(test_capture_outputs PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_BINARY_DIR}"
+  )
+  target_compile_definitions(test_capture_outputs PRIVATE _GNU_SOURCE)
+  target_compile_options(test_capture_outputs PRIVATE
+    -Wall -Wextra -Werror
+    $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
+  )
+  target_link_libraries(test_capture_outputs PRIVATE PkgConfig::WAYLAND_CLIENT ${CMAKE_DL_LIBS})
+  add_test(NAME test_capture_outputs COMMAND test_capture_outputs)
+
+  add_executable(test_capture_reconnect
+    tests/test_capture_reconnect.c
+    src/capture/tr_capture_wayland.c
+    src/capture/tr_capture_wayland_dmabuf.c
+    "${CMAKE_CURRENT_BINARY_DIR}/idle-inhibit-unstable-v1-protocol.c"
+    "${CMAKE_CURRENT_BINARY_DIR}/idle-inhibit-unstable-v1-client-protocol.h"
+    "${CMAKE_CURRENT_BINARY_DIR}/linux-dmabuf-unstable-v1-protocol.c"
+    "${CMAKE_CURRENT_BINARY_DIR}/linux-dmabuf-unstable-v1-client-protocol.h"
+    "${CMAKE_CURRENT_BINARY_DIR}/wlr-screencopy-unstable-v1-protocol.c"
+    "${CMAKE_CURRENT_BINARY_DIR}/wlr-screencopy-unstable-v1-client-protocol.h"
+    "${CMAKE_CURRENT_BINARY_DIR}/xdg-output-unstable-v1-protocol.c"
+    "${CMAKE_CURRENT_BINARY_DIR}/xdg-output-unstable-v1-client-protocol.h"
+  )
+  target_include_directories(test_capture_reconnect PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_BINARY_DIR}"
+  )
+  target_compile_definitions(test_capture_reconnect PRIVATE _GNU_SOURCE)
+  target_compile_options(test_capture_reconnect PRIVATE
+    -Wall -Wextra -Werror
+    $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
+  )
+  target_link_libraries(test_capture_reconnect PRIVATE PkgConfig::WAYLAND_CLIENT ${CMAKE_DL_LIBS} pthread)
+  add_test(NAME test_capture_reconnect COMMAND test_capture_reconnect)
+
   add_executable(test_peers_auth
     tests/test_peers_auth.c
     src/host/tr_host_http.c

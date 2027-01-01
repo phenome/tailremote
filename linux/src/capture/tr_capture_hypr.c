@@ -18,6 +18,7 @@
 static const int k_settle_intervals_ms[TR_SETTLE_STEPS] = {35, 50, 70, 95, 120, 150};
 
 #define TR_CURSOR_CHECK_US 100000LL
+#define TR_RECONNECT_TRIES 10 /* in a row without a frame */
 
 static int64_t mono_us(void) {
     struct timespec ts;
@@ -125,13 +126,11 @@ static void stop_encode_worker(tr_capture_t *cap) {
     cap->worker_started = false;
 }
 
-static void *capture_thread_main(void *arg) {
-    tr_capture_t *cap = (tr_capture_t *)arg;
-
+/* Captures over one connection until stop_req. Returns true if the compositor ended it instead. */
+static bool capture_until_disconnect(tr_capture_t *cap, int *tries) {
+    cap->capture_idx = 0; /* before opening, which can already ask for a frame */
     if (!tr_capture_open_wayland(cap)) {
-        atomic_store(&cap->active, false);
-        tr_capture_release_cursor_hide(cap);
-        return NULL;
+        return false;
     }
 
     pthread_mutex_lock(&cap->mb_mu);
@@ -148,9 +147,7 @@ static void *capture_thread_main(void *arg) {
 
     if (pthread_create(&cap->worker_thread, NULL, encode_worker_main, cap) != 0) {
         tr_capture_close_wayland(cap);
-        atomic_store(&cap->active, false);
-        tr_capture_release_cursor_hide(cap);
-        return NULL;
+        return false;
     }
     cap->worker_started = true;
 
@@ -164,7 +161,6 @@ static void *capture_thread_main(void *arg) {
     int     settle_remaining  = 0;
     bool    has_any_frame     = false;
 
-    cap->capture_idx     = 0;
     cap->use_damage_next = false;
 
     tr_capture_start_frame(cap);
@@ -187,7 +183,8 @@ static void *capture_thread_main(void *arg) {
                 goto exit_loop;
             }
         }
-        if (wl_display_flush(cap->dpy) < 0 && errno != EAGAIN) {
+        /* After EPIPE the reason can still be read, and libwayland logs it. */
+        if (wl_display_flush(cap->dpy) < 0 && errno != EAGAIN && errno != EPIPE) {
             wl_display_cancel_read(cap->dpy);
             break;
         }
@@ -323,6 +320,7 @@ static void *capture_thread_main(void *arg) {
             pthread_mutex_unlock(&cap->mb_mu);
 
             has_any_frame        = true;
+            *tries               = 0;
             cap->use_damage_next = (cap->screencopy_ver >= 2);
 
             bool need_pace = (cap->monitor_hz > 0 && fps < cap->monitor_hz);
@@ -389,6 +387,17 @@ static void *capture_thread_main(void *arg) {
 exit_loop:
     stop_encode_worker(cap);
     tr_capture_close_wayland(cap);
+    return !atomic_load(&cap->stop_req);
+}
+
+static void *capture_thread_main(void *arg) {
+    tr_capture_t *cap = (tr_capture_t *)arg;
+    int tries = 0;
+    /* Hyprland ends the connection if a frame is requested just as its monitor goes away. */
+    while (capture_until_disconnect(cap, &tries) && ++tries <= TR_RECONNECT_TRIES) {
+        fprintf(stderr, "[capture] the compositor ended the connection, connecting again\n");
+        usleep(50000);
+    }
     atomic_store(&cap->active, false);
     tr_capture_release_cursor_hide(cap);
     return NULL;
