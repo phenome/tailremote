@@ -136,7 +136,7 @@ async function boot() {
         this.status = res.status;
         this.responseText = new TextDecoder().decode(res.body);
         this.onload?.();
-      } catch (e) { this.fail(messages[e.message]); }
+      } catch (e) { this.fail({ ...messages, host: undefined }[e.message]); } // after a while, 'host' may also be a lost line
     }
     end(status, error) { Object.assign(this, { status, responseText: JSON.stringify({ error }) }).onload?.(); }
     fail(text) {
@@ -156,7 +156,7 @@ async function boot() {
         this.end(200);
       } catch (e) {
         const large = 'Too large. This page can download files of up to 512 MB, if the browser has enough memory.';
-        this.fail({ ...messages, large }[e.message] || 'The connection was interrupted. Copy it again on the computer.');
+        this.fail({ ...messages, host: undefined, large }[e.message] || 'The connection was interrupted. Copy it again on the computer.');
       }
     }
   };
