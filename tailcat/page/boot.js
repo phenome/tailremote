@@ -124,6 +124,7 @@ async function boot() {
     setRequestHeader(...header) { this.headers.push(header); }
     abort() { this.abortion.abort(); }
     async send(file) {
+      if (file?.path) return this.download(file);
       let at = 0;
       const total = file?.size || 0;
       const next = async () => {
@@ -137,12 +138,31 @@ async function boot() {
         this.onload?.();
       } catch { this.abortion.signal.aborted ? this.onabort?.() : this.onerror?.(); }
     }
+    // See save(). The list shows these texts beside the file's name.
+    async download({ name, path, size }) {
+      const end = (status, error) => Object.assign(this, { status, responseText: JSON.stringify({ error }) }).onload();
+      try {
+        const res = await request('GET', path, [], 0, null, this.abortion.signal, (loaded) => this.upload.onprogress({ loaded, total: size, lengthComputable: true })); // fetch would hold the file twice
+        if (res.status === 404) return end(404, 'No longer available. Copy it again on the computer.');
+        if (res.status === 502) return end(502, messages.host);
+        if (res.status !== 200) return end(res.status, `TailRemote on the computer answered with error ${res.status}.`);
+        const href = URL.createObjectURL(new Blob([res.body]));
+        Object.assign(document.createElement('a'), { href, download: name }).click();
+        setTimeout(() => URL.revokeObjectURL(href), 60000);
+        end(200);
+      } catch (e) {
+        if (this.abortion.signal.aborted) this.onabort();
+        else end(500, e.message === 'large' ? 'Too large. This page can download files of up to 512 MB, if the browser has enough memory.'
+          : 'The connection was interrupted. Copy it again on the computer.');
+      }
+    }
   };
 
   // The app expects both ends on one network. Let the browser find its public
   // address and put it in the offer, as the app sends no candidates later.
   // If no path opens, tell the app that it failed. Its next try uses the relay.
   const NativePC = window.RTCPeerConnection;
+  let offer;
   window.RTCPeerConnection = class extends NativePC {
     constructor(config) {
       super(relayed ? config : { ...config, iceServers: [{ urls: 'stun:stun.cloudflare.com:3478' }] });
@@ -185,6 +205,7 @@ async function boot() {
     createDataChannel(...args) {
       const channel = super.createDataChannel(...args);
       channel.addEventListener('message', ({ data }) => {
+        if (data instanceof ArrayBuffer && new Uint8Array(data)[0] === 0x13) offer = data; // the files which the app offers to download
         if (data !== 'link-replaced') return;
         replaced = true;
         setTimeout(() => { if (this.connectionState === 'connected') replaced = false; }, 15000); // the rotation failed
@@ -224,19 +245,13 @@ async function boot() {
   window.addEventListener('error', ({ target }) => target.type === 'module' && leave(reason), true); // the app cannot start, nor say so
   window.addEventListener('hashchange', () => location.reload());
   window.addEventListener('popstate', () => display(history.state));
-  // The browser would ask this page's own server for a file from the host.
-  const save = async ({ download, pathname, search }) => {
-    try {
-      const res = await request('GET', pathname + search, []); // fetch would hold the file twice
-      if (res.status === 404) return alert(`"${download}" is no longer available. Copy it again on the computer.`);
-      if (res.status !== 200) return alert(`"${download}" could not be downloaded: TailRemote on the computer answered with error ${res.status}.`);
-      const href = URL.createObjectURL(new Blob([res.body]));
-      Object.assign(document.createElement('a'), { href, download }).click();
-      setTimeout(() => URL.revokeObjectURL(href), 60000);
-    } catch (e) {
-      alert(e.message === 'large' ? `"${download}" is too large. This page can download files of up to 512 MB, if the browser has enough memory.`
-        : `The connection was interrupted while downloading "${download}". Copy it again on the computer.`);
-    }
+  // The browser would ask this page's own server for a file from the host. So
+  // drop it on the app, whose list of transfers then hands it to the request above.
+  const save = ({ download: name, pathname, search }) => {
+    const at = offer ? new TextDecoder('latin1').decode(offer).indexOf(new URLSearchParams(search).get('token')) : -1;
+    const size = at < 0 ? 0 : Number(new DataView(offer).getBigUint64(at - 10, true)); // before the token and its length
+    const dataTransfer = { types: ['Files'], files: [{ name, size, path: pathname + search }] };
+    document.querySelector('.dropZone[data-dest="downloads"]').dispatchEvent(Object.assign(new Event('drop', { bubbles: true }), { dataTransfer }));
   };
   // Middle click is an auxclick.
   for (const type of ['click', 'auxclick']) window.addEventListener(type, (event) => {
