@@ -59,7 +59,7 @@ async function boot() {
     relay = module;
     await controlled;
   } catch (e) { return fail({ start: 'start', SecurityError: 'browser' }[e.name] || 'load'); }
-  // request(method, path, headers, bodySize, nextBodyChunk, signal, onmessage)
+  // request(method, path, headers, bodySize, nextBodyChunk, signal, onmessage, onprogress)
   const tunnel = tailcatOpen(link);
   if (!tunnel) return fail('link');
   // A restarted helper or relay is back within seconds, a replaced link never.
@@ -136,24 +136,27 @@ async function boot() {
         this.status = res.status;
         this.responseText = new TextDecoder().decode(res.body);
         this.onload?.();
-      } catch { this.abortion.signal.aborted ? this.onabort?.() : this.onerror?.(); }
+      } catch (e) { this.fail(messages[e.message]); }
     }
-    // See save(). The list shows these texts beside the file's name.
-    async download({ name, path, size }) {
-      const end = (status, error) => Object.assign(this, { status, responseText: JSON.stringify({ error }) }).onload();
+    end(status, error) { Object.assign(this, { status, responseText: JSON.stringify({ error }) }).onload?.(); }
+    fail(text) {
+      if (this.abortion.signal.aborted) this.onabort?.();
+      else if (text) this.end(500, text); // the app's list shows it beside the file's name
+      else this.onerror?.();
+    }
+    async download({ name, path, size }) { // see save()
       try {
-        const res = await request('GET', path, [], 0, null, this.abortion.signal, (loaded) => this.upload.onprogress({ loaded, total: size, lengthComputable: true })); // fetch would hold the file twice
-        if (res.status === 404) return end(404, 'No longer available. Copy it again on the computer.');
-        if (res.status === 502) return end(502, messages.host);
-        if (res.status !== 200) return end(res.status, `TailRemote on the computer answered with error ${res.status}.`);
+        const res = await request('GET', path, [], 0, null, this.abortion.signal, undefined, (loaded) => this.upload.onprogress({ loaded, total: size, lengthComputable: true })); // fetch would hold the file twice
+        if (res.status === 404) return this.end(404, 'No longer available. Copy it again on the computer.');
+        if (res.status === 502) return this.end(502, messages.host);
+        if (res.status !== 200) return this.end(res.status, `TailRemote on the computer answered with error ${res.status}.`);
         const href = URL.createObjectURL(new Blob([res.body]));
         Object.assign(document.createElement('a'), { href, download: name }).click();
         setTimeout(() => URL.revokeObjectURL(href), 60000);
-        end(200);
+        this.end(200);
       } catch (e) {
-        if (this.abortion.signal.aborted) this.onabort();
-        else end(500, e.message === 'large' ? 'Too large. This page can download files of up to 512 MB, if the browser has enough memory.'
-          : 'The connection was interrupted. Copy it again on the computer.');
+        const large = 'Too large. This page can download files of up to 512 MB, if the browser has enough memory.';
+        this.fail({ ...messages, large }[e.message] || 'The connection was interrupted. Copy it again on the computer.');
       }
     }
   };

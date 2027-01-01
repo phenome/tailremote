@@ -181,6 +181,7 @@ jobs:
         run: |
           go vet .
           GOOS=js GOARCH=wasm go vet ./wasm
+          GOOS=js GOARCH=wasm go test -exec="env -i PATH=$PATH $(go env GOROOT)/lib/wasm/go_js_wasm_exec" ./wasm # its environment has little room
           go test -race .
 
       - name: Test the page

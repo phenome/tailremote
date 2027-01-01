@@ -26,10 +26,11 @@ type tunnel struct {
 	http *http.Client
 	mu   sync.Mutex
 	cl   *tailcat.Client
-	up   atomic.Bool
 	sent atomic.Int32 // requests with a large body, such as files
-	got  atomic.Int64 // when data last moved, in Unix milliseconds
+	got  atomic.Int64 // when data last moved, in nanoseconds since start
 }
+
+var start = time.Now() // unlike the time of day, this never jumps
 
 // conn notes that the host is there, for other connections which still wait.
 type conn struct {
@@ -40,7 +41,7 @@ type conn struct {
 func (c conn) Read(b []byte) (int, error) {
 	n, err := c.Conn.Read(b)
 	if n > 0 {
-		c.t.got.Store(time.Now().UnixMilli())
+		c.t.got.Store(int64(time.Since(start)))
 	}
 	return n, err
 }
@@ -48,7 +49,7 @@ func (c conn) Read(b []byte) (int, error) {
 func (c conn) Write(b []byte) (int, error) { // waits for the host once its buffer is full
 	n, err := c.Conn.Write(b)
 	if n > 0 {
-		c.t.got.Store(time.Now().UnixMilli())
+		c.t.got.Store(int64(time.Since(start)))
 	}
 	return n, err
 }
@@ -76,7 +77,7 @@ func (t *tunnel) reset(old *tailcat.Client) {
 func (t *tunnel) dial(ctx context.Context, _, _ string) (net.Conn, error) {
 	cl := t.client()
 	limit := 12 * time.Second
-	if t.up.Load() {
+	if t.got.Load() > 0 {
 		limit /= 2 // the app gives up after 8 seconds
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -87,7 +88,7 @@ func (t *tunnel) dial(ctx context.Context, _, _ string) (net.Conn, error) {
 	// Behind a large file an answer may take longer, but data keeps moving.
 	var silent *time.Timer
 	silent = time.AfterFunc(limit, func() {
-		if left := limit - time.Since(time.UnixMilli(t.got.Load())); left > 0 {
+		if left := limit - time.Since(start) + time.Duration(t.got.Load()); left > 0 {
 			silent.Reset(left)
 		} else {
 			cancel()
@@ -108,7 +109,6 @@ func (t *tunnel) dial(ctx context.Context, _, _ string) (net.Conn, error) {
 		t.reset(cl)
 		return nil, errors.New("host") // it did answer the ping
 	}
-	t.up.Store(true)
 	return conn{c, t}, nil
 }
 
@@ -158,10 +158,10 @@ func (p *pull) Read(b []byte) (int, error) {
 }
 func (p *pull) Close() error { return nil }
 
-// request(method, path, headers, length, body, signal, onmessage)
-// Without a stream, onmessage gets how much of the answer has arrived.
+// request(method, path, headers, length, body, signal, onmessage, onprogress)
+// onmessage is for a stream, and onprogress gets how much of any other answer has arrived.
 func (t *tunnel) request(_ js.Value, a []js.Value) any {
-	for len(a) < 7 {
+	for len(a) < 8 {
 		a = append(a, js.Undefined())
 	}
 	signal := a[5]
@@ -202,7 +202,7 @@ func (t *tunnel) request(_ js.Value, a []js.Value) any {
 			return map[string]any{"send": stream(c, a[6])}, nil
 		}
 		defer res.Body.Close()
-		body, err := toJS(res.Body, res.ContentLength, a[6])
+		body, err := toJS(res.Body, res.ContentLength, a[7])
 		if err != nil {
 			return nil, err
 		}
