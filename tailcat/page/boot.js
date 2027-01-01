@@ -27,10 +27,10 @@ const messages = {
   path: 'Could not open a direct connection for the video, and this browser cannot use the relay instead. Use a current Chrome, Edge or Safari, or try another network.',
   old: `Could not open a direct connection for the video, and ${product} on the computer is too old to use the relay instead. Update it there, or try another network.`,
   both: 'Could not open a direct connection for the video, and the connection over the relay failed too. Try again, or try another network.',
-  gone: '"{name}" is no longer available. Copy it again on the computer.',
-  refused: `"{name}" could not be downloaded: ${product} on the computer answered with error {status}.`,
-  large: '"{name}" is too large. This page can download files of up to 512 MB, if the browser has enough memory.',
-  interrupted: 'The connection was interrupted while downloading "{name}". Copy it again on the computer.',
+  gone: 'No longer available. Copy it again on the computer.',
+  refused: `${product} on the computer answered with error {status}.`,
+  large: 'Too large. This page can download files of up to 512 MB, if the browser has enough memory.',
+  interrupted: 'The connection was interrupted. Copy it again on the computer.',
 };
 let translated;
 async function translate() {
@@ -196,17 +196,14 @@ async function boot() {
     async download({ name, path, size }) { // see save()
       try {
         const res = await request('GET', path, [], 0, null, this.abortion.signal, undefined, (loaded) => this.upload.onprogress({ loaded, total: size, lengthComputable: true })); // fetch would hold the file twice
-        if (res.status === 404) return this.end(404, 'No longer available. Copy it again on the computer.');
+        if (res.status === 404) return this.end(404, messages.gone);
         if (res.status === 502) return this.end(502, messages.host);
-        if (res.status !== 200) return this.end(res.status, `TailRemote on the computer answered with error ${res.status}.`);
+        if (res.status !== 200) return this.end(res.status, messages.refused.replace('{status}', res.status));
         const href = URL.createObjectURL(new Blob([res.body]));
         Object.assign(document.createElement('a'), { href, download: name }).click();
         setTimeout(() => URL.revokeObjectURL(href), 60000);
         this.end(200);
-      } catch (e) {
-        const large = 'Too large. This page can download files of up to 512 MB, if the browser has enough memory.';
-        this.fail({ ...messages, large }[e.message] || 'The connection was interrupted. Copy it again on the computer.');
-      }
+      } catch (e) { this.fail(messages[e.message] || messages.interrupted); }
     }
   };
 

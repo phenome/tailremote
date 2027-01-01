@@ -26,6 +26,7 @@ test('the page has every text in every language of the app', () => {
       for (const [code, text] of expected) {
         assert.ok(found[code].trim(), `${language} ${code}`);
         assert.equal(placeholders(found[code].replaceAll('{product}', '')), placeholders(text), `${language} ${code}`);
+        assert.equal(app.localizeError(found[code], undefined, 500), found[code], `${language} ${code}`); // the app shows some beside a file
         assert.ok(!text.includes('TailRemote') || /TailRemote|\{product\}|Tail Assist/.test(found[code]), `${language} ${code}`);
       }
     }
