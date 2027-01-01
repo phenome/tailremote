@@ -9,6 +9,23 @@ Each release section is the single source of truth for GitHub Release notes (ext
 - **Several people with one link**: The page now says if someone else is connected to Tail Assist, if the session was ended on the computer, or if the link has expired.
 - **Languages**: The page now uses the first language of your browser which it has: English, Chinese, French, German, Italian, Japanese, Korean, Portuguese, Russian or Spanish. The viewer gets its language from the page too, not from upstream's server.
 
+## v2.5.1.2 (2027-01-01)
+
+> A security update of the [phenome/tailremote](https://github.com/phenome/tailremote) fork. Please install it if you use a Tailcat link. Except for this, it is the same as [v2.5.1.1](https://github.com/phenome/tailremote/releases/tag/v2.5.1.1). Links and settings stay as they are.
+
+### Fixes
+- **A Tailcat link could be used to slow your computer down**: Somebody with a working link could send one request that kept a processor core busy for minutes, also after they had left. It gave them no more access to the computer than the link already gives. The cause was a flaw in Go ([GO-2026-7038](https://pkg.go.dev/vuln/GO-2026-7038)), the language of the program that serves the link. That program now uses Go 1.27.5, and a newer version of Go's network library with more security fixes.
+
+### Install
+- **Update from v2.5.1.1 or v2.4.0.1**: Use the button in the window or in the browser. An update restarts the host, so a Tailcat link that is not stable ends. If you install a Linux package by hand instead, run `tailremote stop` and then `tailremote start` (for a stable link, `tailremote start --stable-link`): until then, the old version goes on running.
+- **macOS 13 or later, Apple Silicon**: Open `TailRemote-arm64.dmg` and drag TailRemote to Applications. The app is not signed with an Apple developer certificate and Apple has not checked it, so macOS warns and blocks the first start. Open it once and close the warning. Then open **System Settings > Privacy & Security**, scroll down and choose **Open Anyway**. After that, allow **Screen Recording** and **Accessibility**. After each update, macOS asks for both again: if TailRemote is already in the list, remove it there first.
+- **Arch Linux, Omarchy (x86_64)**: `sudo pacman -U tailremote-x86_64.pkg.tar.zst`, then `tailremote`.
+- **Ubuntu 24.04 or later, Debian 13 or later (amd64, arm64)**: `sudo apt install ./tailremote-amd64.deb` or `./tailremote-arm64.deb`, then `tailremote`.
+- `SHA256SUMS.txt` has the checksums of all files.
+
+### Not supported
+- The same as in [v2.5.1.1](https://github.com/phenome/tailremote/releases/tag/v2.5.1.1).
+
 ## v2.5.1.1 (2026-12-31)
 
 > Upstream's TailRemote [v2.5.0](https://github.com/LewisOrton/tailremote/releases/tag/v2.5.0) and [v2.5.1](https://github.com/LewisOrton/tailremote/releases/tag/v2.5.1) in the [phenome/tailremote](https://github.com/phenome/tailremote) fork, which adds a Tailcat link: your desktop from any network with one link, without Tailscale on the viewing device. Links and settings of v2.4.0.1 stay as they are.
