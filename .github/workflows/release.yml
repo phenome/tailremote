@@ -109,6 +109,8 @@ jobs:
     if: needs.meta.outputs.signing_policy == 'release-signing'
     needs: meta
     runs-on: macos-26
+    outputs:
+      app-sha256: ${{ steps.app.outputs.sha256 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -134,64 +136,14 @@ jobs:
           /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${{ needs.meta.outputs.version }}" macos/Packaging/Info.plist
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ needs.meta.outputs.version }}" macos/Packaging/Info.plist
 
-      - name: Import macOS signing certificate
-        if: inputs.macos_signing != 'adhoc'
-        env:
-          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
-          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
-          KEYCHAIN_PASSWORD: ${{ secrets.MACOS_KEYCHAIN_PASSWORD || 'tailremote-ci-temp' }}
-        run: |
-          fail() { echo "::error::$*"; exit 1; }
-          [[ -n "$MACOS_CERT_P12" ]] || fail "The secret MACOS_CERT_P12 is missing or empty."
-          [[ -n "$MACOS_CERT_PASSWORD" ]] || fail "The secret MACOS_CERT_PASSWORD is missing or empty."
-          KEYCHAIN_PATH="$RUNNER_TEMP/build.keychain-db"
-          CERT_PATH="$RUNNER_TEMP/cert.p12"
-          echo -n "$MACOS_CERT_P12" | base64 --decode -o "$CERT_PATH" || fail "The secret MACOS_CERT_P12 is not valid base64."
-          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          if ! OUTPUT=$(security import "$CERT_PATH" -P "$MACOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH" 2>&1); then
-            # "passphrase you entered is not correct", or "wrong password?" on older versions
-            grep -qi 'pass' <<<"$OUTPUT" && fail "MACOS_CERT_PASSWORD is not the password of MACOS_CERT_P12. ${OUTPUT}"
-            fail "MACOS_CERT_P12 is not a readable .p12 file. ${OUTPUT}"
-          fi
-          security list-keychain -d user -s "$KEYCHAIN_PATH"
-          security default-keychain -d user -s "$KEYCHAIN_PATH"
-          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH" || fail "codesign cannot get the private key of MACOS_CERT_P12. Perhaps the file has only the certificate."
-          rm -f "$CERT_PATH"
-
-      - name: Store Apple notarytool profile
-        if: inputs.macos_signing == 'developer-id'
-        env:
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
-        run: |
-          if [[ -z "$APPLE_ID" || -z "$APPLE_TEAM_ID" || -z "$APPLE_APP_PASSWORD" ]]; then
-            echo "::error::Missing required Apple notarization secrets (APPLE_ID / APPLE_TEAM_ID / APPLE_APP_PASSWORD)."
-            exit 1
-          fi
-          xcrun notarytool store-credentials tailremote-ci \
-            --apple-id "$APPLE_ID" \
-            --team-id "$APPLE_TEAM_ID" \
-            --password "$APPLE_APP_PASSWORD"
-          echo "NOTARY_PROFILE=tailremote-ci" >> "$GITHUB_ENV"
-
       - name: Cache Mbed TLS (macOS arm64)
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: tailrtc/.deps/mbedtls-min
           key: mbedtls-macos-${{ runner.arch }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('tailrtc/scripts/build_mbedtls_min.sh', 'tailrtc/third_party/mbedtls_tailrtc_config.h', 'tailrtc/third_party/apple_alt/**') }}
 
-      - name: Install xz and pinned esbuild
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: '1'
-          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+      - name: Install pinned esbuild
         run: |
-          brew install xz
-          python3 -m venv "$RUNNER_TEMP/packaging-python"
-          "$RUNNER_TEMP/packaging-python/bin/pip" install zopfli==0.2.3.post1
-          echo "$RUNNER_TEMP/packaging-python/bin" >> "$GITHUB_PATH"
           ESBUILD_DIR="$RUNNER_TEMP/esbuild"
           npm install --prefix "$ESBUILD_DIR" --no-save --ignore-scripts "esbuild@${ESBUILD_VERSION}" terser@5.44.1
           ESBUILD_BIN="$ESBUILD_DIR/node_modules/@esbuild/darwin-arm64/bin/esbuild"
@@ -210,18 +162,125 @@ jobs:
           TAILREMOTE_UI_TEST=1 ./macos/build.sh --release
           python3 tests/macos/ui_smoke_fuzz.py --app macos/.build/TailRemote.app
 
-      - name: Build and package macOS app
+      - name: Build macOS app
+        id: app
+        run: |
+          SIGN_IDENTITY=- ./macos/build.sh --release
+          # A tar keeps the modes and links, which an artifact loses.
+          COPYFILE_DISABLE=1 tar -C macos/.build -cf "$RUNNER_TEMP/TailRemote.app.tar" TailRemote.app
+          echo "sha256=$(shasum -a 256 "$RUNNER_TEMP/TailRemote.app.tar" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+
+      # As long as GitHub allows "Re-run failed jobs", so that sign-macos can run again without a new build.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos-app
+          if-no-files-found: error
+          retention-days: 30
+          path: ${{ runner.temp }}/TailRemote.app.tar
+
+  # A machine of its own, as the certificate cannot be revoked: until its keychain is deleted, only Apple's
+  # tools and this repository's scripts run here. Programs from npm, pip and Homebrew, and the app, never see it.
+  sign-macos:
+    if: needs.meta.outputs.signing_policy == 'release-signing'
+    needs: [meta, build-macos]
+    runs-on: macos-26
+    environment: macos-signing
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: macos-app
+          path: ${{ runner.temp }}
+
+      - name: Unpack the app of build-macos
+        env:
+          APP_SHA256: ${{ needs.build-macos.outputs.app-sha256 }}
+        run: |
+          echo "${APP_SHA256}  ${RUNNER_TEMP}/TailRemote.app.tar" | shasum -a 256 -c - || { echo "::error::This is not the app which build-macos made."; exit 1; }
+          mkdir -p macos/.build
+          tar -C macos/.build -xpf "$RUNNER_TEMP/TailRemote.app.tar" TailRemote.app
+
+      - name: Import macOS signing certificate
+        if: inputs.macos_signing != 'adhoc'
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          [[ -n "$MACOS_CERT_P12" ]] || fail "The secret MACOS_CERT_P12 is missing or empty."
+          [[ -n "$MACOS_CERT_PASSWORD" ]] || fail "The secret MACOS_CERT_PASSWORD is missing or empty."
+          KEYCHAIN_PATH="$RUNNER_TEMP/build.keychain-db"
+          KEYCHAIN_PASSWORD=$(/usr/bin/openssl rand -hex 32)
+          CERT_PATH="$RUNNER_TEMP/cert.p12"
+          echo -n "$MACOS_CERT_P12" | base64 --decode -o "$CERT_PATH" || fail "The secret MACOS_CERT_P12 is not valid base64."
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          if ! OUTPUT=$(security import "$CERT_PATH" -P "$MACOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH" 2>&1); then
+            # "passphrase you entered is not correct", or "wrong password?" on older versions
+            grep -qi 'pass' <<<"$OUTPUT" && fail "MACOS_CERT_PASSWORD is not the password of MACOS_CERT_P12. ${OUTPUT}"
+            fail "MACOS_CERT_P12 could not be imported. ${OUTPUT}"
+          fi
+          security list-keychain -d user -s "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH" || fail "codesign cannot get the private key of MACOS_CERT_P12. Perhaps the file has only the certificate."
+          rm -f "$CERT_PATH"
+
+      - name: Store Apple notarytool profile
+        if: inputs.macos_signing == 'developer-id'
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          if [[ -z "$APPLE_ID" || -z "$APPLE_TEAM_ID" || -z "$APPLE_APP_PASSWORD" ]]; then
+            echo "::error::Missing required Apple notarization secrets (APPLE_ID / APPLE_TEAM_ID / APPLE_APP_PASSWORD)."
+            exit 1
+          fi
+          xcrun notarytool store-credentials tailremote-ci \
+            --apple-id "$APPLE_ID" \
+            --team-id "$APPLE_TEAM_ID" \
+            --password "$APPLE_APP_PASSWORD" \
+            --keychain "$RUNNER_TEMP/build.keychain-db"
+
+      - name: Sign macOS app and make the DMG
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           MACOS_SIGNING: ${{ inputs.macos_signing }}
+          NOTARY_PROFILE: ${{ inputs.macos_signing == 'developer-id' && 'tailremote-ci' || '' }}
         run: |
           set -o pipefail
-          ./macos/release.sh | tee "$RUNNER_TEMP/release.log"
+          export PATH=/usr/bin:/bin:/usr/sbin:/sbin # nothing from Homebrew
+          export NOTARY_KEYCHAIN="$RUNNER_TEMP/build.keychain-db"
+          ./macos/release.sh sign | tee "$RUNNER_TEMP/release.log"
           # A repacked image uses xz's ARM64 filter, which macOS 13 cannot read.
           if ! grep -q '^Kept the DMG of hdiutil' "$RUNNER_TEMP/release.log"; then
             echo "::error::repack-dmg.py has repacked the DMG, so macOS 13 cannot open it. Do not publish it."
             exit 1
           fi
+
+      - name: Delete the signing keychain
+        if: always() && inputs.macos_signing != 'adhoc'
+        run: |
+          rm -f "$RUNNER_TEMP/cert.p12"
+          if [[ -e "$RUNNER_TEMP/build.keychain-db" ]]; then
+            security delete-keychain "$RUNNER_TEMP/build.keychain-db"
+          fi
+
+      - name: Install xz and zopfli
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+        run: |
+          brew install xz
+          python3 -m venv "$RUNNER_TEMP/packaging-python"
+          "$RUNNER_TEMP/packaging-python/bin/pip" install zopfli==0.2.3.post1
+          echo "$RUNNER_TEMP/packaging-python/bin" >> "$GITHUB_PATH"
+
+      - name: Package macOS app
+        env:
+          MACOS_SIGNING: ${{ inputs.macos_signing }}
+        run: ./macos/release.sh package
 
       - name: macOS Release smoke gate
         run: |
@@ -524,7 +583,7 @@ jobs:
 
   publish:
     if: needs.meta.outputs.signing_policy == 'release-signing'
-    needs: [meta, build-macos, build-linux-arch, build-linux-deb]
+    needs: [meta, sign-macos, build-linux-arch, build-linux-deb]
     runs-on: ubuntu-latest
     permissions:
       contents: write

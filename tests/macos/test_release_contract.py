@@ -1,3 +1,4 @@
+import hashlib
 import re
 import shutil
 import stat
@@ -10,6 +11,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RELEASE_SH = REPO_ROOT / "macos" / "release.sh"
+BUILD_SH = REPO_ROOT / "macos" / "build.sh"
 RELEASE_YML = REPO_ROOT / ".github" / "workflows" / "release.yml"
 TEAM_ID = "ABCDE12345"
 DEV_ID = f"Developer ID Application: TailRemote Test ({TEAM_ID})"
@@ -48,8 +50,20 @@ def _extract_step_run(yml: str, step_name: str) -> str:
     raise AssertionError(f"Could not find 'run: |' in step {step_name!r}")
 
 
+def _jobs(yml: str) -> dict[str, str]:
+    parts = re.split(r"(?m)^  ([\w-]+):\n", yml[yml.index("\njobs:\n") :])
+    return dict(zip(parts[1::2], parts[2::2]))
+
+
 class MacOSReleaseContractTest(unittest.TestCase):
-    def _run_release(self, env_overrides: dict[str, str | None], stub_env: dict[str, str] | None = None, own_certificate: str | None = None):
+    def _run_release(
+        self,
+        env_overrides: dict[str, str | None],
+        stub_env: dict[str, str] | None = None,
+        own_certificate: str | None = None,
+        stages: tuple[str, ...] = (),
+        last_stage_env: dict[str, str] | None = None,
+    ):
         with tempfile.TemporaryDirectory(prefix="tailremote-release-test-") as tmp:
             root = Path(tmp)
             macos_dir = root / "macos"
@@ -82,9 +96,10 @@ class MacOSReleaseContractTest(unittest.TestCase):
                 f"""
                 #!/bin/bash
                 set -euo pipefail
-                echo "build.sh SIGN_IDENTITY=${{SIGN_IDENTITY:-}} HARDENED_RUNTIME=${{HARDENED_RUNTIME:-}}" >> "{log_file}"
+                echo "build.sh$([[ $# == 0 ]] || echo " $*") SIGN_IDENTITY=${{SIGN_IDENTITY:-}} HARDENED_RUNTIME=${{HARDENED_RUNTIME:-}}" >> "{log_file}"
                 app="$PWD/.build/TailRemote.app"
                 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/Web"
+                cp Packaging/Info.plist "$app/Contents/"
                 printf 'binary' > "$app/Contents/MacOS/TailRemote"
                 printf '<html></html>' > "$app/Contents/Resources/Web/index.html"
                 """,
@@ -128,6 +143,7 @@ class MacOSReleaseContractTest(unittest.TestCase):
                 is_dmg=0
                 [[ "$target" == *.dmg ]] && is_dmg=1
                 if [[ "$1" == "--verify" ]]; then
+                    [[ "${{STUB_OTHER_CERTIFICATE:-0}}" == "1" && " $*" == *" -R="* ]] && exit 1
                     [[ "$is_dmg" == "0" && "${{STUB_CODESIGN_VERIFY_APP_FAIL:-0}}" == "1" ]] && exit 1
                     [[ "$is_dmg" == "1" && "${{STUB_CODESIGN_VERIFY_DMG_FAIL:-0}}" == "1" ]] && exit 1
                     exit 0
@@ -210,14 +226,20 @@ class MacOSReleaseContractTest(unittest.TestCase):
                 else:
                     env[k] = v
 
-            proc = subprocess.run(
-                ["bash", str(macos_dir / "release.sh")],
-                cwd=macos_dir,
-                env=env,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
+            runs = [[stage] for stage in stages] or [[]]
+            for args in runs:
+                if args is runs[-1]:
+                    env.update(last_stage_env or {})
+                proc = subprocess.run(
+                    ["bash", str(macos_dir / "release.sh"), *args],
+                    cwd=macos_dir,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                if proc.returncode != 0:
+                    break
             calls = log_file.read_text(encoding="utf-8") if log_file.exists() else ""
             dist_files = sorted(p.name for p in (macos_dir / "dist").glob("*")) if (macos_dir / "dist").exists() else []
             return proc, calls, dist_files
@@ -243,11 +265,13 @@ class MacOSReleaseContractTest(unittest.TestCase):
         self.assertNotIn("xcrun", calls)
         self.assertEqual(len([f for f in dist_files if f.endswith((".dmg", ".zip", ".tar.xz"))]), 3)
 
-    def _run_self_signed(self, identities: str, own_certificate: str = OWN_CERT, **stub_env: str):
+    def _run_self_signed(self, identities: str, own_certificate: str = OWN_CERT, stages=(), last_stage_env=None, **stub_env: str):
         return self._run_release(
             {"MACOS_SIGNING": "self-signed", "NOTARY_PROFILE": None, "APPLE_TEAM_ID": None},
             {"STUB_IDENTITIES": identities, **stub_env},
             own_certificate,
+            stages,
+            last_stage_env,
         )
 
     def test_self_signed_packages_only_with_the_expected_certificate(self):
@@ -265,7 +289,7 @@ class MacOSReleaseContractTest(unittest.TestCase):
             (identity(OWN_CERT), "", {}, "is not a SHA-1 fingerprint"),
             ("     0 identities found", OWN_CERT, {}, "no code signing certificate with its private key"),
             (identity(OTHER_CERT), OWN_CERT, {}, "is not the expected one"),
-            (identity(OWN_CERT, "CSSMERR_TP_CERT_EXPIRED"), OWN_CERT, {}, "has expired"),
+            (identity(OWN_CERT, "CSSMERR_TP_CERT_EXPIRED"), OWN_CERT, {}, "has expired or is not valid yet"),
             ("", OWN_CERT, {"STUB_SECURITY_FAIL": "1"}, "failed to query codesigning identities"),
         ]:
             with self.subTest(message=message, own_certificate=own_certificate):
@@ -277,13 +301,148 @@ class MacOSReleaseContractTest(unittest.TestCase):
         for stub_env, message in [
             ({"STUB_CDHASH_ID": "com.phenome.tailremote"}, "has another designated requirement"),
             ({"STUB_CDHASH_ID": "tailremote-tailcat"}, "has another designated requirement"),
-            ({"STUB_CODESIGN_VERIFY_APP_FAIL": "1"}, "is not signed with the certificate"),
+            ({"STUB_OTHER_CERTIFICATE": "1"}, "is not signed with the certificate"),
+            ({"STUB_CODESIGN_META": "CodeDirectory v=20400 size=100 flags=0x0(none) hashes=1+2"}, "is missing hardened runtime"),
         ]:
             with self.subTest(stub_env=stub_env):
                 proc, _, dist_files = self._run_self_signed(identity(OWN_CERT), **stub_env)
                 self.assertNotEqual(proc.returncode, 0)
                 self.assertIn(message, proc.stderr)
                 self.assertEqual(dist_files, [])
+
+    def test_sign_and_package_stages(self):
+        identity = f'  1) {OWN_CERT} "TailRemote fork (phenome)" (CSSMERR_TP_NOT_TRUSTED)'
+        no_key = {"STUB_SECURITY_FAIL": "1"}  # the keychain is gone
+
+        proc, calls, dist_files = self._run_self_signed(identity, stages=("sign",))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual([f[-4:] for f in dist_files if not f.startswith(".")], [".dmg"])
+        self.assertIn(f"build.sh --sign-only SIGN_IDENTITY={OWN_CERT}", calls)
+        self.assertNotIn("build_mbedtls_min", calls)
+
+        proc, calls, dist_files = self._run_self_signed(identity, stages=("sign", "package"), last_stage_env=no_key)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(calls.count("build.sh"), 1)
+        self.assertEqual(len([f for f in dist_files if f.endswith((".dmg", ".zip", ".tar.xz"))]), 3)
+
+        # Something has changed the app after the signing.
+        changed = {**no_key, "STUB_OTHER_CERTIFICATE": "1"}
+        proc, _, dist_files = self._run_self_signed(identity, stages=("sign", "package"), last_stage_env=changed)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual([f for f in dist_files if f.endswith((".zip", ".tar.xz"))], [])
+
+        developer_id = {"MACOS_SIGNING": "developer-id", "NOTARY_KEYCHAIN": "/tmp/build.keychain-db"}
+        proc, calls, dist_files = self._run_release(developer_id, stages=("sign", "package"), last_stage_env=no_key)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertRegex(calls, r"notarytool submit \S+ --keychain-profile tailremote-ci --keychain /tmp/build.keychain-db --wait")
+        self.assertEqual(len([f for f in dist_files if f.endswith((".dmg", ".zip", ".tar.xz"))]), 3)
+        changed = {**no_key, "STUB_CODESIGN_VERIFY_APP_FAIL": "1"}
+        proc, _, dist_files = self._run_release(developer_id, stages=("sign", "package"), last_stage_env=changed)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual([f for f in dist_files if f.endswith((".zip", ".tar.xz"))], [])
+
+        proc, calls, _ = self._run_release({"MACOS_SIGNING": "adhoc"}, stages=("signed",))
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(calls, "")
+
+    def test_build_script_signs_the_app_and_the_helper(self):
+        for signing, identity in (("self-signed", OWN_CERT), ("adhoc", "-")):
+            with self.subTest(signing=signing), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                shutil.copy2(BUILD_SH, root / "build.sh")
+                app = root / ".build" / "TailRemote.app"
+                app.mkdir(parents=True)
+                (root / "bin").mkdir()
+                _write_exe(root / "bin" / "codesign", f'#!/bin/bash\n[[ "$1" == --verify ]] || echo "$*" >> "{root}/calls"\n')
+                proc = subprocess.run(
+                    ["/bin/bash", str(root / "build.sh"), "--sign-only"],
+                    env={"PATH": f"{root}/bin:/usr/bin:/bin", "MACOS_SIGNING": signing, "SIGN_IDENTITY": identity},
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                wanted = []
+                # The helper first, as the app's signature covers it.
+                for target, name in ((f"{app}/Contents/Helpers/tailremote-tailcat", "tailremote-tailcat"), (app, "com.phenome.tailremote")):
+                    own = f'--options runtime --identifier {name} -r=designated => identifier "{name}" and certificate leaf = H"{OWN_CERT}" '
+                    wanted.append(f"--force --sign {identity} --timestamp=none {own if signing == 'self-signed' else ''}{target}")
+                self.assertEqual((root / "calls").read_text().splitlines(), wanted)
+
+    def test_only_the_signing_job_gets_the_secrets_and_only_trusted_tools_see_them(self):
+        yml = RELEASE_YML.read_text(encoding="utf-8")
+        self.assertRegex(yml, r"(?s)\n      macos_signing:\n.*?\n        default: self-signed\n")
+        jobs = _jobs(yml)
+        secret = re.compile(r"secrets\.(MACOS|APPLE)_")
+        self.assertEqual([name for name, text in jobs.items() if secret.search(text)], ["sign-macos"])
+        self.assertEqual([name for name, text in jobs.items() if "environment:" in text], ["sign-macos"])
+        self.assertNotIn("secrets.", jobs["build-macos"])
+        self.assertIn("sign-macos", re.search(r"needs: (.*)", jobs["publish"])[1])
+
+        job = jobs["sign-macos"]
+        self.assertIn("    environment: macos-signing\n", job)
+        steps = re.split(r"(?m)^      - ", job)[1:]
+        names = [step.splitlines()[0].removeprefix("name: ") for step in steps]
+        deleted = names.index("Delete the signing keychain")
+        self.assertIn("if: always() && inputs.macos_signing != 'adhoc'\n", steps[deleted])
+        self.assertEqual(
+            [re.sub(r"@.*", "", name) for name in names[:deleted]],
+            [
+                "uses: actions/checkout",
+                "uses: actions/download-artifact",
+                "Unpack the app of build-macos",
+                "Import macOS signing certificate",
+                "Store Apple notarytool profile",
+                "Sign macOS app and make the DMG",
+            ],
+        )
+        for step in steps[:deleted]:
+            self.assertNotRegex(step, r"\b(brew|pip3?|npm|npx|node)\b|Contents/MacOS")
+        for step in steps[deleted:]:
+            self.assertNotRegex(step, secret)
+
+        sign = steps[names.index("Sign macOS app and make the DMG")]
+        self.assertIn("export PATH=/usr/bin:/bin:/usr/sbin:/sbin", sign)
+        self.assertIn("APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}", sign)
+        self.assertIn("set -o pipefail\n", sign)
+        for step in (sign, steps[names.index("Package macOS app")]):
+            self.assertIn("MACOS_SIGNING: ${{ inputs.macos_signing }}", step)
+
+    @unittest.skipUnless(sys.platform == "darwin", "shasum and bsdtar")
+    def test_signing_job_takes_only_the_app_of_the_build_job(self):
+        run = _extract_step_run(RELEASE_YML.read_text(encoding="utf-8"), "Unpack the app of build-macos")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "TailRemote.app").mkdir()
+            (root / "TailRemote.app" / "tool").write_text("new")
+            (root / "TailRemote.app" / "tool").chmod(0o755)
+            (root / "TailRemote.app" / "link").symlink_to("tool")
+            (root / "release.sh").write_text("foreign")
+            subprocess.run(
+                ["tar", "-C", tmp, "-cf", f"{tmp}/TailRemote.app.tar", "TailRemote.app", "release.sh"], check=True
+            )
+            digest = hashlib.sha256((root / "TailRemote.app.tar").read_bytes()).hexdigest()
+            for given, works in ((digest, True), ("", False), ("0" * 64, False)):
+                with self.subTest(given=given):
+                    work = root / f"work-{given[:4]}"
+                    work.mkdir()
+                    proc = subprocess.run(
+                        ["bash", "-e", "-c", run],
+                        cwd=work,
+                        env={"PATH": "/usr/bin:/bin", "RUNNER_TEMP": tmp, "APP_SHA256": given},
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    self.assertEqual(proc.returncode == 0, works, proc.stderr)
+                    unpacked = sorted(p.name for p in (work / "macos" / ".build").glob("*")) if works else []
+                    self.assertEqual(unpacked, ["TailRemote.app"] if works else [])
+                    if works:
+                        self.assertTrue((work / "macos/.build/TailRemote.app/link").is_symlink())
+                        self.assertEqual((work / "macos/.build/TailRemote.app/tool").stat().st_mode & 0o777, 0o755)
+                    else:
+                        self.assertIn("::error::This is not the app which build-macos made.", proc.stdout)
+                        self.assertEqual(list(work.iterdir()), [])
 
     def test_fails_before_build_on_missing_or_invalid_credentials(self):
         cases = [
@@ -360,18 +519,25 @@ class MacOSReleaseContractTest(unittest.TestCase):
                 ("!!!", "secret", "", "MACOS_CERT_P12 is not valid base64"),
                 ("QUJD", "secret", "The user name or passphrase you entered is not correct.", "is not the password of"),
                 ("QUJD", "secret", "MAC verification failed (wrong password?)", "is not the password of"),
-                ("QUJD", "secret", "Unable to decode the provided data.", "is not a readable .p12 file"),
+                ("QUJD", "secret", "Unable to decode the provided data.", "MACOS_CERT_P12 could not be imported"),
+                ("QUJD", "secret", "", "cannot get the private key of MACOS_CERT_P12"),
             ]
         for p12, password, import_error, message in cases:
             with self.subTest(message=message), tempfile.TemporaryDirectory() as tmp:
-                # Never the real one: the step changes the default keychain.
-                _write_exe(Path(tmp) / "security", '#!/bin/bash\n[[ "$1" != import ]] || { echo "$STUB_ERROR" >&2; exit 1; }\n')
+                # Never the real one: the step changes the keychain search list.
+                _write_exe(
+                    Path(tmp) / "security",
+                    """
+                    #!/bin/bash
+                    [[ "$1" == import && -n "$STUB_ERROR" ]] && { echo "$STUB_ERROR" >&2; exit 1; }
+                    [[ "$1" != set-key-partition-list ]]
+                    """,
+                )
                 cert_proc = subprocess.run(
                     ["bash", "-e", "-c", cert_run],  # as GitHub runs it
                     env={
                         "PATH": f"{tmp}:/usr/bin:/bin",
                         "RUNNER_TEMP": tmp,
-                        "KEYCHAIN_PASSWORD": "test",
                         "MACOS_CERT_P12": p12,
                         "MACOS_CERT_PASSWORD": password,
                         "STUB_ERROR": import_error,
@@ -394,9 +560,6 @@ class MacOSReleaseContractTest(unittest.TestCase):
         )
         self.assertNotEqual(notary_proc.returncode, 0)
 
-        build_step = _extract_step_block(yml, "Build and package macOS app")
-        self.assertIn("APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}", build_step)
-        self.assertIn("set -o pipefail\n          ./macos/release.sh | tee", build_step)
         self.assertIn("name: macos-arm64\n          if-no-files-found: error", yml)
 
 

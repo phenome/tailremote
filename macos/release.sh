@@ -7,6 +7,11 @@ fail() {
     exit 1
 }
 
+# Without an argument, this builds, signs and packages. The release workflow builds on one machine,
+# and on another runs "sign" while the key is there, and "package" when it is gone.
+stage=${1:-all}
+[[ "$stage" == all || "$stage" == sign || "$stage" == package ]] || fail "unknown stage: $stage"
+
 # The SHA-1 fingerprint of this fork's own certificate, in capitals and without colons.
 # make-certificate.sh prints it. docs/DEVELOPMENT.md says what a change means for users.
 own_certificate=NOT-SET-YET
@@ -14,6 +19,7 @@ own_certificate=NOT-SET-YET
 # Without an Apple Developer ID, macOS blocks the first start of a downloaded copy.
 # MACOS_SIGNING=self-signed uses the fork's own certificate, so that macOS can keep the
 # permissions after an update. With MACOS_SIGNING=adhoc it asks for all of them again every time.
+if [[ $stage != package ]]; then
 notarize=1
 if [[ "${MACOS_SIGNING:-}" == adhoc ]]; then
     notarize=0
@@ -25,7 +31,7 @@ elif [[ "${MACOS_SIGNING:-}" == self-signed ]]; then
     identities=$(security find-identity -p codesigning 2>&1) || fail "failed to query codesigning identities from keychain"
     grep -q '"' <<<"$identities" || fail "the keychain has no code signing certificate with its private key"
     own_identity=$(grep -m 1 -F " ${own_certificate} " <<<"$identities") || fail "the certificate in the keychain is not the expected one, ${own_certificate}: ${identities}"
-    [[ "$own_identity" != *CERT_EXPIRED* ]] || fail "the certificate ${own_certificate} has expired"
+    [[ "$own_identity" != *CERT_EXPIRED* ]] || fail "the certificate ${own_certificate} has expired or is not valid yet"
     SIGN_IDENTITY=$own_certificate
 elif [[ -z "${NOTARY_PROFILE:-}" ]]; then
     fail "NOTARY_PROFILE is required for official macOS releases. Store credentials with 'xcrun notarytool store-credentials <profile> --apple-id <email> --team-id <TEAM_ID> --password <app-specific-password>' and pass NOTARY_PROFILE=<profile>."
@@ -52,15 +58,20 @@ grep -Fq -- "\"${SIGN_IDENTITY}\"" <<<"$identities" || fail "SIGN_IDENTITY '${SI
 export HARDENED_RUNTIME=1
 fi
 export SIGN_IDENTITY
+fi
 
 arch=${ARCH:-$(uname -m)}
-version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Packaging/Info.plist)
 dist="$PWD/dist"
 mkdir -p "$dist"
 
-../tailrtc/scripts/build_mbedtls_min.sh
-TAILREMOTE_UI_TEST=0 ./build.sh
+if [[ $stage == all ]]; then
+    ../tailrtc/scripts/build_mbedtls_min.sh
+    TAILREMOTE_UI_TEST=0 ./build.sh
+elif [[ $stage == sign ]]; then
+    ./build.sh --sign-only
+fi
 app="$PWD/.build/TailRemote.app"
+version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Contents/Info.plist")
 base="TailRemote-${version}-${arch}"
 zip_path="$dist/${base}.zip"
 tar_xz_path="$dist/${base}.tar.xz"
@@ -97,18 +108,25 @@ verify_codesign_metadata() {
 }
 
 verify_own_requirement() { # file, identifier
-    local wanted requirement
+    local wanted requirement meta
     wanted="identifier \"$2\" and certificate leaf = H\"$(tr A-F a-f <<<"$own_certificate")\""
     requirement=$(codesign -d -r- "$1" 2>/dev/null) || fail "cannot read the signature of $1"
     [[ "$requirement" == "designated => $wanted" ]] || fail "$1 has another designated requirement than '${wanted}': ${requirement}"
     # --verify alone accepts a signature that does not meet its own requirement.
     codesign --verify --deep --strict -R="$wanted" "$1" || fail "$1 is not signed with the certificate ${own_certificate}"
+    meta=$(codesign -dv --verbose=2 "$1" 2>&1) || fail "cannot read the signature of $1"
+    grep -Eq '^CodeDirectory .*flags=.*\(runtime\)' <<<"$meta" || fail "$1 is missing hardened runtime"
 }
+# Also before packaging: other programs have run since the signing.
 if [[ "${MACOS_SIGNING:-}" == self-signed ]]; then
     verify_own_requirement "$app" com.phenome.tailremote
     verify_own_requirement "$app/Contents/Helpers/tailremote-tailcat" tailremote-tailcat
+elif [[ $stage == package && "${MACOS_SIGNING:-}" != adhoc ]]; then
+    codesign --verify --deep --strict "$app"
+    verify_codesign_metadata "$app" 1
 fi
 
+if [[ $stage != package ]]; then
 rm -f "$zip_path" "$tar_xz_path" "$dmg_path"
 rm -rf "$staging"
 mkdir -p "$staging"
@@ -125,7 +143,7 @@ if [[ $notarize == 1 ]]; then
 codesign --force --sign "$SIGN_IDENTITY" --timestamp "$dmg_path"
 
 echo "Submitting $dmg_path for Apple notarization (profile: $NOTARY_PROFILE)..."
-xcrun notarytool submit "$dmg_path" --keychain-profile "$NOTARY_PROFILE" --wait
+xcrun notarytool submit "$dmg_path" --keychain-profile "$NOTARY_PROFILE" ${NOTARY_KEYCHAIN:+--keychain "$NOTARY_KEYCHAIN"} --wait
 xcrun stapler staple "$dmg_path"
 xcrun stapler staple "$app"
 
@@ -138,14 +156,19 @@ codesign --verify --strict "$dmg_path"
 verify_codesign_metadata "$dmg_path" 0
 xcrun stapler validate "$dmg_path"
 spctl -a -t open --context context:primary-signature -vvv "$dmg_path"
+echo "Notarized and verified: $dmg_path"
+else
+echo "Signed (${MACOS_SIGNING}), not notarized: $dmg_path"
 fi
+fi
+[[ $stage != sign ]] || exit 0
 
 ditto -c -k --norsrc --noextattr --keepParent "$app" "$zip_path"
 python3 repack-zip.py "$zip_path"
 unzip -t "$zip_path"
 package_tar_xz
 
-if [[ $notarize == 1 ]]; then echo "Notarized and verified:"; else echo "Signed (${MACOS_SIGNING}), not notarized:"; fi
+echo "Packages:"
 if [[ -f "$tar_xz_path" ]]; then
     ls -lh "$dmg_path" "$zip_path" "$tar_xz_path"
 else

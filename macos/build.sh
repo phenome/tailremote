@@ -4,17 +4,23 @@ cd "$(dirname "$0")"
 
 configuration=${CONFIGURATION:-release}
 ui_test=${TAILREMOTE_UI_TEST:-0}
+sign_only=0
 for arg in "$@"; do
     case "$arg" in
         --release) configuration=release ;;
         --debug) configuration=debug ;;
         --ui-test) ui_test=1 ;;
+        --sign-only) sign_only=1 ;; # an app that is already in .build
         *)
             echo "Unknown argument: $arg" >&2
             exit 2
             ;;
     esac
 done
+app="$PWD/.build/TailRemote.app"
+helper="$app/Contents/Helpers/tailremote-tailcat"
+
+if [[ $sign_only == 0 ]]; then
 sdk_version=$(xcrun --show-sdk-version)
 arch=${ARCH:-$(uname -m)}
 build_flags=(
@@ -69,7 +75,6 @@ if [[ "$configuration" == "release" ]]; then
 fi
 swift build -c "$configuration" --arch "$arch" --product TailRemote "${build_flags[@]}"
 products=$(swift build -c "$configuration" --arch "$arch" --show-bin-path)
-app="$PWD/.build/TailRemote.app"
 
 rm -rf "$app/Contents/Frameworks"
 mkdir -p "$app/Contents/"{MacOS,Resources,Library/LaunchDaemons}
@@ -81,7 +86,6 @@ cp "$products/TailRemote" "$app/Contents/MacOS/"
 rsync -a --delete ../web/ "$app/Contents/Resources/Web/"
 
 # Reachable from the app as a signed file. TAILCAT_HELPER takes one that is already built.
-helper="$app/Contents/Helpers/tailremote-tailcat"
 if [[ -z "${TAILCAT_HELPER:-}" ]]; then
     rm -rf .build/tailcat # has read-only files
     MACOSX_DEPLOYMENT_TARGET=13.0 GOARCH=${arch/x86_64/amd64} ../tailcat/build.sh "$PWD/.build/tailcat"
@@ -96,6 +100,7 @@ if [[ "$configuration" == "release" ]]; then
     rm -f "$app/Contents/Resources/Web/icon-180.png"
     python3 ../scripts/minify-web.py "$app/Contents/Resources/Web"
     strip -N "$app/Contents/MacOS/TailRemote"
+fi
 fi
 
 if [[ -n "${SIGN_IDENTITY:-}" ]]; then
@@ -132,7 +137,8 @@ sign() { # file, identifier
     local flags=("${sign_flags[@]}")
     # Every version names the same certificate, so macOS can take an update for the same app and keep its permissions.
     if [[ "${MACOS_SIGNING:-}" == self-signed ]]; then
-        flags+=(--identifier "$2" -r="designated => identifier \"$2\" and certificate leaf = H\"$identity\"")
+        # The hardened runtime keeps other programs from running their code under this lasting identity.
+        flags+=(--options runtime --identifier "$2" -r="designated => identifier \"$2\" and certificate leaf = H\"$identity\"")
     fi
     codesign "${flags[@]}" "$1"
 }
