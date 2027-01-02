@@ -429,6 +429,15 @@ extension UpdaterMenuTests {
         XCTAssertEqual(try errorCode(from: old, to: app("other", "2.1.0", signedWith: second)), 8)
         XCTAssertEqual(try errorCode(from: old, to: app("adhoc", "2.1.0", signedWith: nil)), 8)
 
+        let unsigned = try createAppBundle(at: fixtureRoot.appendingPathComponent("unsigned/TailRemote.app", isDirectory: true))
+        XCTAssertEqual(try errorCode(from: XCTUnwrap(InstalledAppBundle.validate(appBundleURL: unsigned)), to: new), 8)
+
+        // A file that cannot be read is not reported as another certificate.
+        XCTAssertNoThrow(try AppUpdater.checkFixedCertificate(of: new.bundleURL, installed: old.bundleURL))
+        XCTAssertThrowsError(try AppUpdater.checkFixedCertificate(of: fixtureRoot.appendingPathComponent("none.app"), installed: old.bundleURL)) {
+            XCTAssertTrue($0.localizedDescription.hasPrefix("Could not check the signature of the update"), $0.localizedDescription)
+        }
+
         // A changed file, and an installed app whose signature cannot be read
         let changed = try app("changed", "2.1.0", signedWith: first)
         let plist = changed.bundleURL.appendingPathComponent("Contents/Info.plist")

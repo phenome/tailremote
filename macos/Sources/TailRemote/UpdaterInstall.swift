@@ -248,32 +248,37 @@ extension AppUpdater {
                 ])
             }
         }
-        // The same for an app signed with one fixed certificate that is not from Apple.
-        if let requirement = try fixedCertificateRequirement(of: installedApp.bundleURL),
-           !PrivilegedInputDaemon.verifyOnDiskCodeSignature(atPath: newApp.path, requirement: requirement) {
-            throw NSError(domain: "TailRemoteUpdater", code: 8, userInfo: [
-                NSLocalizedDescriptionKey: "The update is not signed with the same certificate as the installed app. If the release notes say that the certificate has changed, install the new version by hand."
-            ])
-        }
+        try checkFixedCertificate(of: newApp, installed: installedApp.bundleURL)
         return newApp
     }
 
-    /// The installed app's designated requirement if it names one certificate, as macos/build.sh sets it.
-    /// An ad hoc signature names only its own build, so it is nil and any signature may follow.
-    private nonisolated static func fixedCertificateRequirement(of appURL: URL) throws -> SecRequirement? {
+    /// The same as the Team ID check, for an app signed with one fixed certificate that is not from Apple:
+    /// macos/build.sh makes its designated requirement name this certificate. An ad hoc signature names only
+    /// its own build, and one from Apple names a team, so there is nothing to check for them here.
+    nonisolated static func checkFixedCertificate(of newApp: URL, installed: URL) throws {
+        func refuse(_ reason: String) -> NSError {
+            NSError(domain: "TailRemoteUpdater", code: 8, userInfo: [NSLocalizedDescriptionKey: reason])
+        }
         var code: SecStaticCode?
         var requirement: SecRequirement?
         var text: CFString?
-        var status = SecStaticCodeCreateWithPath(appURL as CFURL, [], &code)
+        var status = SecStaticCodeCreateWithPath(installed as CFURL, [], &code)
         if let code { status = SecCodeCopyDesignatedRequirement(code, [], &requirement) }
-        if status == errSecCSUnsigned { return nil }
         if let requirement { status = SecRequirementCopyString(requirement, [], &text) }
         guard status == errSecSuccess, let text else {
-            throw NSError(domain: "TailRemoteUpdater", code: 8, userInfo: [
-                NSLocalizedDescriptionKey: "Could not read the signature of the installed app (\(status)). Install the new version by hand."
-            ])
+            throw refuse("Could not read the signature of the installed app (\(status)). Install the new version by hand.")
         }
-        return (text as String).contains("certificate leaf = H\"") ? requirement : nil
+        guard (text as String).contains("certificate leaf = H\"") else { return }
+
+        var newCode: SecStaticCode?
+        status = SecStaticCodeCreateWithPath(newApp as CFURL, [], &newCode)
+        if let newCode { status = SecStaticCodeCheckValidity(newCode, [], requirement) }
+        if status == errSecCSReqFailed {
+            throw refuse("The update is not signed with the same certificate as the installed app. If the release notes say that the certificate has changed, install the new version by hand.")
+        }
+        guard status == errSecSuccess else {
+            throw refuse("Could not check the signature of the update (\(status)).")
+        }
     }
 
     private nonisolated static func codeSigningTeamID(for appURL: URL) -> String? {
