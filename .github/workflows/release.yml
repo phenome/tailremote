@@ -252,12 +252,14 @@ jobs:
           set -o pipefail
           export PATH=/usr/bin:/bin:/usr/sbin:/sbin # nothing from Homebrew
           export NOTARY_KEYCHAIN="$RUNNER_TEMP/build.keychain-db"
-          ./macos/release.sh sign | tee "$RUNNER_TEMP/release.log"
-          # A repacked image uses xz's ARM64 filter, which macOS 13 cannot read.
-          if ! grep -q '^Kept the DMG of hdiutil' "$RUNNER_TEMP/release.log"; then
-            echo "::error::repack-dmg.py has repacked the DMG, so macOS 13 cannot open it. Do not publish it."
+          STATUS=0
+          ./macos/release.sh sign 2>&1 | tee "$RUNNER_TEMP/release.log" || STATUS=$?
+          # A repacked image uses xz's ARM64 filter, which macOS 13 cannot read. xz is not installed here, so repacking fails.
+          if grep -qE "^Repacked DMG|No such file or directory: 'xz'" "$RUNNER_TEMP/release.log"; then
+            echo "::error::repack-dmg.py repacks this DMG, and macOS 13 could not open it. Do not publish it."
             exit 1
           fi
+          exit "$STATUS"
 
       - name: Delete the signing keychain
         if: always() && inputs.macos_signing != 'adhoc'

@@ -366,7 +366,8 @@ class MacOSReleaseContractTest(unittest.TestCase):
                 # The helper first, as the app's signature covers it.
                 for target, name in ((f"{app}/Contents/Helpers/tailremote-tailcat", "tailremote-tailcat"), (app, "com.phenome.tailremote")):
                     own = f'--options runtime --identifier {name} -r=designated => identifier "{name}" and certificate leaf = H"{OWN_CERT}" '
-                    wanted.append(f"--force --sign {identity} --timestamp=none {own if signing == 'self-signed' else ''}{target}")
+                    finder = "--entitlements Packaging/TailRemote.entitlements " if target == app else ""
+                    wanted.append(f"--force --sign {identity} --timestamp=none {finder}{own if signing == 'self-signed' else ''}{target}")
                 self.assertEqual((root / "calls").read_text().splitlines(), wanted)
 
     def test_only_the_signing_job_gets_the_secrets_and_only_trusted_tools_see_them(self):
@@ -443,6 +444,50 @@ class MacOSReleaseContractTest(unittest.TestCase):
                     else:
                         self.assertIn("::error::This is not the app which build-macos made.", proc.stdout)
                         self.assertEqual(list(work.iterdir()), [])
+
+    def test_signing_step_says_why_the_dmg_must_not_be_repacked(self):
+        run = _extract_step_run(RELEASE_YML.read_text(encoding="utf-8"), "Sign macOS app and make the DMG")
+        repacks = "::error::repack-dmg.py repacks this DMG"
+        for release, code, message in (
+            ("echo 'Kept the DMG of hdiutil: ...'", 0, None),
+            ("echo 'Repacked DMG: 2 -> 1 bytes'", 1, repacks),
+            ("echo \"FileNotFoundError: [Errno 2] No such file or directory: 'xz'\" >&2; exit 1", 1, repacks),
+            ("echo 'Error: another one' >&2; exit 3", 3, None),
+        ):
+            with self.subTest(release=release), tempfile.TemporaryDirectory() as tmp:
+                (Path(tmp) / "macos").mkdir()
+                _write_exe(Path(tmp) / "macos" / "release.sh", f"#!/bin/bash\n{release}\n")
+                proc = subprocess.run(
+                    ["bash", "-e", "-c", run],
+                    cwd=tmp,
+                    env={"PATH": "/usr/bin:/bin", "RUNNER_TEMP": tmp},
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(proc.returncode, code, proc.stderr)
+                self.assertEqual("::error::" in proc.stdout, message is not None)
+                self.assertIn(message or "", proc.stdout)
+
+    def test_signing_job_deletes_the_keychain_and_the_certificate(self):
+        run = _extract_step_run(RELEASE_YML.read_text(encoding="utf-8"), "Delete the signing keychain")
+        for made in (True, False):
+            with self.subTest(made=made), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "bin").mkdir()
+                _write_exe(root / "bin" / "security", '#!/bin/bash\n[[ "$1" == delete-keychain ]] && rm "$2"\n')
+                if made:
+                    (root / "cert.p12").write_text("key")
+                    (root / "build.keychain-db").write_text("key")
+                proc = subprocess.run(
+                    ["bash", "-e", "-c", run],
+                    env={"PATH": f"{root}/bin:/usr/bin:/bin", "RUNNER_TEMP": tmp},
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual([path.name for path in root.iterdir()], ["bin"])
 
     def test_fails_before_build_on_missing_or_invalid_credentials(self):
         cases = [

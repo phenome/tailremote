@@ -133,8 +133,8 @@ elif [[ "$identity" == "Developer ID Application:"* ]]; then
 else
     sign_flags+=(--timestamp=none)
 fi
-sign() { # file, identifier
-    local flags=("${sign_flags[@]}")
+sign() { # file, identifier, further flags
+    local flags=("${sign_flags[@]}" "${@:3}")
     # Every version names the same certificate, so macOS can take an update for the same app and keep its permissions.
     if [[ "${MACOS_SIGNING:-}" == self-signed ]]; then
         # The hardened runtime keeps other programs from running their code under this lasting identity.
@@ -143,7 +143,8 @@ sign() { # file, identifier
     codesign "${flags[@]}" "$1"
 }
 sign "$helper" tailremote-tailcat
-sign "$app" com.phenome.tailremote
+# With the hardened runtime, asking Finder for the folder of a dropped file needs an entitlement.
+sign "$app" com.phenome.tailremote --entitlements Packaging/TailRemote.entitlements
 codesign --verify --deep --strict "$app"
 # Finder tracks the bundle's modification time when refreshing its icon.
 touch "$app"

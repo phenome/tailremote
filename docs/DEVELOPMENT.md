@@ -119,7 +119,7 @@ To make it, once, on Linux with OpenSSL 3 or on macOS:
 `build-macos` makes the app and has no secrets. `sign-macos` signs it on a machine of its own, and deletes the keychain before it installs or starts anything else. If it fails, or gets no machine, choose **Re-run failed jobs**: this signs the same app again, for up to 30 days.
 
 - **This protects the key** from the programs which the build gets from npm, pip and Homebrew, from the app itself, and from workflows on other branches.
-- **It does not protect the app.** If one of these programs changes the app during the build, it is signed all the same. That is one bad release, and not a lost key.
+- **It does not protect the app.** If one of these programs changes the app during the build, it is signed all the same. Homebrew, pip and zopfli also run after the signing, next to the finished DMG, which is not checked again. Either is one bad release, and not a lost key.
 - **It does not protect against somebody who can push to `main` or a `release-*` branch**, or who has the owner's GitHub account. The environment asks for no approval, as the same account would give it.
 - The job's secrets may stay in the memory of GitHub's own runner program until the job ends, also after the keychain is gone.
 
