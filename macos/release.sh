@@ -14,7 +14,7 @@ stage=${1:-all}
 
 # The SHA-1 fingerprint of this fork's own certificate, in capitals and without colons.
 # make-certificate.sh prints it. docs/DEVELOPMENT.md says what a change means for users.
-own_certificate=NOT-SET-YET
+own_certificate=617B28881C168ECDB17E2BB7A8D6AE9D56228D0D
 
 # Without an Apple Developer ID, macOS blocks the first start of a downloaded copy.
 # MACOS_SIGNING=self-signed uses the fork's own certificate, so that macOS can keep the
