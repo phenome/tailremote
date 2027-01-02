@@ -98,7 +98,28 @@ The version is upstream's with one more number, which counts the fork's releases
 
 To build again, delete the draft first.
 
-The macOS app is signed ad hoc. For a signed one, join the Apple Developer Program, add the secrets `MACOS_CERT_P12` (a Developer ID Application certificate), `MACOS_CERT_PASSWORD`, `APPLE_ID`, `APPLE_TEAM_ID` and `APPLE_APP_PASSWORD`, and run the workflow with `macos_signing` set to `developer-id`. An app you signed with your own certificate only updates itself to one from the same Apple team.
+#### The macOS certificate
+
+The macOS app is signed with a certificate of this fork's own. It is not from Apple, so macOS still warns at the first start of a download. But it is the same for every release, and the app's designated requirement names it. macOS can therefore take an update for the same app, and keep Screen Recording and Accessibility. The updater of an app with this certificate refuses an update without it.
+
+To make it, once, on Linux with OpenSSL 3 or on macOS:
+
+1. Run `./macos/make-certificate.sh <new folder>`. It writes `certificate.p12`, the same file as base64, and `password.txt`, and prints the certificate's SHA-1 fingerprint.
+2. Set `own_certificate` in `macos/release.sh` to this fingerprint, and commit it. Until then, a release stops with an error.
+3. Add the two secrets:
+   ```sh
+   gh secret set MACOS_CERT_P12 --repo phenome/tailremote < <folder>/certificate.p12.base64
+   gh secret set MACOS_CERT_PASSWORD --repo phenome/tailremote < <folder>/password.txt
+   ```
+4. Keep `certificate.p12` and `password.txt` in a password manager, as GitHub does not give secrets back. Then delete the folder.
+
+A new certificate is a new app for macOS: everyone has to install that version from the DMG, as the updater refuses it, and allow both permissions again. Say so in the release notes. This is necessary in three cases:
+
+- **It expires**, after 20 years. Installed apps go on working, but nothing new can be signed.
+- **The key is lost.**
+- **The key leaks.** Somebody could then sign an app which macOS and the updater take for TailRemote. Nobody can revoke the certificate, so also ask users to remove the old version. To reach them through the updater, the attacker would also have to publish a release here.
+
+With `macos_signing` set to `adhoc`, the release has no certificate: installed apps that have one refuse it. For an app that Apple has checked, join the Apple Developer Program, add the secrets `MACOS_CERT_P12` (a Developer ID Application certificate, in place of the fork's own), `MACOS_CERT_PASSWORD`, `APPLE_ID`, `APPLE_TEAM_ID` and `APPLE_APP_PASSWORD`, and run the workflow with `macos_signing` set to `developer-id`. That is a new certificate too. An app you signed with your own certificate only updates itself to one from the same Apple team.
 
 The normal Windows app is switched off until it has Tailcat. The comment above `build-windows` in the workflow says what to change then.
 

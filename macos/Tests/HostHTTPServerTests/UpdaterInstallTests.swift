@@ -391,4 +391,79 @@ extension UpdaterMenuTests {
         let symlinkHex = try sha256Hex(of: symlinkZip)
         XCTAssertThrowsError(try AppUpdater.verifyAndStageUpdate(zipURL: symlinkZip, expectedHex: symlinkHex, installedApp: installed))
     }
+
+    func testAppSignedWithAFixedCertificateTakesOnlyUpdatesWithTheSameOne() throws {
+        let keychain = fixtureRoot.appendingPathComponent("test.keychain-db").path
+        try run("/usr/bin/security", "create-keychain", "-p", "test", keychain)
+        let first = try throwawayCertificate("first", in: keychain)
+        let second = try throwawayCertificate("second", in: keychain) // the same name, another key
+        XCTAssertNotEqual(first, second)
+
+        func app(_ folder: String, _ version: String, signedWith certificate: String?) throws -> InstalledAppBundle {
+            let url = try createAppBundle(
+                at: fixtureRoot.appendingPathComponent("\(folder)/TailRemote.app", isDirectory: true),
+                version: version, adHocSign: true
+            )
+            if let certificate {
+                let id = InstalledAppBundle.expectedBundleIdentifier // as macos/build.sh signs
+                try run("/usr/bin/codesign", "--force", "--keychain", keychain, "--timestamp=none", "--sign", certificate,
+                        "--identifier", id, "-r=designated => identifier \"\(id)\" and certificate leaf = H\"\(certificate)\"", url.path)
+            }
+            return try XCTUnwrap(InstalledAppBundle.validate(appBundleURL: url))
+        }
+        func errorCode(from installed: InstalledAppBundle, to update: InstalledAppBundle) throws -> Int? {
+            let zip = fixtureRoot.appendingPathComponent("\(UUID().uuidString).zip")
+            try zipDirectory(update.bundleURL, to: zip)
+            do {
+                let staged = try AppUpdater.verifyAndStageUpdate(zipURL: zip, expectedHex: sha256Hex(of: zip), installedApp: installed)
+                try FileManager.default.removeItem(at: staged.stageDir)
+                return nil
+            } catch { return (error as NSError).code }
+        }
+
+        let oldAdHoc = try app("old-adhoc", "2.0.0", signedWith: nil)
+        let old = try app("old", "2.0.0", signedWith: first)
+        let new = try app("new", "2.1.0", signedWith: first)
+        XCTAssertNil(try errorCode(from: oldAdHoc, to: new))
+        XCTAssertNil(try errorCode(from: old, to: new))
+        XCTAssertEqual(try errorCode(from: old, to: app("other", "2.1.0", signedWith: second)), 8)
+        XCTAssertEqual(try errorCode(from: old, to: app("adhoc", "2.1.0", signedWith: nil)), 8)
+
+        // A changed file, and an installed app whose signature cannot be read
+        let changed = try app("changed", "2.1.0", signedWith: first)
+        let plist = changed.bundleURL.appendingPathComponent("Contents/Info.plist")
+        try (Data(contentsOf: plist) + Data("\n".utf8)).write(to: plist)
+        XCTAssertEqual(try errorCode(from: old, to: changed), 7)
+        try FileManager.default.removeItem(at: old.bundleURL)
+        XCTAssertEqual(try errorCode(from: old, to: new), 8)
+    }
+
+    /// Makes a certificate with the script for the real one, and returns its SHA-1 fingerprint.
+    private func throwawayCertificate(_ folder: String, in keychain: String) throws -> String {
+        let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../make-certificate.sh").standardizedFileURL.path
+        let out = fixtureRoot.appendingPathComponent(folder)
+        let output = try run("/bin/bash", script, out.path, "THROWAWAY unit test")
+        let password = try String(contentsOf: out.appendingPathComponent("password.txt"), encoding: .utf8)
+            .trimmingCharacters(in: .newlines)
+        try run("/usr/bin/security", "import", out.appendingPathComponent("certificate.p12").path,
+                "-P", password, "-A", "-t", "cert", "-f", "pkcs12", "-k", keychain)
+        try run("/usr/bin/security", "set-key-partition-list", "-S", "apple-tool:,apple:", "-k", "test", keychain)
+        let line = try XCTUnwrap(output.split(separator: "\n").first { $0.lowercased().contains("fingerprint=") })
+        return String(line.split(separator: "=")[1])
+    }
+
+    @discardableResult
+    private func run(_ tool: String, _ arguments: String...) throws -> String {
+        let process = Process()
+        let pipe = Pipe()
+        process.executableURL = URL(fileURLWithPath: tool)
+        process.arguments = arguments
+        process.standardOutput = pipe
+        try process.run()
+        let output = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0, "\(tool) \(arguments[0])")
+        return String(decoding: output, as: UTF8.self)
+    }
 }

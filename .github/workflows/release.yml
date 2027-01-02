@@ -18,12 +18,13 @@ on:
           - release-signing
         default: release-signing
       macos_signing:
-        description: 'macOS code signing (adhoc needs no Apple account, but macOS warns about the download)'
+        description: 'macOS code signing (self-signed: the fork''s own certificate. adhoc: none, and hosts with the certificate refuse the update)'
         type: choice
         options:
+          - self-signed
           - adhoc
           - developer-id
-        default: adhoc
+        default: self-signed
       windows_signing:
         description: 'Windows code signing mode (external hardware signing or SignPath.io)'
         type: choice
@@ -133,27 +134,30 @@ jobs:
           /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${{ needs.meta.outputs.version }}" macos/Packaging/Info.plist
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ needs.meta.outputs.version }}" macos/Packaging/Info.plist
 
-      - name: Import Apple Developer ID certificate
-        if: inputs.macos_signing == 'developer-id'
+      - name: Import macOS signing certificate
+        if: inputs.macos_signing != 'adhoc'
         env:
           MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
           MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
           KEYCHAIN_PASSWORD: ${{ secrets.MACOS_KEYCHAIN_PASSWORD || 'tailremote-ci-temp' }}
         run: |
-          if [[ -z "$MACOS_CERT_P12" || -z "$MACOS_CERT_PASSWORD" ]]; then
-            echo "::error::Missing required macOS signing secrets (MACOS_CERT_P12 / MACOS_CERT_PASSWORD)."
-            exit 1
-          fi
+          fail() { echo "::error::$*"; exit 1; }
+          [[ -n "$MACOS_CERT_P12" ]] || fail "The secret MACOS_CERT_P12 is missing or empty."
+          [[ -n "$MACOS_CERT_PASSWORD" ]] || fail "The secret MACOS_CERT_PASSWORD is missing or empty."
           KEYCHAIN_PATH="$RUNNER_TEMP/build.keychain-db"
           CERT_PATH="$RUNNER_TEMP/cert.p12"
-          echo -n "$MACOS_CERT_P12" | base64 --decode -o "$CERT_PATH"
+          echo -n "$MACOS_CERT_P12" | base64 --decode -o "$CERT_PATH" || fail "The secret MACOS_CERT_P12 is not valid base64."
           security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security import "$CERT_PATH" -P "$MACOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          if ! OUTPUT=$(security import "$CERT_PATH" -P "$MACOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH" 2>&1); then
+            # "passphrase you entered is not correct", or "wrong password?" on older versions
+            grep -qi 'pass' <<<"$OUTPUT" && fail "MACOS_CERT_PASSWORD is not the password of MACOS_CERT_P12. ${OUTPUT}"
+            fail "MACOS_CERT_P12 is not a readable .p12 file. ${OUTPUT}"
+          fi
           security list-keychain -d user -s "$KEYCHAIN_PATH"
           security default-keychain -d user -s "$KEYCHAIN_PATH"
-          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH" || fail "codesign cannot get the private key of MACOS_CERT_P12. Perhaps the file has only the certificate."
           rm -f "$CERT_PATH"
 
       - name: Store Apple notarytool profile

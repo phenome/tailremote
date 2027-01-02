@@ -128,8 +128,16 @@ elif [[ "$identity" == "Developer ID Application:"* ]]; then
 else
     sign_flags+=(--timestamp=none)
 fi
-codesign "${sign_flags[@]}" "$helper"
-codesign "${sign_flags[@]}" "$app"
+sign() { # file, identifier
+    local flags=("${sign_flags[@]}")
+    # Every version names the same certificate, so macOS can take an update for the same app and keep its permissions.
+    if [[ "${MACOS_SIGNING:-}" == self-signed ]]; then
+        flags+=(--identifier "$2" -r="designated => identifier \"$2\" and certificate leaf = H\"$identity\"")
+    fi
+    codesign "${flags[@]}" "$1"
+}
+sign "$helper" tailremote-tailcat
+sign "$app" com.phenome.tailremote
 codesign --verify --deep --strict "$app"
 # Finder tracks the bundle's modification time when refreshing its icon.
 touch "$app"

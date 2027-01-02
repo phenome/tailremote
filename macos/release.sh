@@ -7,17 +7,31 @@ fail() {
     exit 1
 }
 
-# Without an Apple Developer ID: MACOS_SIGNING=adhoc. macOS then blocks the first
-# start of a downloaded copy, and asks for all permissions again after every update.
-adhoc=0
+# The SHA-1 fingerprint of this fork's own certificate, in capitals and without colons.
+# make-certificate.sh prints it. docs/DEVELOPMENT.md says what a change means for users.
+own_certificate=NOT-SET-YET
+
+# Without an Apple Developer ID, macOS blocks the first start of a downloaded copy.
+# MACOS_SIGNING=self-signed uses the fork's own certificate, so that macOS can keep the
+# permissions after an update. With MACOS_SIGNING=adhoc it asks for all of them again every time.
+notarize=1
 if [[ "${MACOS_SIGNING:-}" == adhoc ]]; then
-    adhoc=1
+    notarize=0
     SIGN_IDENTITY=-
+elif [[ "${MACOS_SIGNING:-}" == self-signed ]]; then
+    notarize=0
+    [[ "$own_certificate" =~ ^[0-9A-F]{40}$ ]] || fail "own_certificate in macos/release.sh is not a SHA-1 fingerprint (got: ${own_certificate}). Set it to the one of the fork's certificate."
+    # Without -v, as macOS does not trust a self-signed certificate. codesign uses it all the same.
+    identities=$(security find-identity -p codesigning 2>&1) || fail "failed to query codesigning identities from keychain"
+    grep -q '"' <<<"$identities" || fail "the keychain has no code signing certificate with its private key"
+    own_identity=$(grep -m 1 -F " ${own_certificate} " <<<"$identities") || fail "the certificate in the keychain is not the expected one, ${own_certificate}: ${identities}"
+    [[ "$own_identity" != *CERT_EXPIRED* ]] || fail "the certificate ${own_certificate} has expired"
+    SIGN_IDENTITY=$own_certificate
 elif [[ -z "${NOTARY_PROFILE:-}" ]]; then
     fail "NOTARY_PROFILE is required for official macOS releases. Store credentials with 'xcrun notarytool store-credentials <profile> --apple-id <email> --team-id <TEAM_ID> --password <app-specific-password>' and pass NOTARY_PROFILE=<profile>."
 fi
 
-if [[ $adhoc == 0 ]]; then
+if [[ $notarize == 1 ]]; then
 identities=$(security find-identity -v -p codesigning 2>&1) || fail "failed to query codesigning identities from keychain"
 
 if [[ -z "${SIGN_IDENTITY:-}" ]]; then
@@ -82,6 +96,19 @@ verify_codesign_metadata() {
     fi
 }
 
+verify_own_requirement() { # file, identifier
+    local wanted requirement
+    wanted="identifier \"$2\" and certificate leaf = H\"$(tr A-F a-f <<<"$own_certificate")\""
+    requirement=$(codesign -d -r- "$1" 2>/dev/null) || fail "cannot read the signature of $1"
+    [[ "$requirement" == "designated => $wanted" ]] || fail "$1 has another designated requirement than '${wanted}': ${requirement}"
+    # --verify alone accepts a signature that does not meet its own requirement.
+    codesign --verify --deep --strict -R="$wanted" "$1" || fail "$1 is not signed with the certificate ${own_certificate}"
+}
+if [[ "${MACOS_SIGNING:-}" == self-signed ]]; then
+    verify_own_requirement "$app" com.phenome.tailremote
+    verify_own_requirement "$app/Contents/Helpers/tailremote-tailcat" tailremote-tailcat
+fi
+
 rm -f "$zip_path" "$tar_xz_path" "$dmg_path"
 rm -rf "$staging"
 mkdir -p "$staging"
@@ -94,7 +121,7 @@ if [[ "$arch" == "arm64" ]]; then
     python3 repack-dmg.py "$dmg_path" "$app/Contents/MacOS/TailRemote"
 fi
 
-if [[ $adhoc == 0 ]]; then
+if [[ $notarize == 1 ]]; then
 codesign --force --sign "$SIGN_IDENTITY" --timestamp "$dmg_path"
 
 echo "Submitting $dmg_path for Apple notarization (profile: $NOTARY_PROFILE)..."
@@ -118,7 +145,7 @@ python3 repack-zip.py "$zip_path"
 unzip -t "$zip_path"
 package_tar_xz
 
-if [[ $adhoc == 0 ]]; then echo "Notarized and verified:"; else echo "Signed ad hoc, not notarized:"; fi
+if [[ $notarize == 1 ]]; then echo "Notarized and verified:"; else echo "Signed (${MACOS_SIGNING}), not notarized:"; fi
 if [[ -f "$tar_xz_path" ]]; then
     ls -lh "$dmg_path" "$zip_path" "$tar_xz_path"
 else

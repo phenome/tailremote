@@ -248,7 +248,32 @@ extension AppUpdater {
                 ])
             }
         }
+        // The same for an app signed with one fixed certificate that is not from Apple.
+        if let requirement = try fixedCertificateRequirement(of: installedApp.bundleURL),
+           !PrivilegedInputDaemon.verifyOnDiskCodeSignature(atPath: newApp.path, requirement: requirement) {
+            throw NSError(domain: "TailRemoteUpdater", code: 8, userInfo: [
+                NSLocalizedDescriptionKey: "The update is not signed with the same certificate as the installed app. If the release notes say that the certificate has changed, install the new version by hand."
+            ])
+        }
         return newApp
+    }
+
+    /// The installed app's designated requirement if it names one certificate, as macos/build.sh sets it.
+    /// An ad hoc signature names only its own build, so it is nil and any signature may follow.
+    private nonisolated static func fixedCertificateRequirement(of appURL: URL) throws -> SecRequirement? {
+        var code: SecStaticCode?
+        var requirement: SecRequirement?
+        var text: CFString?
+        var status = SecStaticCodeCreateWithPath(appURL as CFURL, [], &code)
+        if let code { status = SecCodeCopyDesignatedRequirement(code, [], &requirement) }
+        if status == errSecCSUnsigned { return nil }
+        if let requirement { status = SecRequirementCopyString(requirement, [], &text) }
+        guard status == errSecSuccess, let text else {
+            throw NSError(domain: "TailRemoteUpdater", code: 8, userInfo: [
+                NSLocalizedDescriptionKey: "Could not read the signature of the installed app (\(status)). Install the new version by hand."
+            ])
+        }
+        return (text as String).contains("certificate leaf = H\"") ? requirement : nil
     }
 
     private nonisolated static func codeSigningTeamID(for appURL: URL) -> String? {

@@ -1,6 +1,8 @@
+import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import textwrap
 import unittest
@@ -11,6 +13,8 @@ RELEASE_SH = REPO_ROOT / "macos" / "release.sh"
 RELEASE_YML = REPO_ROOT / ".github" / "workflows" / "release.yml"
 TEAM_ID = "ABCDE12345"
 DEV_ID = f"Developer ID Application: TailRemote Test ({TEAM_ID})"
+OWN_CERT = "0123456789ABCDEF0123456789ABCDEF01234567"
+OTHER_CERT = OWN_CERT[::-1]
 
 
 def _write_exe(path: Path, content: str) -> None:
@@ -45,7 +49,7 @@ def _extract_step_run(yml: str, step_name: str) -> str:
 
 
 class MacOSReleaseContractTest(unittest.TestCase):
-    def _run_release(self, env_overrides: dict[str, str | None], stub_env: dict[str, str] | None = None):
+    def _run_release(self, env_overrides: dict[str, str | None], stub_env: dict[str, str] | None = None, own_certificate: str | None = None):
         with tempfile.TemporaryDirectory(prefix="tailremote-release-test-") as tmp:
             root = Path(tmp)
             macos_dir = root / "macos"
@@ -55,8 +59,11 @@ class MacOSReleaseContractTest(unittest.TestCase):
             for d in (pkg_dir, scripts_dir, stub_bin):
                 d.mkdir(parents=True, exist_ok=True)
 
-            shutil.copy2(RELEASE_SH, macos_dir / "release.sh")
-            (macos_dir / "release.sh").chmod(0o755)
+            script = RELEASE_SH.read_text(encoding="utf-8")
+            if own_certificate is not None:
+                script, count = re.subn(r"(?m)^own_certificate=.*$", f"own_certificate={own_certificate}", script)
+                self.assertEqual(count, 1)
+            _write_exe(macos_dir / "release.sh", script)
             shutil.copy2(REPO_ROOT / "macos" / "Packaging" / "Info.plist", pkg_dir / "Info.plist")
 
             log_file = root / "calls.log"
@@ -123,6 +130,13 @@ class MacOSReleaseContractTest(unittest.TestCase):
                 if [[ "$1" == "--verify" ]]; then
                     [[ "$is_dmg" == "0" && "${{STUB_CODESIGN_VERIFY_APP_FAIL:-0}}" == "1" ]] && exit 1
                     [[ "$is_dmg" == "1" && "${{STUB_CODESIGN_VERIFY_DMG_FAIL:-0}}" == "1" ]] && exit 1
+                    exit 0
+                fi
+                if [[ "$1" == "-d" ]]; then
+                    id=com.phenome.tailremote
+                    [[ "$target" == */tailremote-tailcat ]] && id=tailremote-tailcat
+                    [[ "$id" == "${{STUB_CDHASH_ID:-}}" ]] && {{ echo '# designated => cdhash H"00"'; exit 0; }}
+                    echo "designated => identifier \\"$id\\" and certificate leaf = H\\"{OWN_CERT.lower()}\\""
                     exit 0
                 fi
                 if [[ "$1" == "-dv" ]]; then
@@ -229,6 +243,48 @@ class MacOSReleaseContractTest(unittest.TestCase):
         self.assertNotIn("xcrun", calls)
         self.assertEqual(len([f for f in dist_files if f.endswith((".dmg", ".zip", ".tar.xz"))]), 3)
 
+    def _run_self_signed(self, identities: str, own_certificate: str = OWN_CERT, **stub_env: str):
+        return self._run_release(
+            {"MACOS_SIGNING": "self-signed", "NOTARY_PROFILE": None, "APPLE_TEAM_ID": None},
+            {"STUB_IDENTITIES": identities, **stub_env},
+            own_certificate,
+        )
+
+    def test_self_signed_packages_only_with_the_expected_certificate(self):
+        def identity(sha1: str, status: str = "CSSMERR_TP_NOT_TRUSTED") -> str:
+            return f'  1) {sha1} "TailRemote fork (phenome)" ({status})'
+
+        proc, calls, dist_files = self._run_self_signed(identity(OWN_CERT))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn(f"build.sh SIGN_IDENTITY={OWN_CERT} HARDENED_RUNTIME=\n", calls)
+        self.assertNotIn("xcrun", calls)
+        self.assertEqual(len([f for f in dist_files if f.endswith((".dmg", ".zip", ".tar.xz"))]), 3)
+
+        for identities, own_certificate, stub_env, message in [
+            (identity(OWN_CERT), "NOT-SET-YET", {}, "is not a SHA-1 fingerprint"),
+            (identity(OWN_CERT), "", {}, "is not a SHA-1 fingerprint"),
+            ("     0 identities found", OWN_CERT, {}, "no code signing certificate with its private key"),
+            (identity(OTHER_CERT), OWN_CERT, {}, "is not the expected one"),
+            (identity(OWN_CERT, "CSSMERR_TP_CERT_EXPIRED"), OWN_CERT, {}, "has expired"),
+            ("", OWN_CERT, {"STUB_SECURITY_FAIL": "1"}, "failed to query codesigning identities"),
+        ]:
+            with self.subTest(message=message, own_certificate=own_certificate):
+                proc, calls, _ = self._run_self_signed(identities, own_certificate, **stub_env)
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn(message, proc.stderr)
+                self.assertEqual(calls, "")
+
+        for stub_env, message in [
+            ({"STUB_CDHASH_ID": "com.phenome.tailremote"}, "has another designated requirement"),
+            ({"STUB_CDHASH_ID": "tailremote-tailcat"}, "has another designated requirement"),
+            ({"STUB_CODESIGN_VERIFY_APP_FAIL": "1"}, "is not signed with the certificate"),
+        ]:
+            with self.subTest(stub_env=stub_env):
+                proc, _, dist_files = self._run_self_signed(identity(OWN_CERT), **stub_env)
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn(message, proc.stderr)
+                self.assertEqual(dist_files, [])
+
     def test_fails_before_build_on_missing_or_invalid_credentials(self):
         cases = [
             ({"NOTARY_PROFILE": None}, {}),
@@ -292,15 +348,41 @@ class MacOSReleaseContractTest(unittest.TestCase):
     def test_release_workflow_enforces_fail_closed_macos_signing(self):
         yml = RELEASE_YML.read_text(encoding="utf-8")
 
-        cert_run = _extract_step_run(yml, "Import Apple Developer ID certificate")
-        cert_proc = subprocess.run(
-            ["bash", "-euo", "pipefail", "-c", cert_run],
-            env={"PATH": "/usr/bin:/bin", "MACOS_CERT_P12": "", "MACOS_CERT_PASSWORD": ""},
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        self.assertNotEqual(cert_proc.returncode, 0)
+        import_step = "Import macOS signing certificate"
+        self.assertIn("if: inputs.macos_signing != 'adhoc'\n", _extract_step_block(yml, import_step))
+        cert_run = _extract_step_run(yml, import_step)
+        cases = [
+            ("", "", "", "MACOS_CERT_P12 is missing or empty"),
+            ("QUJD", "", "", "MACOS_CERT_PASSWORD is missing or empty"),
+        ]
+        if sys.platform == "darwin":  # base64 -o
+            cases += [
+                ("!!!", "secret", "", "MACOS_CERT_P12 is not valid base64"),
+                ("QUJD", "secret", "The user name or passphrase you entered is not correct.", "is not the password of"),
+                ("QUJD", "secret", "MAC verification failed (wrong password?)", "is not the password of"),
+                ("QUJD", "secret", "Unable to decode the provided data.", "is not a readable .p12 file"),
+            ]
+        for p12, password, import_error, message in cases:
+            with self.subTest(message=message), tempfile.TemporaryDirectory() as tmp:
+                # Never the real one: the step changes the default keychain.
+                _write_exe(Path(tmp) / "security", '#!/bin/bash\n[[ "$1" != import ]] || { echo "$STUB_ERROR" >&2; exit 1; }\n')
+                cert_proc = subprocess.run(
+                    ["bash", "-e", "-c", cert_run],  # as GitHub runs it
+                    env={
+                        "PATH": f"{tmp}:/usr/bin:/bin",
+                        "RUNNER_TEMP": tmp,
+                        "KEYCHAIN_PASSWORD": "test",
+                        "MACOS_CERT_P12": p12,
+                        "MACOS_CERT_PASSWORD": password,
+                        "STUB_ERROR": import_error,
+                    },
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertNotEqual(cert_proc.returncode, 0)
+                self.assertIn("::error::", cert_proc.stdout)
+                self.assertIn(message, cert_proc.stdout)
 
         notary_run = _extract_step_run(yml, "Store Apple notarytool profile")
         notary_proc = subprocess.run(
